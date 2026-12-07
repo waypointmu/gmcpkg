@@ -1,10 +1,15 @@
 # gmcpkg (private)
 
-Code for the Generic Mud Client Package Standard (spec: `gmcpkg-std`).
+Go library and command-line tool for the Generic Mud Client Package Standard (spec: `gmcpkg-std`).
 
-1. **Signing and repository management**: keys, certificates, packing `.mudcpk`, signing, verifying, and
-   generating a static package repository.
-2. **Online code signing server**. Requirements are being gathered; no code yet.
+- **Publishing:** keys, root and sole-signer certificates, revocations, key rotation, checking a source folder, building
+  and signing `.mudcpk` (and `.wpkz`), static repositories, Mudlet `.mpackage` export.
+- **Host side:** a `Manager` that installs, updates, rolls back and removes packages under one data folder, with
+  repositories over HTTPS or a folder, game-offered packages, opened files, settings, permissions and storage. A host
+  supplies policy (`Config`) and the interface.
+- **Management API:** JSON requests and replies for a client's package window ([docs/client-api.md](docs/client-api.md)).
+
+Parity with WaypointMU's current package system is tracked in [docs/parity.md](docs/parity.md).
 
 ## Rule for everything here
 
@@ -15,16 +20,48 @@ later must not change the package format.
 ## Use
 
 The repository root is the Go package a host imports (`github.com/waypointmu/gmcpkg`); `cmd/gmcpkg` is the
-command-line tool (run it with no arguments for usage). Inside the `squat` go.work tree, build with `GOWORK=off`. As a
-private module, importers need `GOPRIVATE=github.com/waypointmu/*`. The Lua package manager is in `gmcpkg-lua`.
+command-line tool (run it with no arguments for usage). It needs no cgo. Inside the `squat` go.work tree, build with
+`GOWORK=off`. As a private module, importers need `GOPRIVATE=github.com/waypointmu/*`. The Lua package manager is in
+`gmcpkg-lua`.
 
 ```sh
 GOWORK=off go test ./...
 scripts/conformance.sh        # needs ../gmcpkg-std, python3 and jsonschema
+scripts/sync-rules.sh         # after the standard's rules.json changes
 ```
 
-Not implemented yet: the scanned chain (path B), intermediate certificates, key-rotation records, game-offered
-packages (path D), `.wpkz`, fetching over HTTPS, and saving client state to disk.
+Publishing alone, once and then for each release:
+
+```sh
+gmcpkg keygen -out root.key && gmcpkg keygen -out everyday.key      # keep root.key offline
+gmcpkg root -key root.key -namespaces 'you/*' -out root-1.json      # built into your hosts
+gmcpkg certify -key root.key -root root-1.json -subject everyday.key -namespaces 'you/*' -out cert.json
+gmcpkg check SRC                                                    # SRC/manifest.json, without "files"
+gmcpkg pack -key everyday.key -cert cert.json -dir SRC -out you-thing-1.0.0.mudcpk
+gmcpkg repo -key everyday.key -cert cert.json -root root-1.json -id you/main -namespaces 'you/*' -sequence 1 -out site *.mudcpk
+```
+
+**What ships.** Hidden files and `signatures/` never do. By default neither do a root `README*`, `tools/`, `source/`,
+`src/` (unless the manifest points into it), `node_modules/` and a few build files. A `.gmcpkgignore` adds patterns;
+`!pattern` ships something after all; `-no-default-ignore` turns the defaults off.
+
+## Data folder
+
+```
+state.json                    sources, trust choices, pins, revocations, installed records, grants
+store/<ns>/<name>/<release>/  each installed release: archive, manifest and records, files
+data/<world>/<ns>/<name>/     the package's own storage
+settings/<ns>/<name>.json     the player's setting values
+cache/                        downloads, by origin and hash
+```
+
+Changes are made under a file lock and `state.json` is replaced atomically, so a client and the CLI may share a folder.
+
+## Not implemented
+
+The scanned chain (path B) and intermediate certificates; compatibility statements and installing across targets
+(document 07, section 8); plain-files delivery (part I, section 8); upload (document 07, section 6); compatibility of a
+revoked key's releases re-listed by another key; migration from the old `.wpk` library.
 
 ## Never commit
 

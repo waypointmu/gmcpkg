@@ -1,0 +1,79 @@
+{
+ "name": "e05-dotted-unknown",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"dot\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <fspace.bar-list id=\"shields\" rows=\"{@Space.Shields:facings}\" label=\"Shield facings\" fallback=\"list\" unknown-attr=\"zz\">\n      <weird-element a=\"1\"><inner/></weird-element>\n      <column key=\"name\" title=\"NAME\"/>\n      <column key=\"pct\" title=\"PCT\"/>\n      <on event=\"select\" set=\"UI:cid\" to=\"{$event.key}\"/>\n    </fspace.bar-list>\n    <lcars.nav id=\"nav\" anchor=\"nav\" views=\"{@Nav:views}\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "dot",
+  "version": "1.0.0",
+  "source": "layouts/e05-dotted-unknown.layout.xml",
+  "sourceFnv": "91f24ba1",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "fspace.bar-list",
+      "id": "shields",
+      "props": {
+       "fallback": "list",
+       "label": "Shield facings",
+       "rows": {
+        "bind": {
+         "pkg": "Space.Shields",
+         "path": "facings"
+        }
+       },
+       "unknown-attr": "zz"
+      },
+      "columns": [
+       {
+        "key": "name",
+        "title": "NAME"
+       },
+       {
+        "key": "pct",
+        "title": "PCT"
+       }
+      ],
+      "on": [
+       {
+        "event": "select",
+        "set": "UI:cid",
+        "to": {
+         "event": "key"
+        }
+       }
+      ],
+      "children": [
+       {
+        "w": "weird-element",
+        "props": {
+         "a": "1"
+        },
+        "children": [
+         {
+          "w": "inner"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "w": "lcars.nav",
+      "id": "nav",
+      "anchor": "nav",
+      "props": {
+       "views": {
+        "bind": {
+         "pkg": "Nav",
+         "path": "views"
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

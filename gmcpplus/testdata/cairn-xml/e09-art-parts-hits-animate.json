@@ -1,0 +1,124 @@
+{
+ "name": "e09-art-parts-hits-animate",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"art\" version=\"1.0.0\">\n  <art src=\"art/one.svg\"/>\n  <art src=\"art/frame.svg\"/>\n  <animate ref=\"root_effect\" effect=\"blink\" when=\"{@Space.Ship.Status:alert}\" period=\"250\"/>\n  <screen id=\"s\" title=\"T\">\n    <svg-part ref=\"chrome_a\" fill=\"@color.chromeA\"/>\n    <svg-part ref=\"alert_edge\" stroke=\"@color.alert\"/>\n    <svg-part ref=\"plain\" fill=\"#ff0000\" stroke=\"none\"/>\n    <svg-part ref=\"nothing\"/>\n    <animate ref=\"alert_edge\" effect=\"pulse\" when=\"{fn:onAlert}\" period=\"1000\"/>\n    <animate ref=\"a2\" effect=\"sweep\"/>\n    <animate ref=\"a3\" effect=\"scan\" period=\"abc\"/>\n    <animate ref=\"a4\" effect=\"shimmer\" period=\"+5\"/>\n    <animate ref=\"a5\" effect=\"flicker\" period=\" 5\"/>\n    <hit ref=\"alert_pill\" accessible-name=\"Alert level\"><on event=\"click\" cmd=\"alert.cycle\"/></hit>\n    <hit ref=\"log_btn\" key=\"l\" value=\"log\" hover-fill=\"@color.accent2\" down-scale=\"0.97\"><on event=\"click\" set=\"UI:log\" to=\"true\"/></hit>\n    <hit ref=\"bare\"/>\n    <label anchor=\"t1\" text=\"{@Chrome:ship}\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "art",
+  "version": "1.0.0",
+  "source": "layouts/e09-art-parts-hits-animate.layout.xml",
+  "sourceFnv": "94849cf9",
+  "art": "art/frame.svg",
+  "parts": [
+   {
+    "ref": "chrome_a",
+    "fill": {
+     "token": "color.chromeA"
+    }
+   },
+   {
+    "ref": "alert_edge",
+    "stroke": {
+     "token": "color.alert"
+    }
+   },
+   {
+    "ref": "plain",
+    "fill": "#ff0000",
+    "stroke": "none"
+   },
+   {
+    "ref": "nothing"
+   }
+  ],
+  "hits": [
+   {
+    "ref": "alert_pill",
+    "name": "Alert level",
+    "on": [
+     {
+      "event": "click",
+      "cmd": "alert.cycle"
+     }
+    ]
+   },
+   {
+    "ref": "log_btn",
+    "value": "log",
+    "key": "l",
+    "hoverFill": {
+     "token": "color.accent2"
+    },
+    "downScale": "0.97",
+    "on": [
+     {
+      "event": "click",
+      "set": "UI:log",
+      "to": "true"
+     }
+    ]
+   },
+   {
+    "ref": "bare"
+   }
+  ],
+  "animate": [
+   {
+    "ref": "root_effect",
+    "effect": "blink",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alert"
+     }
+    },
+    "period": 250
+   },
+   {
+    "ref": "alert_edge",
+    "effect": "pulse",
+    "when": {
+     "fn": "onAlert"
+    },
+    "period": 1000
+   },
+   {
+    "ref": "a2",
+    "effect": "sweep"
+   },
+   {
+    "ref": "a3",
+    "effect": "scan"
+   },
+   {
+    "ref": "a4",
+    "effect": "shimmer",
+    "period": 5
+   },
+   {
+    "ref": "a5",
+    "effect": "flicker"
+   }
+  ],
+  "screens": [
+   {
+    "id": "s",
+    "title": "T",
+    "root": [
+     {
+      "w": "label",
+      "anchor": "t1",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Chrome",
+         "path": "ship"
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

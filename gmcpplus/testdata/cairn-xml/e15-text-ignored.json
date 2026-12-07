@@ -1,0 +1,39 @@
+{
+ "name": "e15-text-ignored",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"txt\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label>text content is not a property</label>\n    <vbox>mixed <label text=\"a\"/> content <label text=\"b\"/> here</vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "txt",
+  "version": "1.0.0",
+  "source": "layouts/e15-text-ignored.layout.xml",
+  "sourceFnv": "d0e7899e",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label"
+     },
+     {
+      "w": "vbox",
+      "children": [
+       {
+        "w": "label",
+        "props": {
+         "text": "a"
+        }
+       },
+       {
+        "w": "label",
+        "props": {
+         "text": "b"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

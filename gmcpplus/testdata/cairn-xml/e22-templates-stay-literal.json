@@ -1,0 +1,161 @@
+{
+ "name": "e22-templates-stay-literal",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"lit\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label text=\"{@A:x|shout}\"/>\n    <label text=\"before {@A:x|upper} {@B:y|%.7f} after\"/>\n    <label text=\"{@A:x|}\"/>\n    <label text=\"{@A:x|si:}\"/>\n    <label text=\"{@A:x|si:toolongunit}\"/>\n    <label text=\"{@A:x|%.2f\"/>\n    <label text=\"{@nocolon} and {@A:x|upper}\"/>\n    <label text=\"{@:x} {@A:x|upper}\"/>\n    <label text=\"{@foo}\"/>\n    <label text=\"{@A:b}} tail\"/>\n    <label text=\"{braces} only\"/>\n    <label text=\"{@A:x|default:}\"/>\n    <label text=\"{@A:x|default:a|b}\"/>\n    <label text=\"{@a|b:c}\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "lit",
+  "version": "1.0.0",
+  "source": "layouts/e22-templates-stay-literal.layout.xml",
+  "sourceFnv": "ef835f4e",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "{@A:x|shout}"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "before {@A:x|upper} {@B:y|%.7f} after"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "{@A:x|}"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "{@A:x|si:}"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "{@A:x|si:toolongunit}"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "{@A:x|%.2f"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "{@nocolon}",
+         " and ",
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          },
+          "filters": [
+           "upper"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "{@:x}",
+         " ",
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          },
+          "filters": [
+           "upper"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "{@foo}"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "b"
+          }
+         },
+         "} tail"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "{braces} only"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "A",
+         "path": "x"
+        },
+        "filters": [
+         "default:"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "{@A:x|default:a|b}"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "{@a|b:c}"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

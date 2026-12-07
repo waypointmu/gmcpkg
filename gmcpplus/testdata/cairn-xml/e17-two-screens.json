@@ -1,0 +1,37 @@
+{
+ "name": "e17-two-screens",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"two\" version=\"1.0.0\">\n  <screen id=\"one\"><label text=\"1\"/></screen>\n  <screen id=\"two\" title=\"Second\"><label text=\"2\"/></screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "two",
+  "version": "1.0.0",
+  "source": "layouts/e17-two-screens.layout.xml",
+  "sourceFnv": "34574438",
+  "screens": [
+   {
+    "id": "one",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "1"
+      }
+     }
+    ]
+   },
+   {
+    "id": "two",
+    "title": "Second",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "2"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

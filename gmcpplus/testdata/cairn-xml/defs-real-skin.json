@@ -1,0 +1,63 @@
+{
+ "name": "defs-real-skin",
+ "kind": "defs",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Widget definitions of the TNG skin (draft amendment A5). lcars.nav is the view switch: a column of\n     pills, one per row of Nav:views. The SVG element id=\"pill\" in art/widgets/nav.svg is the template. -->\n<widget-defs format=\"1\">\n  <widget-def id=\"lcars.nav\" fallback=\"list\">\n    <art src=\"art/widgets/nav.svg\"/>\n    <prop name=\"views\"/>\n    <repeat ref=\"pill\" rows=\"{@prop:views}\">\n      <part y=\"{fn:navY}\"/>\n      <part ref=\"pill-bg\" fill=\"{fn:navFill}\"/>\n      <part ref=\"pill-label\" text=\"{@row:title}\"/>\n      <on event=\"click\" show=\"{$event.key}\"/>\n    </repeat>\n  </widget-def>\n</widget-defs>\n",
+ "expect": {
+  "format": 1,
+  "kind": "widget-defs",
+  "source": "widgets/defs.xml",
+  "defs": [
+   {
+    "id": "lcars.nav",
+    "fallback": "list",
+    "art": "art/widgets/nav.svg",
+    "props": [
+     {
+      "name": "views"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "pill",
+      "rows": {
+       "prop": "views"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "y": {
+          "fn": "navY"
+         }
+        }
+       },
+       {
+        "ref": "pill-bg",
+        "attrs": {
+         "fill": {
+          "fn": "navFill"
+         }
+        }
+       },
+       {
+        "ref": "pill-label",
+        "attrs": {
+         "text": {
+          "row": "title"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "show": {
+         "event": "key"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "name": "e19-no-version-no-id",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\"><screen><label text=\"x\"/></screen></layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "",
+  "version": "",
+  "source": "layouts/e19-no-version-no-id.layout.xml",
+  "sourceFnv": "d97ae598",
+  "screens": [
+   {
+    "id": "",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "x"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

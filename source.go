@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/waypointmu/gmcpkg/gmcpplus"
 )
 
 // IgnoreFile, in a source folder, lists what does not ship: one pattern a line, "#" for
@@ -28,6 +30,9 @@ var DefaultIgnore = []string{"/README*", "/tools/", "/source/", "/src/", "node_m
 type BuildOptions struct {
 	Ignore     []string // further patterns, after the ignore file's
 	NoDefaults bool
+	// KeepXML ships a GMCP+ package's XML sources beside the compiled files, for clients that
+	// read only XML (SPEC.3 3.3.3, the transition).
+	KeepXML bool
 }
 
 type ignoreRule struct {
@@ -96,6 +101,7 @@ type sourceTree struct {
 	manifest Object
 	payload  map[string][]byte
 	excluded []string // folders end in "/"
+	warnings []gmcpplus.Issue
 }
 
 // walkSource reads a source folder's manifest and the files that ship.
@@ -187,7 +193,67 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 			}
 		}
 	}
+	if err := t.compileGMCP(dir, o); err != nil {
+		return nil, err
+	}
 	return t, addDocsIndex(man, t.payload)
+}
+
+// compileGMCP gives a GMCP+ package its compiled forms (SPEC.3 3.2.22): gmcp.json and the
+// compiled layouts, catalogue and widget definitions replace the XML, and the profile names
+// gmcp.json. A folder that has only compiled files is checked and left alone.
+func (t *sourceTree) compileGMCP(dir string, o BuildOptions) error {
+	var m Manifest
+	if decode(t.manifest, &m) != nil {
+		return nil // the manifest's own checks say what is wrong
+	}
+	if p, ok := m.Profiles[gmcpplus.Profile]; !ok || p.File != gmcpplus.XMLFile && p.File != gmcpplus.JSONFile {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	files := root.FS()
+	_, xerr := fs.Stat(files, gmcpplus.XMLFile)
+	_, jerr := fs.Stat(files, gmcpplus.JSONFile)
+	if xerr != nil && jerr != nil {
+		return nil // the profile names a missing file, which is reported as such
+	}
+	r, err := gmcpplus.Compile(files)
+	if err != nil {
+		return FieldErrors{{"profiles." + gmcpplus.Profile, err.Error()}}
+	}
+	var bad FieldErrors
+	for _, i := range r.Issues {
+		if i.Warning {
+			t.warnings = append(t.warnings, i)
+		} else {
+			bad.add(i.File, "%s: %s", i.Code, i.Message)
+		}
+	}
+	if len(bad) > 0 {
+		return bad
+	}
+	if len(r.Files) == 0 {
+		return nil
+	}
+	if !o.KeepXML {
+		for _, name := range r.Sources {
+			delete(t.payload, name)
+			t.excluded = append(t.excluded, name)
+		}
+	}
+	for name, b := range r.Files {
+		t.payload[name] = b
+	}
+	if profiles, ok := t.manifest["profiles"].(map[string]any); ok {
+		if p, ok := profiles[gmcpplus.Profile].(map[string]any); ok {
+			p["file"] = gmcpplus.JSONFile
+		}
+	}
+	return nil
 }
 
 // withFiles completes the manifest and returns its canonical bytes.
@@ -209,6 +275,8 @@ type SourceReport struct {
 	Errors   FieldErrors `json:"errors,omitempty"`
 	Files    []File      `json:"files"`              // what would ship
 	Excluded []string    `json:"excluded,omitempty"` // what is left out
+	// Warnings are the GMCP+ checks that do not stop packing.
+	Warnings []gmcpplus.Issue `json:"warnings,omitempty"`
 }
 
 // CheckSource checks a source folder as packing would, reporting every problem by field. The
@@ -216,9 +284,13 @@ type SourceReport struct {
 func CheckSource(dir string, o BuildOptions) (SourceReport, error) {
 	t, err := walkSource(dir, o)
 	if err != nil {
+		var fe FieldErrors
+		if errors.As(err, &fe) {
+			return SourceReport{Errors: fe, Files: []File{}}, nil
+		}
 		return SourceReport{}, err
 	}
-	r := SourceReport{Files: fileList(t.payload), Excluded: t.excluded}
+	r := SourceReport{Files: fileList(t.payload), Excluded: t.excluded, Warnings: t.warnings}
 	if _, err := t.withFiles(); err != nil {
 		var fe FieldErrors
 		if errors.As(err, &fe) {

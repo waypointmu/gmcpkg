@@ -1,0 +1,93 @@
+{
+ "name": "e24-when-in",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"wi\" version=\"1.0.0\">\n  <art src=\"art/a.svg\"/>\n  <animate ref=\"alert_edge\" effect=\"pulse\" when=\"{@Space.Ship.Status:alert}\" when-in=\"yellow red\" period=\"1000\"/>\n  <animate ref=\"one\" effect=\"glow\" when=\"{@Space.Ship.Status:alert}\" when-in=\"  Red  \"/>\n  <animate ref=\"empty\" effect=\"glow\" when=\"{@Space.Ship.Status:alert}\" when-in=\"\"/>\n  <animate ref=\"plain\" effect=\"glow\" when=\"{@Space.Ship.Status:alarm}\"/>\n  <animate ref=\"nowhen\" effect=\"glow\" when-in=\"a b\"/>\n  <animate ref=\"multi\" effect=\"glow\" when=\"{@S:a}\" when-in=\"a&#9;b&#10;c  d\"/>\n  <screen id=\"s\">\n    <art id=\"a\" src=\"art/a.svg\"><animate ref=\"inner\" effect=\"spin\" when=\"{@Space.Ship.Status:alert}\" when-in=\"green\"/></art>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "wi",
+  "version": "1.0.0",
+  "source": "layouts/e24-when-in.layout.xml",
+  "sourceFnv": "cf2c98e7",
+  "art": "art/a.svg",
+  "animate": [
+   {
+    "ref": "alert_edge",
+    "effect": "pulse",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alert"
+     }
+    },
+    "whenIn": [
+     "yellow",
+     "red"
+    ],
+    "period": 1000
+   },
+   {
+    "ref": "one",
+    "effect": "glow",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alert"
+     }
+    },
+    "whenIn": [
+     "Red"
+    ]
+   },
+   {
+    "ref": "empty",
+    "effect": "glow",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alert"
+     }
+    }
+   },
+   {
+    "ref": "plain",
+    "effect": "glow",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alarm"
+     }
+    }
+   },
+   {
+    "ref": "nowhen",
+    "effect": "glow",
+    "whenIn": [
+     "a",
+     "b"
+    ]
+   },
+   {
+    "ref": "multi",
+    "effect": "glow",
+    "when": {
+     "bind": {
+      "pkg": "S",
+      "path": "a"
+     }
+    },
+    "whenIn": [
+     "a",
+     "b",
+     "c",
+     "d"
+    ]
+   }
+  ],
+  "screens": [
+   {
+    "id": "s",
+    "root": []
+   }
+  ]
+ }
+}

@@ -1,0 +1,35 @@
+{
+ "name": "e02-entities-quotes",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"ent\" version=\"1.0.0\">\n  <screen id=\"s\" title='Q &amp; A &lt;1&gt;'>\n    <label text=\"a &quot;b&quot; &apos;c&apos; &#65;&#x42;\" tip='say \"hi\"' note=\"x > y\"/>\n    <label text='it&apos;s' alt=\"&#x1F600; emoji\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "ent",
+  "version": "1.0.0",
+  "source": "layouts/e02-entities-quotes.layout.xml",
+  "sourceFnv": "a46da285",
+  "screens": [
+   {
+    "id": "s",
+    "title": "Q & A <1>",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "note": "x > y",
+       "text": "a \"b\" 'c' AB",
+       "tip": "say \"hi\""
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "alt": "😀 emoji",
+       "text": "it's"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

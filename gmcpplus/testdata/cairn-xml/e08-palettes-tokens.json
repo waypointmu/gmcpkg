@@ -1,0 +1,55 @@
+{
+ "name": "e08-palettes-tokens",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"pal\" version=\"1.0.0\">\n  <tokens><token name=\"radius\" value=\"22\"/><token name=\"font.body\" value=\"Antonio\"/></tokens>\n  <tokens><token name=\"stroke\" value=\"2\"/><token value=\"noname\"/></tokens>\n  <palettes by=\"{@Space.Ship.Status:alert}\" default=\"green\">\n    <palette for=\"green\"><token name=\"color.accent\" value=\"#ff9900\"/><token name=\"color.alert\" value=\"#ff2a1f\" edge=\"true\"/></palette>\n    <palette for=\"red\"><token name=\"color.accent\" value=\"#ff2a1f\"/><token name=\"color.warn\" value=\"#f00\" edge=\"true\"/><token name=\"color.alert\" value=\"#f00\" edge=\"true\"/></palette>\n    <palette><token name=\"x\" value=\"y\"/></palette>\n    <palette for=\"green\"><token name=\"color.accent\" value=\"#00ff00\"/></palette>\n  </palettes>\n  <screen id=\"s\"><label text=\"p\"/></screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "pal",
+  "version": "1.0.0",
+  "source": "layouts/e08-palettes-tokens.layout.xml",
+  "sourceFnv": "3af3b6a5",
+  "tokens": {
+   "": "noname",
+   "font.body": "Antonio",
+   "radius": "22",
+   "stroke": "2"
+  },
+  "palettes": {
+   "by": {
+    "pkg": "Space.Ship.Status",
+    "path": "alert"
+   },
+   "default": "green",
+   "sets": {
+    "": {
+     "x": "y"
+    },
+    "green": {
+     "color.accent": "#00ff00"
+    },
+    "red": {
+     "color.accent": "#ff2a1f",
+     "color.alert": "#f00",
+     "color.warn": "#f00"
+    }
+   },
+   "edge": [
+    "color.alert",
+    "color.warn"
+   ]
+  },
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "p"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,131 @@
+{
+ "name": "e07-actions-args",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"act\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <button id=\"lock\" text=\"LOCK\">\n      <on event=\"click\" cmd=\"target.lock\" args='{\"cid\":\"{@UI:cid}\",\"n\":3,\"f\":1.5,\"b\":true,\"z\":null,\"arr\":[\"{$event.key}\",\"x\",{\"deep\":\"{fn:f}\"}],\"tok\":\"@color.accent\",\"lit\":\"plain\"}'/>\n      <on event=\"click\" cmd=\"helm.stick\" args='{\"yaw\":\"{$event.value.yaw}\"}'/>\n      <on event=\"select\" cmd=\"x\" args=\"{fn:lockArgs}\"/>\n      <on event=\"click\" set=\"UI:tab_command\" to=\"ops\"/>\n      <on event=\"click\" set=\"UI:cid\" to=\"{$event.key}\"/>\n      <on event=\"click\" show=\"{$event.key}\"/>\n      <on event=\"click\" show=\"tactical\"/>\n      <on event=\"click\" emit=\"select\"/>\n      <on event=\"bad\" cmd=\"y\" args=\"{not json\"/>\n      <on event=\"empty\" cmd=\"z\" args=\"   \"/>\n      <on event=\"scalar\" cmd=\"w\" args=\"42\"/>\n      <on event=\"str\" cmd=\"v\" args='\"{@UI:cid}\"'/>\n      <on/>\n    </button>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "act",
+  "version": "1.0.0",
+  "source": "layouts/e07-actions-args.layout.xml",
+  "sourceFnv": "7973ba3c",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "button",
+      "id": "lock",
+      "props": {
+       "text": "LOCK"
+      },
+      "on": [
+       {
+        "event": "click",
+        "cmd": "target.lock",
+        "args": {
+         "arr": [
+          {
+           "event": "key"
+          },
+          "x",
+          {
+           "deep": {
+            "fn": "f"
+           }
+          }
+         ],
+         "b": true,
+         "cid": {
+          "bind": {
+           "pkg": "UI",
+           "path": "cid"
+          }
+         },
+         "f": 1.5,
+         "lit": "plain",
+         "n": 3,
+         "tok": {
+          "token": "color.accent"
+         },
+         "z": null
+        }
+       },
+       {
+        "event": "click",
+        "cmd": "helm.stick",
+        "args": {
+         "yaw": {
+          "event": "value.yaw"
+         }
+        }
+       },
+       {
+        "event": "select",
+        "cmd": "x",
+        "args": {
+         "fn": "lockArgs"
+        }
+       },
+       {
+        "event": "click",
+        "set": "UI:tab_command",
+        "to": "ops"
+       },
+       {
+        "event": "click",
+        "set": "UI:cid",
+        "to": {
+         "event": "key"
+        }
+       },
+       {
+        "event": "click",
+        "show": {
+         "event": "key"
+        }
+       },
+       {
+        "event": "click",
+        "show": "tactical"
+       },
+       {
+        "event": "click",
+        "emit": "select"
+       },
+       {
+        "event": "bad",
+        "cmd": "y",
+        "args": {
+         "error": "args are not valid JSON",
+         "raw": "{not json"
+        }
+       },
+       {
+        "event": "empty",
+        "cmd": "z"
+       },
+       {
+        "event": "scalar",
+        "cmd": "w",
+        "args": 42
+       },
+       {
+        "event": "str",
+        "cmd": "v",
+        "args": {
+         "bind": {
+          "pkg": "UI",
+          "path": "cid"
+         }
+        }
+       },
+       {
+        "event": ""
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

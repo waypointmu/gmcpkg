@@ -1,0 +1,33 @@
+{
+ "name": "e13-unicode",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"uni\" version=\"1.0.0\">\n  <screen id=\"s\" title=\"Brücke – 艦橋\">\n    <label id=\"ü\" text=\"Größe: 300 µs — ünïcödé 日本語 😀\"/>\n    <label text=\"&#x65E5;&#x672C;\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "uni",
+  "version": "1.0.0",
+  "source": "layouts/e13-unicode.layout.xml",
+  "sourceFnv": "fcad84e5",
+  "screens": [
+   {
+    "id": "s",
+    "title": "Brücke – 艦橋",
+    "root": [
+     {
+      "w": "label",
+      "id": "ü",
+      "props": {
+       "text": "Größe: 300 µs — ünïcödé 日本語 😀"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "日本"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

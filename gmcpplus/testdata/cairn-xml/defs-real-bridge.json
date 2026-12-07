@@ -1,0 +1,2030 @@
+{
+ "name": "defs-real-bridge",
+ "kind": "defs",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Package-drawn widgets (amendment A5). Each is SVG art with named parts; the parts take their values from the\n     instance's props, from rows, and from functions in scripts/js/main.js. Colours that follow the alert are\n     @color.* tokens of the skin. -->\n<widget-defs format=\"1\">\n  <widget-def id=\"fspace.bar-list\" fallback=\"list\">\n    <art src=\"art/widgets/bar-list.svg\"/>\n    <prop name=\"rows\"/> <prop name=\"label\"/>\n    <part ref=\"caption\" text=\"{@prop:label}\"/>\n    <repeat ref=\"row\" rows=\"{@prop:rows}\">\n      <part y=\"{fn:blY}\"/>\n      <part ref=\"row-name\" text=\"{fn:blName}\"/>\n      <part ref=\"row-fill\" width=\"{fn:blWidth}\" fill=\"{fn:blTone}\"/>\n      <part ref=\"row-val\" text=\"{fn:blVal}\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.gauge\" fallback=\"gauge label\">\n    <art src=\"art/widgets/gauge.svg\"/>\n    <prop name=\"value\" default=\"0\"/> <prop name=\"max\" default=\"100\"/> <prop name=\"label\"/>\n    <part ref=\"needle\" rotate=\"{fn:gaugeAngle}\" fill=\"@color.accent\" stroke=\"@color.accent\"/>\n    <part ref=\"value\" text=\"{fn:gaugeText}\"/>\n    <part ref=\"caption\" text=\"{@prop:label}\"/>\n  </widget-def>\n  <widget-def id=\"fspace.scope\" fallback=\"radar list\">\n    <art src=\"art/widgets/scope.svg\"/>\n    <prop name=\"contacts\"/> <prop name=\"selected\"/>\n    <repeat ref=\"dot\" rows=\"{@prop:contacts}\">\n      <part x=\"{fn:scopeX}\" y=\"{fn:scopeY}\"/>\n      <part ref=\"dot-mark\" fill=\"{fn:scopeTone}\"/>\n      <part ref=\"dot-sel\" visible=\"{fn:isSelected}\"/>\n      <part ref=\"dot-name\" text=\"{fn:rowName}\"/>\n      <on event=\"click\" emit=\"select\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.contact-picker\" fallback=\"list\">\n    <art src=\"art/widgets/picker.svg\"/>\n    <prop name=\"contacts\"/> <prop name=\"selected\"/>\n    <repeat ref=\"pill\" rows=\"{@prop:contacts}\">\n      <part y=\"{fn:pkY}\"/>\n      <part ref=\"pill-bg\" fill=\"{fn:pkBg}\"/>\n      <part ref=\"pill-name\" text=\"{fn:pkLabel}\"/>\n      <part ref=\"pill-sub\" text=\"{fn:pkSub}\"/>\n      <on event=\"click\" emit=\"select\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.group-picker\" fallback=\"list\">\n    <art src=\"art/widgets/picker.svg\"/>\n    <prop name=\"groups\"/> <prop name=\"selected\"/>\n    <repeat ref=\"pill\" rows=\"{@prop:groups}\">\n      <part y=\"{fn:pkY}\"/>\n      <part ref=\"pill-bg\" fill=\"{fn:pkBg}\"/>\n      <part ref=\"pill-name\" text=\"{fn:pkLabel}\"/>\n      <part ref=\"pill-sub\" text=\"{fn:pkSub}\"/>\n      <on event=\"click\" emit=\"select\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.team-assigner\" fallback=\"list\">\n    <art src=\"art/widgets/team-assigner.svg\"/>\n    <prop name=\"teams\"/> <prop name=\"systems\"/>\n    <repeat ref=\"team\" rows=\"{@prop:teams}\">\n      <part y=\"{fn:taTeamY}\"/>\n      <part ref=\"team-bg\" fill=\"{fn:taTeamBg}\"/>\n      <part ref=\"team-text\" text=\"{fn:taTeamText}\"/>\n      <on event=\"click\" set=\"UI:team\" to=\"{$event.key}\"/>\n    </repeat>\n    <repeat ref=\"sys\" rows=\"{@prop:systems}\">\n      <part x=\"214\" y=\"{fn:taTeamY}\"/>\n      <part ref=\"sys-text\" text=\"{fn:sysText}\"/>\n      <on event=\"click\" emit=\"assign\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.pad-diagram\" fallback=\"list\">\n    <art src=\"art/widgets/pad-diagram.svg\"/>\n    <prop name=\"pads\"/> <prop name=\"selected\"/> <prop name=\"progress\" default=\"0\"/>\n    <part ref=\"beam\" opacity=\"{fn:beamOpacity}\"/>\n    <repeat ref=\"pad\" rows=\"{@prop:pads}\">\n      <part x=\"{fn:padX}\" y=\"{fn:padY}\"/>\n      <part ref=\"pad-ring\" fill=\"{fn:padFill}\"/>\n      <part ref=\"pad-num\" text=\"{@row:$key}\"/>\n      <on event=\"click\" emit=\"select\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.sector-map\" fallback=\"list\">\n    <art src=\"art/widgets/sector-map.svg\"/>\n    <prop name=\"map\"/> <prop name=\"contacts\"/> <prop name=\"course\"/>\n    <hit ref=\"bg\"><on event=\"click\" emit=\"plot\"/></hit>\n    <repeat ref=\"body\" rows=\"{@prop:map}\">\n      <part x=\"{fn:bodyX}\" y=\"{fn:bodyY}\"/>\n      <part ref=\"body-name\" text=\"{@row:name}\"/>\n      <on event=\"click\" emit=\"select\"/>\n    </repeat>\n    <repeat ref=\"ctc\" rows=\"{@prop:contacts}\">\n      <part x=\"{fn:mapCtcX}\" y=\"{fn:mapCtcY}\"/>\n      <part ref=\"ctc-mark\" fill=\"{fn:scopeTone}\"/>\n    </repeat>\n  </widget-def>\n  <widget-def id=\"fspace.portrait\" fallback=\"label\">\n    <art src=\"art/widgets/portrait.svg\"/>\n    <prop name=\"name\"/> <prop name=\"model\"/> <prop name=\"mood\"/>\n    <part ref=\"head\" fill=\"{fn:portraitFill}\"/>\n    <part ref=\"name\" text=\"{@prop:name}\"/>\n    <part ref=\"mood\" text=\"{@prop:mood}\"/>\n  </widget-def>\n  <widget-def id=\"fspace.schematic\" fallback=\"label\">\n    <art src=\"art/ships.svg\"/>\n    <prop name=\"sprite\"/> <prop name=\"zones\"/>\n    <part ref=\"cruiser\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"frigate\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"scout\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"freighter\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"marauder\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"station\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"decks\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"transporter-pad\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"planet-m\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"planet-j\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"planet-d\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"planet-k\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"asteroids\" visible=\"{fn:showSprite}\"/>\n    <part ref=\"cruiser.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.port_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.starboard_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.fore_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.port_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.starboard_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.aft_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.torpedo_launcher\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"cruiser.z.tractor_beam\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.port_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.starboard_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.fore_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.aft_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"frigate.z.torpedo_launcher\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.port_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.starboard_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"scout.z.fore_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.port_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.starboard_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.fore_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"freighter.z.tractor_beam\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.port_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.starboard_nacelle\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.fore_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.torpedo_launcher\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"marauder.z.tractor_beam\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.hull\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.warp_core\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.impulse_engine\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.sensor_array\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.shield_generator\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.torpedo_launcher\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.tractor_beam\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.north_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.east_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.south_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"station.z.west_phaser\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"decks.z.deck1\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"decks.z.deck2\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"decks.z.deck3\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"decks.z.deck4\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_1\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_2\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_3\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_4\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_5\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_6\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_7\" opacity=\"{fn:zoneOpacity}\"/>\n    <part ref=\"transporter-pad.z.pad_8\" opacity=\"{fn:zoneOpacity}\"/>\n    <hit ref=\"cruiser.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.port_nacelle\" value=\"port_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.starboard_nacelle\" value=\"starboard_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.fore_phaser\" value=\"fore_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.port_phaser\" value=\"port_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.starboard_phaser\" value=\"starboard_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.aft_phaser\" value=\"aft_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.torpedo_launcher\" value=\"torpedo_launcher\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"cruiser.z.tractor_beam\" value=\"tractor_beam\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.port_nacelle\" value=\"port_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.starboard_nacelle\" value=\"starboard_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.fore_phaser\" value=\"fore_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.aft_phaser\" value=\"aft_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"frigate.z.torpedo_launcher\" value=\"torpedo_launcher\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.port_nacelle\" value=\"port_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.starboard_nacelle\" value=\"starboard_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"scout.z.fore_phaser\" value=\"fore_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.port_nacelle\" value=\"port_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.starboard_nacelle\" value=\"starboard_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.fore_phaser\" value=\"fore_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"freighter.z.tractor_beam\" value=\"tractor_beam\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.port_nacelle\" value=\"port_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.starboard_nacelle\" value=\"starboard_nacelle\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.fore_phaser\" value=\"fore_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.torpedo_launcher\" value=\"torpedo_launcher\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"marauder.z.tractor_beam\" value=\"tractor_beam\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.hull\" value=\"hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.warp_core\" value=\"warp_core\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.impulse_engine\" value=\"impulse_engine\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.sensor_array\" value=\"sensor_array\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.shield_generator\" value=\"shield_generator\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.torpedo_launcher\" value=\"torpedo_launcher\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.tractor_beam\" value=\"tractor_beam\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.north_phaser\" value=\"north_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.east_phaser\" value=\"east_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.south_phaser\" value=\"south_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"station.z.west_phaser\" value=\"west_phaser\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"decks.z.deck1\" value=\"deck1\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"decks.z.deck2\" value=\"deck2\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"decks.z.deck3\" value=\"deck3\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"decks.z.deck4\" value=\"deck4\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_1\" value=\"pad_1\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_2\" value=\"pad_2\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_3\" value=\"pad_3\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_4\" value=\"pad_4\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_5\" value=\"pad_5\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_6\" value=\"pad_6\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_7\" value=\"pad_7\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"transporter-pad.z.pad_8\" value=\"pad_8\"><on event=\"click\" emit=\"click\"/></hit>\n  </widget-def>\n</widget-defs>\n",
+ "expect": {
+  "format": 1,
+  "kind": "widget-defs",
+  "source": "widgets/defs.xml",
+  "defs": [
+   {
+    "id": "fspace.bar-list",
+    "fallback": "list",
+    "art": "art/widgets/bar-list.svg",
+    "props": [
+     {
+      "name": "rows"
+     },
+     {
+      "name": "label"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "caption",
+      "attrs": {
+       "text": {
+        "prop": "label"
+       }
+      }
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "row",
+      "rows": {
+       "prop": "rows"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "y": {
+          "fn": "blY"
+         }
+        }
+       },
+       {
+        "ref": "row-name",
+        "attrs": {
+         "text": {
+          "fn": "blName"
+         }
+        }
+       },
+       {
+        "ref": "row-fill",
+        "attrs": {
+         "fill": {
+          "fn": "blTone"
+         },
+         "width": {
+          "fn": "blWidth"
+         }
+        }
+       },
+       {
+        "ref": "row-val",
+        "attrs": {
+         "text": {
+          "fn": "blVal"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.contact-picker",
+    "fallback": "list",
+    "art": "art/widgets/picker.svg",
+    "props": [
+     {
+      "name": "contacts"
+     },
+     {
+      "name": "selected"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "pill",
+      "rows": {
+       "prop": "contacts"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "y": {
+          "fn": "pkY"
+         }
+        }
+       },
+       {
+        "ref": "pill-bg",
+        "attrs": {
+         "fill": {
+          "fn": "pkBg"
+         }
+        }
+       },
+       {
+        "ref": "pill-name",
+        "attrs": {
+         "text": {
+          "fn": "pkLabel"
+         }
+        }
+       },
+       {
+        "ref": "pill-sub",
+        "attrs": {
+         "text": {
+          "fn": "pkSub"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.gauge",
+    "fallback": "gauge label",
+    "art": "art/widgets/gauge.svg",
+    "props": [
+     {
+      "name": "value",
+      "default": "0"
+     },
+     {
+      "name": "max",
+      "default": "100"
+     },
+     {
+      "name": "label"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "needle",
+      "attrs": {
+       "fill": {
+        "token": "color.accent"
+       },
+       "rotate": {
+        "fn": "gaugeAngle"
+       },
+       "stroke": {
+        "token": "color.accent"
+       }
+      }
+     },
+     {
+      "ref": "value",
+      "attrs": {
+       "text": {
+        "fn": "gaugeText"
+       }
+      }
+     },
+     {
+      "ref": "caption",
+      "attrs": {
+       "text": {
+        "prop": "label"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": "fspace.group-picker",
+    "fallback": "list",
+    "art": "art/widgets/picker.svg",
+    "props": [
+     {
+      "name": "groups"
+     },
+     {
+      "name": "selected"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "pill",
+      "rows": {
+       "prop": "groups"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "y": {
+          "fn": "pkY"
+         }
+        }
+       },
+       {
+        "ref": "pill-bg",
+        "attrs": {
+         "fill": {
+          "fn": "pkBg"
+         }
+        }
+       },
+       {
+        "ref": "pill-name",
+        "attrs": {
+         "text": {
+          "fn": "pkLabel"
+         }
+        }
+       },
+       {
+        "ref": "pill-sub",
+        "attrs": {
+         "text": {
+          "fn": "pkSub"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.pad-diagram",
+    "fallback": "list",
+    "art": "art/widgets/pad-diagram.svg",
+    "props": [
+     {
+      "name": "pads"
+     },
+     {
+      "name": "selected"
+     },
+     {
+      "name": "progress",
+      "default": "0"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "beam",
+      "attrs": {
+       "opacity": {
+        "fn": "beamOpacity"
+       }
+      }
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "pad",
+      "rows": {
+       "prop": "pads"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "fn": "padX"
+         },
+         "y": {
+          "fn": "padY"
+         }
+        }
+       },
+       {
+        "ref": "pad-ring",
+        "attrs": {
+         "fill": {
+          "fn": "padFill"
+         }
+        }
+       },
+       {
+        "ref": "pad-num",
+        "attrs": {
+         "text": {
+          "row": "$key"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.portrait",
+    "fallback": "label",
+    "art": "art/widgets/portrait.svg",
+    "props": [
+     {
+      "name": "name"
+     },
+     {
+      "name": "model"
+     },
+     {
+      "name": "mood"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "head",
+      "attrs": {
+       "fill": {
+        "fn": "portraitFill"
+       }
+      }
+     },
+     {
+      "ref": "name",
+      "attrs": {
+       "text": {
+        "prop": "name"
+       }
+      }
+     },
+     {
+      "ref": "mood",
+      "attrs": {
+       "text": {
+        "prop": "mood"
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": "fspace.schematic",
+    "fallback": "label",
+    "art": "art/ships.svg",
+    "props": [
+     {
+      "name": "sprite"
+     },
+     {
+      "name": "zones"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "cruiser",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "frigate",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "scout",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "freighter",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "marauder",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "station",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "decks",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "planet-m",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "planet-j",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "planet-d",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "planet-k",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "asteroids",
+      "attrs": {
+       "visible": {
+        "fn": "showSprite"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.port_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.starboard_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.fore_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.port_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.starboard_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.aft_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.torpedo_launcher",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "cruiser.z.tractor_beam",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.port_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.starboard_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.fore_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.aft_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "frigate.z.torpedo_launcher",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.port_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.starboard_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "scout.z.fore_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.port_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.starboard_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.fore_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "freighter.z.tractor_beam",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.port_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.starboard_nacelle",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.fore_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.torpedo_launcher",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "marauder.z.tractor_beam",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.hull",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.warp_core",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.impulse_engine",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.sensor_array",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.shield_generator",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.torpedo_launcher",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.tractor_beam",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.north_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.east_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.south_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "station.z.west_phaser",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "decks.z.deck1",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "decks.z.deck2",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "decks.z.deck3",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "decks.z.deck4",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_1",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_2",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_3",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_4",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_5",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_6",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_7",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     },
+     {
+      "ref": "transporter-pad.z.pad_8",
+      "attrs": {
+       "opacity": {
+        "fn": "zoneOpacity"
+       }
+      }
+     }
+    ],
+    "hits": [
+     {
+      "ref": "cruiser.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.port_nacelle",
+      "value": "port_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.starboard_nacelle",
+      "value": "starboard_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.fore_phaser",
+      "value": "fore_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.port_phaser",
+      "value": "port_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.starboard_phaser",
+      "value": "starboard_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.aft_phaser",
+      "value": "aft_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.torpedo_launcher",
+      "value": "torpedo_launcher",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "cruiser.z.tractor_beam",
+      "value": "tractor_beam",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.port_nacelle",
+      "value": "port_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.starboard_nacelle",
+      "value": "starboard_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.fore_phaser",
+      "value": "fore_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.aft_phaser",
+      "value": "aft_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "frigate.z.torpedo_launcher",
+      "value": "torpedo_launcher",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.port_nacelle",
+      "value": "port_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.starboard_nacelle",
+      "value": "starboard_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "scout.z.fore_phaser",
+      "value": "fore_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.port_nacelle",
+      "value": "port_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.starboard_nacelle",
+      "value": "starboard_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.fore_phaser",
+      "value": "fore_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "freighter.z.tractor_beam",
+      "value": "tractor_beam",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.port_nacelle",
+      "value": "port_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.starboard_nacelle",
+      "value": "starboard_nacelle",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.fore_phaser",
+      "value": "fore_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.torpedo_launcher",
+      "value": "torpedo_launcher",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "marauder.z.tractor_beam",
+      "value": "tractor_beam",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.hull",
+      "value": "hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.warp_core",
+      "value": "warp_core",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.impulse_engine",
+      "value": "impulse_engine",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.sensor_array",
+      "value": "sensor_array",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.shield_generator",
+      "value": "shield_generator",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.torpedo_launcher",
+      "value": "torpedo_launcher",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.tractor_beam",
+      "value": "tractor_beam",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.north_phaser",
+      "value": "north_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.east_phaser",
+      "value": "east_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.south_phaser",
+      "value": "south_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "station.z.west_phaser",
+      "value": "west_phaser",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "decks.z.deck1",
+      "value": "deck1",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "decks.z.deck2",
+      "value": "deck2",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "decks.z.deck3",
+      "value": "deck3",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "decks.z.deck4",
+      "value": "deck4",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_1",
+      "value": "pad_1",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_2",
+      "value": "pad_2",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_3",
+      "value": "pad_3",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_4",
+      "value": "pad_4",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_5",
+      "value": "pad_5",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_6",
+      "value": "pad_6",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_7",
+      "value": "pad_7",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "transporter-pad.z.pad_8",
+      "value": "pad_8",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.scope",
+    "fallback": "radar list",
+    "art": "art/widgets/scope.svg",
+    "props": [
+     {
+      "name": "contacts"
+     },
+     {
+      "name": "selected"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "dot",
+      "rows": {
+       "prop": "contacts"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "fn": "scopeX"
+         },
+         "y": {
+          "fn": "scopeY"
+         }
+        }
+       },
+       {
+        "ref": "dot-mark",
+        "attrs": {
+         "fill": {
+          "fn": "scopeTone"
+         }
+        }
+       },
+       {
+        "ref": "dot-sel",
+        "attrs": {
+         "visible": {
+          "fn": "isSelected"
+         }
+        }
+       },
+       {
+        "ref": "dot-name",
+        "attrs": {
+         "text": {
+          "fn": "rowName"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.sector-map",
+    "fallback": "list",
+    "art": "art/widgets/sector-map.svg",
+    "props": [
+     {
+      "name": "map"
+     },
+     {
+      "name": "contacts"
+     },
+     {
+      "name": "course"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "body",
+      "rows": {
+       "prop": "map"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "fn": "bodyX"
+         },
+         "y": {
+          "fn": "bodyY"
+         }
+        }
+       },
+       {
+        "ref": "body-name",
+        "attrs": {
+         "text": {
+          "row": "name"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       }
+      ]
+     },
+     {
+      "ref": "ctc",
+      "rows": {
+       "prop": "contacts"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "fn": "mapCtcX"
+         },
+         "y": {
+          "fn": "mapCtcY"
+         }
+        }
+       },
+       {
+        "ref": "ctc-mark",
+        "attrs": {
+         "fill": {
+          "fn": "scopeTone"
+         }
+        }
+       }
+      ]
+     }
+    ],
+    "hits": [
+     {
+      "ref": "bg",
+      "on": [
+       {
+        "event": "click",
+        "emit": "plot"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fspace.team-assigner",
+    "fallback": "list",
+    "art": "art/widgets/team-assigner.svg",
+    "props": [
+     {
+      "name": "teams"
+     },
+     {
+      "name": "systems"
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "team",
+      "rows": {
+       "prop": "teams"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "y": {
+          "fn": "taTeamY"
+         }
+        }
+       },
+       {
+        "ref": "team-bg",
+        "attrs": {
+         "fill": {
+          "fn": "taTeamBg"
+         }
+        }
+       },
+       {
+        "ref": "team-text",
+        "attrs": {
+         "text": {
+          "fn": "taTeamText"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "set": "UI:team",
+        "to": {
+         "event": "key"
+        }
+       }
+      ]
+     },
+     {
+      "ref": "sys",
+      "rows": {
+       "prop": "systems"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": "214",
+         "y": {
+          "fn": "taTeamY"
+         }
+        }
+       },
+       {
+        "ref": "sys-text",
+        "attrs": {
+         "text": {
+          "fn": "sysText"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "assign"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

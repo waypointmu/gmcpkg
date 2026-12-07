@@ -1,0 +1,31 @@
+{
+ "name": "e03-comments-cdata-pi",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- before root -->\n<?target data?>\n<layout format=\"1\" id=\"cm\" version=\"1.0.0\"><!-- one -->\n  <screen id=\"s\"><!-- two -->\n    <label text=\"a\"><![CDATA[ raw <b> & text ]]></label><!-- three -->\n    <label text=\"b\"/>\n  </screen>\n</layout>\n<!-- after root -->\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "cm",
+  "version": "1.0.0",
+  "source": "layouts/e03-comments-cdata-pi.layout.xml",
+  "sourceFnv": "85fdb6c5",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "a"
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": "b"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,153 @@
+{
+ "name": "e23-templates-in-actions",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"act\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <button id=\"b\" label=\"go {@Nav:active.title|upper}\">\n      <on event=\"click\" cmd=\"goto\" args='{\"where\":\"{@Nav:active.name}\",\"label\":\"View {@Nav:active.title|upper}!\",\"n\":\"{@Space.Ship.Status:hull.cur|%d}\",\"list\":[\"{@A:x|lower}\",\"plain\"],\"deep\":{\"k\":\"{@A:x}\"}}'/>\n      <on event=\"click\" set=\"UI:status\" to=\"SHLD {@Space.Ship.Status:shields_pct|%d}%\"/>\n      <on event=\"click\" show=\"{@Nav:active.name|lower}\"/>\n      <on event=\"click\" cmd=\"plain\" args=\"{@A:x|upper}\"/>\n      <on event=\"click\" cmd=\"whole\" args=\"{@A:x}\"/>\n      <on event=\"click\" cmd=\"fn\" args=\"{fn:make}\"/>\n    </button>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "act",
+  "version": "1.0.0",
+  "source": "layouts/e23-templates-in-actions.layout.xml",
+  "sourceFnv": "6a5c3dac",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "button",
+      "id": "b",
+      "props": {
+       "label": {
+        "tpl": [
+         "go ",
+         {
+          "bind": {
+           "pkg": "Nav",
+           "path": "active.title"
+          },
+          "filters": [
+           "upper"
+          ]
+         }
+        ]
+       }
+      },
+      "on": [
+       {
+        "event": "click",
+        "cmd": "goto",
+        "args": {
+         "deep": {
+          "k": {
+           "bind": {
+            "pkg": "A",
+            "path": "x"
+           }
+          }
+         },
+         "label": {
+          "tpl": [
+           "View ",
+           {
+            "bind": {
+             "pkg": "Nav",
+             "path": "active.title"
+            },
+            "filters": [
+             "upper"
+            ]
+           },
+           "!"
+          ]
+         },
+         "list": [
+          {
+           "bind": {
+            "pkg": "A",
+            "path": "x"
+           },
+           "filters": [
+            "lower"
+           ]
+          },
+          "plain"
+         ],
+         "n": {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "hull.cur"
+          },
+          "filters": [
+           "%d"
+          ]
+         },
+         "where": {
+          "bind": {
+           "pkg": "Nav",
+           "path": "active.name"
+          }
+         }
+        }
+       },
+       {
+        "event": "click",
+        "set": "UI:status",
+        "to": {
+         "tpl": [
+          "SHLD ",
+          {
+           "bind": {
+            "pkg": "Space.Ship.Status",
+            "path": "shields_pct"
+           },
+           "filters": [
+            "%d"
+           ]
+          },
+          "%"
+         ]
+        }
+       },
+       {
+        "event": "click",
+        "show": {
+         "bind": {
+          "pkg": "Nav",
+          "path": "active.name"
+         },
+         "filters": [
+          "lower"
+         ]
+        }
+       },
+       {
+        "event": "click",
+        "cmd": "plain",
+        "args": {
+         "error": "args are not valid JSON",
+         "raw": "{@A:x|upper}"
+        }
+       },
+       {
+        "event": "click",
+        "cmd": "whole",
+        "args": {
+         "bind": {
+          "pkg": "A",
+          "path": "x"
+         }
+        }
+       },
+       {
+        "event": "click",
+        "cmd": "fn",
+        "args": {
+         "fn": "make"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

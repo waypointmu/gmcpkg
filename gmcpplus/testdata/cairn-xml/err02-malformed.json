@@ -1,0 +1,10 @@
+{
+ "kind": "error",
+ "xml": "<layout id=\"a\">\n  <screen>\n </layout>",
+ "expectError": {
+  "code": "BAD_XML",
+  "line": 3,
+  "col": 2
+ },
+ "name": "err02-malformed"
+}

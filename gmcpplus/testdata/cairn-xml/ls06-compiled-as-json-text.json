@@ -1,0 +1,7 @@
+{
+ "kind": "loadSource",
+ "compiled": "{\"format\": 1, \"kind\": \"layout\", \"id\": \"json-text\", \"version\": \"1.0.0\", \"source\": \"\", \"screens\": [{\"id\": \"s\", \"root\": [{\"w\": \"label\", \"props\": {\"text\": \"x\"}}]}]}",
+ "expectSource": "compiled",
+ "expectId": "json-text",
+ "name": "ls06-compiled-as-json-text"
+}

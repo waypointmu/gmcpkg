@@ -1,0 +1,43 @@
+{
+ "name": "e16-skipped-at-node-level",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"skip\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <vbox id=\"v\">\n      <transition ref=\"v\" on=\"show\" ms=\"100\"/>\n      <state ref=\"v\" on=\"hover\" fill=\"#fff\"/>\n      <animate ref=\"v\" effect=\"pulse\"/>\n      <panels><panel/></panels>\n      <svg-part ref=\"v\" fill=\"#000\"/>\n      <art src=\"x.svg\"/>\n      <tokens><token name=\"a\" value=\"b\"/></tokens>\n      <hit ref=\"inner\"><on event=\"click\" cmd=\"c\"/></hit>\n      <label text=\"kept\"/>\n    </vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "skip",
+  "version": "1.0.0",
+  "source": "layouts/e16-skipped-at-node-level.layout.xml",
+  "sourceFnv": "c1b0e9a1",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "vbox",
+      "id": "v",
+      "children": [
+       {
+        "w": "hit",
+        "props": {
+         "ref": "inner"
+        },
+        "on": [
+         {
+          "event": "click",
+          "cmd": "c"
+         }
+        ]
+       },
+       {
+        "w": "label",
+        "props": {
+         "text": "kept"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

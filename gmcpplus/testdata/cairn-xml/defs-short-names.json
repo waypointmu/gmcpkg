@@ -1,0 +1,63 @@
+{
+ "name": "defs-short-names",
+ "kind": "defs",
+ "xml": "<widget-defs>\n  <widget-def id=\"s.dots\" fallback=\"list\">\n    <art src=\"art/s.mudart\"/>\n    <prop name=\"x\"/>\n    <part ref=\"mark\" x=\"{@prop:x}\"/>\n    <repeat ref=\"dot\" rows=\"{@prop:x}\">\n      <part x=\"{@row:x}\" y=\"{@row:y}\" opacity=\"{@row:o}\"/>\n      <part ref=\"name\" text=\"{@row:n}\"/>\n    </repeat>\n  </widget-def>\n</widget-defs>\n",
+ "expect": {
+  "format": 1,
+  "kind": "widget-defs",
+  "source": "widgets/defs.xml",
+  "defs": [
+   {
+    "id": "s.dots",
+    "fallback": "list",
+    "art": "art/s.mudart",
+    "props": [
+     {
+      "name": "x"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "mark",
+      "attrs": {
+       "x": {
+        "prop": "x"
+       }
+      }
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "dot",
+      "rows": {
+       "prop": "x"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "row": "x"
+         },
+         "y": {
+          "row": "y"
+         },
+         "opacity": {
+          "row": "o"
+         }
+        }
+       },
+       {
+        "ref": "name",
+        "attrs": {
+         "text": {
+          "row": "n"
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

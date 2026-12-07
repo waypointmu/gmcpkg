@@ -1,0 +1,190 @@
+{
+ "name": "e21-templates-mixed",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"tpl\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label text=\"SHLD {@Space.Ship.Status:shields_pct|%d|default:-}%\"/>\n    <label text=\"HULL {@Space.Ship.Status:hull.cur|%d}/{@Space.Ship.Status:hull.max|%d}\"/>\n    <label text=\"{@Nav:active.title|upper} VIEW\"/>\n    <label text=\"{@A:x}{@B:y}\"/>\n    <label text=\"{@A:x} {@B:y|upper}\"/>\n    <label text=\"it's {@A:x|default:a 'b' \\ c} ok\"/>\n    <label text=\"{@Space.Power:pools.total_w|si:W}\"/>\n    <label title=\"{@Nav:active.name}\" text=\"  lead {@A:x}\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "tpl",
+  "version": "1.0.0",
+  "source": "layouts/e21-templates-mixed.layout.xml",
+  "sourceFnv": "a9a820a3",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "SHLD ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "shields_pct"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         },
+         "%"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "HULL ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "hull.cur"
+          },
+          "filters": [
+           "%d"
+          ]
+         },
+         "/",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "hull.max"
+          },
+          "filters": [
+           "%d"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "Nav",
+           "path": "active.title"
+          },
+          "filters": [
+           "upper"
+          ]
+         },
+         " VIEW"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          }
+         },
+         {
+          "bind": {
+           "pkg": "B",
+           "path": "y"
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          }
+         },
+         " ",
+         {
+          "bind": {
+           "pkg": "B",
+           "path": "y"
+          },
+          "filters": [
+           "upper"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "it's ",
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          },
+          "filters": [
+           "default:a 'b' \\ c"
+          ]
+         },
+         " ok"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Power",
+         "path": "pools.total_w"
+        },
+        "filters": [
+         "si:W"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "tpl": [
+         "lead ",
+         {
+          "bind": {
+           "pkg": "A",
+           "path": "x"
+          }
+         }
+        ]
+       },
+       "title": {
+        "bind": {
+         "pkg": "Nav",
+         "path": "active.name"
+        }
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

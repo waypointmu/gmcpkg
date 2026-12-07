@@ -1,0 +1,130 @@
+{
+ "name": "real-skin-chrome-cell",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- The cell-class chrome: no art. A status line, the view list, the game's view in a slot and the\n     textport, in one flat flow. -->\n<layout format=\"1\" id=\"chrome-cell\" version=\"1.0.0\">\n  <screen id=\"chrome\" title=\"Bridge\">\n    <vbox gap=\"1\">\n      <label id=\"status\" style=\"title\" text=\"{@Space.Ship.Status:name|upper} - {@Nav:active.title|upper} - {@Space.Ship.Status:alert|upper|default:GREEN} ALERT\"/>\n      <hbox weight=\"1\" gap=\"1\">\n        <list id=\"nav\" rows=\"{@Nav:views}\" selectable=\"true\" size=\"14\">\n          <column key=\"title\" title=\"VIEW\"/>\n          <on event=\"select\" show=\"{$event.key}\"/>\n        </list>\n        <vbox weight=\"1\" gap=\"1\">\n          <slot region=\"main\" weight=\"1\"/>\n          <textport id=\"text\" size=\"8\"/>\n        </vbox>\n      </hbox>\n    </vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "chrome-cell",
+  "version": "1.0.0",
+  "source": "layouts/chrome-cell.layout.xml",
+  "sourceFnv": "4a0006d3",
+  "screens": [
+   {
+    "id": "chrome",
+    "title": "Bridge",
+    "root": [
+     {
+      "w": "vbox",
+      "props": {
+       "gap": "1"
+      },
+      "children": [
+       {
+        "w": "label",
+        "id": "status",
+        "props": {
+         "style": "title",
+         "text": {
+          "tpl": [
+           {
+            "bind": {
+             "pkg": "Space.Ship.Status",
+             "path": "name"
+            },
+            "filters": [
+             "upper"
+            ]
+           },
+           " - ",
+           {
+            "bind": {
+             "pkg": "Nav",
+             "path": "active.title"
+            },
+            "filters": [
+             "upper"
+            ]
+           },
+           " - ",
+           {
+            "bind": {
+             "pkg": "Space.Ship.Status",
+             "path": "alert"
+            },
+            "filters": [
+             "upper",
+             "default:GREEN"
+            ]
+           },
+           " ALERT"
+          ]
+         }
+        }
+       },
+       {
+        "w": "hbox",
+        "props": {
+         "gap": "1",
+         "weight": "1"
+        },
+        "children": [
+         {
+          "w": "list",
+          "id": "nav",
+          "props": {
+           "rows": {
+            "bind": {
+             "pkg": "Nav",
+             "path": "views"
+            }
+           },
+           "selectable": "true",
+           "size": "14"
+          },
+          "columns": [
+           {
+            "key": "title",
+            "title": "VIEW"
+           }
+          ],
+          "on": [
+           {
+            "event": "select",
+            "show": {
+             "event": "key"
+            }
+           }
+          ]
+         },
+         {
+          "w": "vbox",
+          "props": {
+           "gap": "1",
+           "weight": "1"
+          },
+          "children": [
+           {
+            "w": "slot",
+            "props": {
+             "region": "main",
+             "weight": "1"
+            }
+           },
+           {
+            "w": "textport",
+            "id": "text",
+            "props": {
+             "size": "8"
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

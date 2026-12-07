@@ -1,0 +1,28 @@
+{
+ "kind": "loadSource",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"from-xml\" version=\"1.0.0\"><screen id=\"s\"><label text=\"x\"/></screen></layout>\n",
+ "compiled": {
+  "format": 1,
+  "kind": "layout",
+  "id": "from-compiled",
+  "version": "1.0.0",
+  "source": "",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "x"
+      }
+     }
+    ]
+   }
+  ],
+  "sourceFnv": "bc62b0fb"
+ },
+ "expectSource": "compiled",
+ "expectId": "from-compiled",
+ "name": "ls01-compiled-current"
+}

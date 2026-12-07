@@ -1,0 +1,13 @@
+{
+ "name": "e12-no-screen",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"noscreen\" version=\"1.0.0\"/>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "noscreen",
+  "version": "1.0.0",
+  "source": "layouts/e12-no-screen.layout.xml",
+  "sourceFnv": "f7ebc003",
+  "screens": []
+ }
+}

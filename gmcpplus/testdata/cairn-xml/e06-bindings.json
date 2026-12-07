@@ -1,0 +1,145 @@
+{
+ "name": "e06-bindings",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"bind\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label id=\"a\" text=\"{@Space.Ship.Status:name}\"/>\n    <label id=\"b\" text=\"{@Space.Nav:warp.factor}\" max=\"{@UI:}\" x=\"{@UI:cid}extra\"/>\n    <label id=\"c\" text=\"{fn:shipName}\" y=\"{fn:bad name}\" z=\"{fn:$ok_1}\"/>\n    <label id=\"d\" text=\"{$event.value.yaw}\" e=\"{$event.}\" f=\"{$event.a-b}\"/>\n    <label id=\"e\" text=\"@color.accent\" g=\"@x\" h=\"@ x\" i=\"@a:b\" j=\"@\" k=\"@color.a:b\" l=\"@color.has space\"/>\n    <label id=\"f\" text=\"  {@UI:cid}  \" m=\" literal \" n=\"{@:p}\" o=\"{@a}\" p=\"{@a:b:c}\" q=\"{}\" r=\"{ }\"/>\n    <label id=\"g\" text=\"\" s=\"1.5\" t=\"true\"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "bind",
+  "version": "1.0.0",
+  "source": "layouts/e06-bindings.layout.xml",
+  "sourceFnv": "8032c2fc",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "id": "a",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "name"
+        }
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "b",
+      "props": {
+       "max": {
+        "bind": {
+         "pkg": "UI",
+         "path": ""
+        }
+       },
+       "text": {
+        "bind": {
+         "pkg": "Space.Nav",
+         "path": "warp.factor"
+        }
+       },
+       "x": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "UI",
+           "path": "cid"
+          }
+         },
+         "extra"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "c",
+      "props": {
+       "text": {
+        "fn": "shipName"
+       },
+       "y": "{fn:bad name}",
+       "z": {
+        "fn": "$ok_1"
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "d",
+      "props": {
+       "e": "{$event.}",
+       "f": "{$event.a-b}",
+       "text": {
+        "event": "value.yaw"
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "e",
+      "props": {
+       "g": {
+        "token": "x"
+       },
+       "h": "@ x",
+       "i": "@a:b",
+       "j": "@",
+       "k": {
+        "token": "color.a:b"
+       },
+       "l": {
+        "token": "color.has space"
+       },
+       "text": {
+        "token": "color.accent"
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "f",
+      "props": {
+       "m": " literal ",
+       "n": {
+        "tpl": [
+         "{@:p}"
+        ]
+       },
+       "o": {
+        "tpl": [
+         "{@a}"
+        ]
+       },
+       "p": {
+        "bind": {
+         "pkg": "a",
+         "path": "b:c"
+        }
+       },
+       "q": "{}",
+       "r": "{ }",
+       "text": {
+        "bind": {
+         "pkg": "UI",
+         "path": "cid"
+        }
+       }
+      }
+     },
+     {
+      "w": "label",
+      "id": "g",
+      "props": {
+       "s": "1.5",
+       "t": "true",
+       "text": ""
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,175 @@
+{
+ "name": "e14-deep",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"deep\" version=\"1.0.0\"><screen id=\"s\"><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><vbox><label text=\"bottom\"/></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></vbox></screen></layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "deep",
+  "version": "1.0.0",
+  "source": "layouts/e14-deep.layout.xml",
+  "sourceFnv": "53b49fb6",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "vbox",
+      "children": [
+       {
+        "w": "vbox",
+        "children": [
+         {
+          "w": "vbox",
+          "children": [
+           {
+            "w": "vbox",
+            "children": [
+             {
+              "w": "vbox",
+              "children": [
+               {
+                "w": "vbox",
+                "children": [
+                 {
+                  "w": "vbox",
+                  "children": [
+                   {
+                    "w": "vbox",
+                    "children": [
+                     {
+                      "w": "vbox",
+                      "children": [
+                       {
+                        "w": "vbox",
+                        "children": [
+                         {
+                          "w": "vbox",
+                          "children": [
+                           {
+                            "w": "vbox",
+                            "children": [
+                             {
+                              "w": "vbox",
+                              "children": [
+                               {
+                                "w": "vbox",
+                                "children": [
+                                 {
+                                  "w": "vbox",
+                                  "children": [
+                                   {
+                                    "w": "vbox",
+                                    "children": [
+                                     {
+                                      "w": "vbox",
+                                      "children": [
+                                       {
+                                        "w": "vbox",
+                                        "children": [
+                                         {
+                                          "w": "vbox",
+                                          "children": [
+                                           {
+                                            "w": "vbox",
+                                            "children": [
+                                             {
+                                              "w": "vbox",
+                                              "children": [
+                                               {
+                                                "w": "vbox",
+                                                "children": [
+                                                 {
+                                                  "w": "vbox",
+                                                  "children": [
+                                                   {
+                                                    "w": "vbox",
+                                                    "children": [
+                                                     {
+                                                      "w": "vbox",
+                                                      "children": [
+                                                       {
+                                                        "w": "vbox",
+                                                        "children": [
+                                                         {
+                                                          "w": "vbox",
+                                                          "children": [
+                                                           {
+                                                            "w": "vbox",
+                                                            "children": [
+                                                             {
+                                                              "w": "vbox",
+                                                              "children": [
+                                                               {
+                                                                "w": "vbox",
+                                                                "children": [
+                                                                 {
+                                                                  "w": "label",
+                                                                  "props": {
+                                                                   "text": "bottom"
+                                                                  }
+                                                                 }
+                                                                ]
+                                                               }
+                                                              ]
+                                                             }
+                                                            ]
+                                                           }
+                                                          ]
+                                                         }
+                                                        ]
+                                                       }
+                                                      ]
+                                                     }
+                                                    ]
+                                                   }
+                                                  ]
+                                                 }
+                                                ]
+                                               }
+                                              ]
+                                             }
+                                            ]
+                                           }
+                                          ]
+                                         }
+                                        ]
+                                       }
+                                      ]
+                                     }
+                                    ]
+                                   }
+                                  ]
+                                 }
+                                ]
+                               }
+                              ]
+                             }
+                            ]
+                           }
+                          ]
+                         }
+                        ]
+                       }
+                      ]
+                     }
+                    ]
+                   }
+                  ]
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

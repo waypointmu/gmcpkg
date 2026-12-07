@@ -1,0 +1,10 @@
+{
+ "kind": "error",
+ "xml": "",
+ "expectError": {
+  "code": "BAD_XML",
+  "line": 1,
+  "col": 1
+ },
+ "name": "err04-empty"
+}

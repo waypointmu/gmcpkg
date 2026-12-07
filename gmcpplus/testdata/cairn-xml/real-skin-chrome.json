@@ -1,0 +1,411 @@
+{
+ "name": "real-skin-chrome",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- The TNG chrome (draft amendments A4, A6, A7). It is the ship's frame, alert control, nav and the\n     textport, and a slot where the game's own view is drawn. Palettes follow the ship's alert level;\n     the frame recolours from them with <svg-part> and no script. Palettes are the CMCP tng theme\n     (pal.normal and pal.red, with the role mapping of CMCP 19.3). -->\n<layout format=\"1\" id=\"chrome\" version=\"1.0.0\">\n  <tokens>\n    <token name=\"radius\" value=\"22\"/>\n    <token name=\"stroke\" value=\"2\"/>\n    <token name=\"font.body\" value=\"Antonio\"/>\n    <token name=\"font.title\" value=\"Antonio\"/>\n    <token name=\"color.pillActive\" value=\"#ffffff\"/>\n  </tokens>\n  <palettes by=\"{@Space.Ship.Status:alert}\" default=\"green\">\n    <palette for=\"green\">\n      <token name=\"color.accent\" value=\"#ff9900\"/>\n      <token name=\"color.accent2\" value=\"#99ccff\"/>\n      <token name=\"color.text\" value=\"#ffcc99\"/>\n      <token name=\"color.dim\" value=\"#cc99cc\"/>\n      <token name=\"color.bg\" value=\"#000000\"/>\n      <token name=\"color.panel\" value=\"#14101e\"/>\n      <token name=\"color.ok\" value=\"#ffcc66\" edge=\"true\"/>\n      <token name=\"color.warn\" value=\"#cc6666\" edge=\"true\"/>\n      <token name=\"color.alert\" value=\"#ff2a1f\" edge=\"true\"/>\n      <token name=\"color.chromeA\" value=\"#ff9900\"/>\n      <token name=\"color.chromeB\" value=\"#ffcc99\"/>\n      <token name=\"color.chromeC\" value=\"#cc99cc\"/>\n      <token name=\"color.pill\" value=\"#cc99cc\"/>\n    </palette>\n    <palette for=\"yellow\">\n      <!-- 19.3: yellow alert is edge-style; r and x take the red set (the theme has no yellow set) and\n           the edge is #ffcc33. -->\n      <token name=\"color.accent\" value=\"#ff9900\"/>\n      <token name=\"color.accent2\" value=\"#99ccff\"/>\n      <token name=\"color.text\" value=\"#ffcc99\"/>\n      <token name=\"color.dim\" value=\"#cc99cc\"/>\n      <token name=\"color.bg\" value=\"#000000\"/>\n      <token name=\"color.panel\" value=\"#14101e\"/>\n      <token name=\"color.ok\" value=\"#ff5a44\" edge=\"true\"/>\n      <token name=\"color.warn\" value=\"#ff2a1f\" edge=\"true\"/>\n      <token name=\"color.alert\" value=\"#ffcc33\" edge=\"true\"/>\n      <token name=\"color.chromeA\" value=\"#ff9900\"/>\n      <token name=\"color.chromeB\" value=\"#ffcc99\"/>\n      <token name=\"color.chromeC\" value=\"#cc99cc\"/>\n      <token name=\"color.pill\" value=\"#cc99cc\"/>\n    </palette>\n    <palette for=\"red\">\n      <token name=\"color.accent\" value=\"#ff2a1f\"/>\n      <token name=\"color.accent2\" value=\"#ffb0a0\"/>\n      <token name=\"color.text\" value=\"#ff8a7a\"/>\n      <token name=\"color.dim\" value=\"#b3202a\"/>\n      <token name=\"color.bg\" value=\"#140000\"/>\n      <token name=\"color.panel\" value=\"#220606\"/>\n      <token name=\"color.ok\" value=\"#ff5a44\" edge=\"true\"/>\n      <token name=\"color.warn\" value=\"#ff2a1f\" edge=\"true\"/>\n      <token name=\"color.alert\" value=\"#ff2a1f\" edge=\"true\"/>\n      <token name=\"color.chromeA\" value=\"#ff2a1f\"/>\n      <token name=\"color.chromeB\" value=\"#ff8a7a\"/>\n      <token name=\"color.chromeC\" value=\"#b3202a\"/>\n      <token name=\"color.pill\" value=\"#8a1622\"/>\n    </palette>\n  </palettes>\n  <art src=\"art/frame.svg\"/>\n  <screen id=\"chrome\" title=\"Bridge\">\n    <svg-part ref=\"bg\" fill=\"@color.bg\"/>\n    <svg-part ref=\"chrome_a\" fill=\"@color.chromeA\"/>\n    <svg-part ref=\"chrome_b\" fill=\"@color.chromeB\"/>\n    <svg-part ref=\"chrome_c\" fill=\"@color.chromeC\"/>\n    <svg-part ref=\"alert_edge\" stroke=\"@color.alert\"/>\n    <svg-part ref=\"text\" stroke=\"@color.accent2\"/>\n    <svg-part ref=\"main\" stroke=\"@color.dim\"/>\n    <animate ref=\"alert_edge\" effect=\"pulse\" when=\"{@Space.Ship.Status:alert}\" when-in=\"yellow red\" period=\"1000\"/>\n\n    <label anchor=\"t1\" style=\"bar\" text=\"{@Space.Ship.Status:name|upper}\"/>\n    <label anchor=\"t2\" style=\"bar\" text=\"{@Space.Ship.Status:class|upper}\"/>\n    <label anchor=\"t3\" style=\"bar\" text=\"{@Nav:active.title|upper}\"/>\n    <label anchor=\"t4\" style=\"bar\" text=\"SHLD {@Space.Ship.Status:shields_pct|%d|default:-}%\"/>\n    <label anchor=\"alert_pill\" style=\"pill\" text=\"{@Space.Ship.Status:alert|upper|default:GREEN} ALERT\"/>\n    <label anchor=\"log_btn\" style=\"pill\" text=\"LOG\"/>\n    <label anchor=\"b1\" style=\"bar\" text=\"{@Nav:active.title|upper} VIEW\"/>\n    <label anchor=\"b2\" style=\"bar\" text=\"PWR {@Space.Ship.Status:power_pct|%d|default:-}%\"/>\n    <label anchor=\"b3\" style=\"bar\" text=\"CORE {@Space.Ship.Status:core_pct|%d|default:-}%  HULL {@Space.Ship.Status:hull.cur|%d|default:-}/{@Space.Ship.Status:hull.max|%d|default:-}\"/>\n\n    <lcars.nav id=\"nav\" anchor=\"nav\" views=\"{@Nav:views}\" rows=\"{@Nav:views}\" selectable=\"true\" fallback=\"list\">\n      <column key=\"title\" title=\"VIEW\"/>\n      <on event=\"select\" show=\"{$event.key}\"/>\n    </lcars.nav>\n\n    <slot region=\"main\" anchor=\"main\"/>\n    <textport id=\"text\" anchor=\"text\"/>\n\n    <hit ref=\"alert_pill\" accessible-name=\"Alert level\">\n      <on event=\"click\" cmd=\"alert.cycle\"/>\n    </hit>\n    <hit ref=\"log_btn\" key=\"l\" hover-fill=\"@color.accent2\" accessible-name=\"Expand the text log\">\n      <on event=\"click\" set=\"UI:log\" to=\"true\"/>\n    </hit>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "chrome",
+  "version": "1.0.0",
+  "source": "layouts/chrome.layout.xml",
+  "sourceFnv": "1576414a",
+  "art": "art/frame.svg",
+  "tokens": {
+   "color.pillActive": "#ffffff",
+   "font.body": "Antonio",
+   "font.title": "Antonio",
+   "radius": "22",
+   "stroke": "2"
+  },
+  "palettes": {
+   "by": {
+    "pkg": "Space.Ship.Status",
+    "path": "alert"
+   },
+   "default": "green",
+   "sets": {
+    "green": {
+     "color.accent": "#ff9900",
+     "color.accent2": "#99ccff",
+     "color.alert": "#ff2a1f",
+     "color.bg": "#000000",
+     "color.chromeA": "#ff9900",
+     "color.chromeB": "#ffcc99",
+     "color.chromeC": "#cc99cc",
+     "color.dim": "#cc99cc",
+     "color.ok": "#ffcc66",
+     "color.panel": "#14101e",
+     "color.pill": "#cc99cc",
+     "color.text": "#ffcc99",
+     "color.warn": "#cc6666"
+    },
+    "red": {
+     "color.accent": "#ff2a1f",
+     "color.accent2": "#ffb0a0",
+     "color.alert": "#ff2a1f",
+     "color.bg": "#140000",
+     "color.chromeA": "#ff2a1f",
+     "color.chromeB": "#ff8a7a",
+     "color.chromeC": "#b3202a",
+     "color.dim": "#b3202a",
+     "color.ok": "#ff5a44",
+     "color.panel": "#220606",
+     "color.pill": "#8a1622",
+     "color.text": "#ff8a7a",
+     "color.warn": "#ff2a1f"
+    },
+    "yellow": {
+     "color.accent": "#ff9900",
+     "color.accent2": "#99ccff",
+     "color.alert": "#ffcc33",
+     "color.bg": "#000000",
+     "color.chromeA": "#ff9900",
+     "color.chromeB": "#ffcc99",
+     "color.chromeC": "#cc99cc",
+     "color.dim": "#cc99cc",
+     "color.ok": "#ff5a44",
+     "color.panel": "#14101e",
+     "color.pill": "#cc99cc",
+     "color.text": "#ffcc99",
+     "color.warn": "#ff2a1f"
+    }
+   },
+   "edge": [
+    "color.alert",
+    "color.ok",
+    "color.warn"
+   ]
+  },
+  "parts": [
+   {
+    "ref": "bg",
+    "fill": {
+     "token": "color.bg"
+    }
+   },
+   {
+    "ref": "chrome_a",
+    "fill": {
+     "token": "color.chromeA"
+    }
+   },
+   {
+    "ref": "chrome_b",
+    "fill": {
+     "token": "color.chromeB"
+    }
+   },
+   {
+    "ref": "chrome_c",
+    "fill": {
+     "token": "color.chromeC"
+    }
+   },
+   {
+    "ref": "alert_edge",
+    "stroke": {
+     "token": "color.alert"
+    }
+   },
+   {
+    "ref": "text",
+    "stroke": {
+     "token": "color.accent2"
+    }
+   },
+   {
+    "ref": "main",
+    "stroke": {
+     "token": "color.dim"
+    }
+   }
+  ],
+  "hits": [
+   {
+    "ref": "alert_pill",
+    "name": "Alert level",
+    "on": [
+     {
+      "event": "click",
+      "cmd": "alert.cycle"
+     }
+    ]
+   },
+   {
+    "ref": "log_btn",
+    "key": "l",
+    "hoverFill": {
+     "token": "color.accent2"
+    },
+    "name": "Expand the text log",
+    "on": [
+     {
+      "event": "click",
+      "set": "UI:log",
+      "to": "true"
+     }
+    ]
+   }
+  ],
+  "animate": [
+   {
+    "ref": "alert_edge",
+    "effect": "pulse",
+    "when": {
+     "bind": {
+      "pkg": "Space.Ship.Status",
+      "path": "alert"
+     }
+    },
+    "whenIn": [
+     "yellow",
+     "red"
+    ],
+    "period": 1000
+   }
+  ],
+  "screens": [
+   {
+    "id": "chrome",
+    "title": "Bridge",
+    "root": [
+     {
+      "w": "label",
+      "anchor": "t1",
+      "props": {
+       "style": "bar",
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "name"
+        },
+        "filters": [
+         "upper"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "t2",
+      "props": {
+       "style": "bar",
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "class"
+        },
+        "filters": [
+         "upper"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "t3",
+      "props": {
+       "style": "bar",
+       "text": {
+        "bind": {
+         "pkg": "Nav",
+         "path": "active.title"
+        },
+        "filters": [
+         "upper"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "t4",
+      "props": {
+       "style": "bar",
+       "text": {
+        "tpl": [
+         "SHLD ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "shields_pct"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         },
+         "%"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "alert_pill",
+      "props": {
+       "style": "pill",
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "alert"
+          },
+          "filters": [
+           "upper",
+           "default:GREEN"
+          ]
+         },
+         " ALERT"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "log_btn",
+      "props": {
+       "style": "pill",
+       "text": "LOG"
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "b1",
+      "props": {
+       "style": "bar",
+       "text": {
+        "tpl": [
+         {
+          "bind": {
+           "pkg": "Nav",
+           "path": "active.title"
+          },
+          "filters": [
+           "upper"
+          ]
+         },
+         " VIEW"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "b2",
+      "props": {
+       "style": "bar",
+       "text": {
+        "tpl": [
+         "PWR ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "power_pct"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         },
+         "%"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "anchor": "b3",
+      "props": {
+       "style": "bar",
+       "text": {
+        "tpl": [
+         "CORE ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "core_pct"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         },
+         "%  HULL ",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "hull.cur"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         },
+         "/",
+         {
+          "bind": {
+           "pkg": "Space.Ship.Status",
+           "path": "hull.max"
+          },
+          "filters": [
+           "%d",
+           "default:-"
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "w": "lcars.nav",
+      "id": "nav",
+      "anchor": "nav",
+      "props": {
+       "fallback": "list",
+       "rows": {
+        "bind": {
+         "pkg": "Nav",
+         "path": "views"
+        }
+       },
+       "selectable": "true",
+       "views": {
+        "bind": {
+         "pkg": "Nav",
+         "path": "views"
+        }
+       }
+      },
+      "columns": [
+       {
+        "key": "title",
+        "title": "VIEW"
+       }
+      ],
+      "on": [
+       {
+        "event": "select",
+        "show": {
+         "event": "key"
+        }
+       }
+      ]
+     },
+     {
+      "w": "slot",
+      "anchor": "main",
+      "props": {
+       "region": "main"
+      }
+     },
+     {
+      "w": "textport",
+      "id": "text",
+      "anchor": "text"
+     }
+    ]
+   }
+  ]
+ }
+}

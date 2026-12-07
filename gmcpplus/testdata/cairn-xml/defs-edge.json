@@ -1,0 +1,161 @@
+{
+ "name": "defs-edge",
+ "kind": "defs",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<widget-defs format=\"1\">\n  <widget-def id=\"z.last\" fallback=\"list table\"><art src=\"art/z.svg\"/></widget-def>\n  <widget-def id=\"a.first\" fallback=\"gauge\">\n    <art src=\"art/a.svg\"/><art src=\"art/ignored.svg\"/>\n    <prop name=\"value\" default=\"0\"/> <prop name=\"label\"/> <prop name=\"max\" default=\"100\"/>\n    <part ref=\"needle\" rotate=\"{fn:angle}\" fill=\"@color.accent\" stroke=\"#f00\"/>\n    <part ref=\"caption\" text=\"{@prop:label}\" opacity=\"{@row:alpha}\" x=\"{@row:$key}\" y=\"{@Space.Nav:y}\" visible=\"{$event.v}\"/>\n    <part text=\"no ref\"/>\n    <repeat ref=\"dot\" rows=\"{@prop:contacts}\">\n      <part x=\"{fn:dotX}\" y=\"{fn:dotY}\"/>\n      <part ref=\"dot-name\" text=\"{@row:name}\" fill=\"@color.dim\"/>\n      <on event=\"click\" emit=\"select\"/>\n      <on event=\"click\" cmd=\"x\" args='{\"cid\":\"{@row:cid}\"}'/>\n      <weird/>\n    </repeat>\n    <repeat ref=\"bare\" rows=\"\"/>\n    <hit ref=\"zone\" value=\"hull\" key=\"h\" hover-fill=\"@color.accent\" down-scale=\"0.9\" accessible-name=\"Hull\"><on event=\"click\" emit=\"click\"/></hit>\n    <hit ref=\"plain\"/>\n    <unknown/>\n  </widget-def>\n  <widget-def id=\"d.dup\" fallback=\"x\"><art src=\"art/dup1.svg\"/><prop name=\"one\"/></widget-def>\n  <widget-def id=\"d.dup\" fallback=\"y\"><art src=\"art/dup2.svg\"/></widget-def>\n  <widget-def id=\"m.noart\"><prop name=\"p\" default=\"\"/></widget-def>\n  <other-element/>\n</widget-defs>\n",
+ "expect": {
+  "format": 1,
+  "kind": "widget-defs",
+  "source": "widgets/defs.xml",
+  "defs": [
+   {
+    "id": "a.first",
+    "fallback": "gauge",
+    "art": "art/a.svg",
+    "props": [
+     {
+      "name": "value",
+      "default": "0"
+     },
+     {
+      "name": "label"
+     },
+     {
+      "name": "max",
+      "default": "100"
+     }
+    ],
+    "parts": [
+     {
+      "ref": "needle",
+      "attrs": {
+       "fill": {
+        "token": "color.accent"
+       },
+       "rotate": {
+        "fn": "angle"
+       },
+       "stroke": "#f00"
+      }
+     },
+     {
+      "ref": "caption",
+      "attrs": {
+       "opacity": {
+        "row": "alpha"
+       },
+       "text": {
+        "prop": "label"
+       },
+       "visible": {
+        "event": "v"
+       },
+       "x": {
+        "row": "$key"
+       },
+       "y": {
+        "bind": {
+         "pkg": "Space.Nav",
+         "path": "y"
+        }
+       }
+      }
+     },
+     {
+      "attrs": {
+       "text": "no ref"
+      }
+     }
+    ],
+    "repeats": [
+     {
+      "ref": "dot",
+      "rows": {
+       "prop": "contacts"
+      },
+      "parts": [
+       {
+        "attrs": {
+         "x": {
+          "fn": "dotX"
+         },
+         "y": {
+          "fn": "dotY"
+         }
+        }
+       },
+       {
+        "ref": "dot-name",
+        "attrs": {
+         "fill": {
+          "token": "color.dim"
+         },
+         "text": {
+          "row": "name"
+         }
+        }
+       }
+      ],
+      "on": [
+       {
+        "event": "click",
+        "emit": "select"
+       },
+       {
+        "event": "click",
+        "cmd": "x",
+        "args": {
+         "cid": {
+          "bind": {
+           "pkg": "row",
+           "path": "cid"
+          }
+         }
+        }
+       }
+      ]
+     },
+     {
+      "ref": "bare",
+      "rows": ""
+     }
+    ],
+    "hits": [
+     {
+      "ref": "zone",
+      "value": "hull",
+      "key": "h",
+      "name": "Hull",
+      "on": [
+       {
+        "event": "click",
+        "emit": "click"
+       }
+      ]
+     },
+     {
+      "ref": "plain"
+     }
+    ]
+   },
+   {
+    "id": "d.dup",
+    "fallback": "y",
+    "art": "art/dup2.svg"
+   },
+   {
+    "id": "m.noart",
+    "art": "",
+    "props": [
+     {
+      "name": "p"
+     }
+    ]
+   },
+   {
+    "id": "z.last",
+    "fallback": "list table",
+    "art": "art/z.svg"
+   }
+  ]
+ }
+}

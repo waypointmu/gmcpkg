@@ -1,0 +1,174 @@
+{
+ "name": "e20-filters-each",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"flt\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label text=\"{@Space.Ship.Status:name|upper}\"/>\n    <label text=\"{@Space.Ship.Status:name|lower}\"/>\n    <label text=\"{@Space.Ship.Status:power_pct|%d}\"/>\n    <label text=\"{@Space.Ship.Status:hull.cur|%.1f}\"/>\n    <label text=\"{@Space.Ship.Status:hull.cur|%.0f}\"/>\n    <label text=\"{@Space.Ship.Status:hull.cur|%.6f}\"/>\n    <label text=\"{@Space.Power:pools.total_w|si:W}\"/>\n    <label text=\"{@Space.Power:pools.dist|si:km}\"/>\n    <label text=\"{@Space.Ship.Status:core|default:none}\"/>\n    <label text=\"{@Space.Ship.Status:x|%.1f|upper}\"/>\n    <label text=\"  {@Space.Ship.Status:name|upper}  \"/>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "flt",
+  "version": "1.0.0",
+  "source": "layouts/e20-filters-each.layout.xml",
+  "sourceFnv": "ef2b6b89",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "name"
+        },
+        "filters": [
+         "upper"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "name"
+        },
+        "filters": [
+         "lower"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "power_pct"
+        },
+        "filters": [
+         "%d"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "hull.cur"
+        },
+        "filters": [
+         "%.1f"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "hull.cur"
+        },
+        "filters": [
+         "%.0f"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "hull.cur"
+        },
+        "filters": [
+         "%.6f"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Power",
+         "path": "pools.total_w"
+        },
+        "filters": [
+         "si:W"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Power",
+         "path": "pools.dist"
+        },
+        "filters": [
+         "si:km"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "core"
+        },
+        "filters": [
+         "default:none"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "x"
+        },
+        "filters": [
+         "%.1f",
+         "upper"
+        ]
+       }
+      }
+     },
+     {
+      "w": "label",
+      "props": {
+       "text": {
+        "bind": {
+         "pkg": "Space.Ship.Status",
+         "path": "name"
+        },
+        "filters": [
+         "upper"
+        ]
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

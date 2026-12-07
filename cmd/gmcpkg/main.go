@@ -127,6 +127,7 @@ func run(args []string) error {
 		replace  = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
 		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
+		keepXML  = f.Bool("keep-xml", false, "ship a GMCP+ package's XML beside the compiled files")
 		asJSON   = f.Bool("json", false, "machine-readable output")
 		pkgVer   = f.String("pkg-version", "", "package version")
 		data     = f.String("data", os.Getenv("GMCPKG_DATA"), "data folder, for opening from a source")
@@ -154,7 +155,7 @@ func run(args []string) error {
 	if *out == "" && cmd != "verify" && cmd != "check" {
 		return errors.New("-out is required")
 	}
-	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore}
+	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore, KeepXML: *keepXML}
 
 	switch cmd {
 	case "keygen":
@@ -289,6 +290,9 @@ func run(args []string) error {
 			}
 			for _, e := range r.Errors {
 				fmt.Println("problem  ", e.Field, e.Message)
+			}
+			for _, w := range r.Warnings {
+				fmt.Println("warning  ", w.File, w.Code, w.Message)
 			}
 		}
 		if len(r.Errors) > 0 {

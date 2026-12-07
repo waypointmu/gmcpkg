@@ -1,0 +1,41 @@
+{
+ "name": "real-bridge-tactical-floor",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- The text floor of the tactical view: the title and the player's own text. A floor has no chrome, so it\n     keeps its own textport. -->\n<layout format=\"1\" id=\"tactical-floor\" version=\"1.0.0\">\n  <screen id=\"tactical\" title=\"Tactical\">\n    <vbox gap=\"1\">\n      <label text=\"Tactical\"/>\n      <textport id=\"port\" weight=\"1\"/>\n    </vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "tactical-floor",
+  "version": "1.0.0",
+  "source": "layouts/tactical-floor.layout.xml",
+  "sourceFnv": "e7a59e62",
+  "screens": [
+   {
+    "id": "tactical",
+    "title": "Tactical",
+    "root": [
+     {
+      "w": "vbox",
+      "props": {
+       "gap": "1"
+      },
+      "children": [
+       {
+        "w": "label",
+        "props": {
+         "text": "Tactical"
+        }
+       },
+       {
+        "w": "textport",
+        "id": "port",
+        "props": {
+         "weight": "1"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,39 @@
+{
+ "name": "e04-spacing-selfclose",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout   format = \"1\"\n   id=\"sp\"\tversion=\"1.0.0\" >\n  <screen id=\"s\">\n    <label text = \"x\" />\n    <vbox\n       gap=\"6\"\n    >\n      <label text=\"y\"></label>\n    </vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "sp",
+  "version": "1.0.0",
+  "source": "layouts/e04-spacing-selfclose.layout.xml",
+  "sourceFnv": "903d459f",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "x"
+      }
+     },
+     {
+      "w": "vbox",
+      "props": {
+       "gap": "6"
+      },
+      "children": [
+       {
+        "w": "label",
+        "props": {
+         "text": "y"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

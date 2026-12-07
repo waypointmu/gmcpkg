@@ -1,0 +1,7 @@
+{
+ "kind": "loadSource",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"from-xml\" version=\"1.0.0\"><screen id=\"s\"><label text=\"x\"/></screen></layout>\n",
+ "expectSource": "parsed",
+ "expectId": "from-xml",
+ "name": "ls04-xml-only"
+}

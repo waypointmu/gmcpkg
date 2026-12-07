@@ -1,0 +1,30 @@
+{
+ "name": "e08b-palettes-literal-by",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"pal2\" version=\"1.0.0\">\n  <palettes by=\"alert\" default=\"x\"/>\n  <screen id=\"s\"><label text=\"p\"/></screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "pal2",
+  "version": "1.0.0",
+  "source": "layouts/e08b-palettes-literal-by.layout.xml",
+  "sourceFnv": "dfbb7d45",
+  "palettes": {
+   "by": null,
+   "default": "x",
+   "sets": {}
+  },
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "p"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

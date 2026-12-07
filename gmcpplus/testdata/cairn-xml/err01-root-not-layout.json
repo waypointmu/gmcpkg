@@ -1,0 +1,8 @@
+{
+ "kind": "error",
+ "xml": "<foo/>",
+ "expectError": {
+  "code": "BAD_LAYOUT"
+ },
+ "name": "err01-root-not-layout"
+}

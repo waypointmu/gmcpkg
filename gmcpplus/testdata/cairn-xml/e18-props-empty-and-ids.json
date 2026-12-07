@@ -1,0 +1,49 @@
+{
+ "name": "e18-props-empty-and-ids",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"pr\" version=\"1.0.0\">\n  <screen id=\"s\">\n    <label id=\"\" anchor=\"\" text=\"\"/>\n    <label id=\"x\" anchor=\"y\"/>\n    <table id=\"t\" rows=\"{@Mission.Offers:offers}\" selectable=\"true\"><column key=\"\" title=\"\"/></table>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "pr",
+  "version": "1.0.0",
+  "source": "layouts/e18-props-empty-and-ids.layout.xml",
+  "sourceFnv": "6a2cf367",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": ""
+      }
+     },
+     {
+      "w": "label",
+      "id": "x",
+      "anchor": "y"
+     },
+     {
+      "w": "table",
+      "id": "t",
+      "props": {
+       "rows": {
+        "bind": {
+         "pkg": "Mission.Offers",
+         "path": "offers"
+        }
+       },
+       "selectable": "true"
+      },
+      "columns": [
+       {
+        "key": "",
+        "title": ""
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,75 @@
+{
+ "name": "real-skin-chrome-floor",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- The text floor of the chrome: a title and the player's own text. -->\n<layout format=\"1\" id=\"chrome-floor\" version=\"1.0.0\">\n  <screen id=\"chrome\" title=\"Bridge\">\n    <vbox gap=\"1\">\n      <label text=\"{@Space.Ship.Status:name|upper} - {@Nav:active.title|upper} - {@Space.Ship.Status:alert|upper|default:GREEN} ALERT\"/>\n      <textport id=\"text\" weight=\"1\"/>\n    </vbox>\n  </screen>\n</layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "chrome-floor",
+  "version": "1.0.0",
+  "source": "layouts/chrome-floor.layout.xml",
+  "sourceFnv": "c3545796",
+  "screens": [
+   {
+    "id": "chrome",
+    "title": "Bridge",
+    "root": [
+     {
+      "w": "vbox",
+      "props": {
+       "gap": "1"
+      },
+      "children": [
+       {
+        "w": "label",
+        "props": {
+         "text": {
+          "tpl": [
+           {
+            "bind": {
+             "pkg": "Space.Ship.Status",
+             "path": "name"
+            },
+            "filters": [
+             "upper"
+            ]
+           },
+           " - ",
+           {
+            "bind": {
+             "pkg": "Nav",
+             "path": "active.title"
+            },
+            "filters": [
+             "upper"
+            ]
+           },
+           " - ",
+           {
+            "bind": {
+             "pkg": "Space.Ship.Status",
+             "path": "alert"
+            },
+            "filters": [
+             "upper",
+             "default:GREEN"
+            ]
+           },
+           " ALERT"
+          ]
+         }
+        }
+       },
+       {
+        "w": "textport",
+        "id": "text",
+        "props": {
+         "weight": "1"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,281 @@
+package gmcpplus
+
+// The compiled forms. Every one has "format": 1 and its "kind". A reader ignores members it
+// does not know; encoding/json does.
+
+// Format is the version of the compiled forms.
+const Format = 1
+
+// The kinds of compiled file.
+const (
+	KindGMCP      = "gmcp"
+	KindLayout    = "layout"
+	KindDefs      = "widget-defs"
+	KindCatalogue = "widget-catalogue"
+)
+
+// GMCP is gmcp.json (section 3.3.3).
+type GMCP struct {
+	Format     int      `json:"format"`
+	Kind       string   `json:"kind"`
+	Look       *Look    `json:"look,omitempty"`
+	Subscribe  []string `json:"subscribe,omitempty"`
+	Widgets    string   `json:"widgets,omitempty"`
+	WidgetDefs string   `json:"widgetDefs,omitempty"`
+	Views      []View   `json:"views,omitempty"`
+	Panels     []Panel  `json:"panels,omitempty"`
+	Routes     []Route  `json:"routes,omitempty"`
+}
+
+// Look names a skin's look.
+type Look struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+// View is a named unit with its alternatives.
+type View struct {
+	Name    string        `json:"name"`
+	Reads   []string      `json:"reads,omitempty"`
+	Layouts []Alternative `json:"layouts"`
+}
+
+// Alternative is one <layout> of a view.
+type Alternative struct {
+	File     string    `json:"file,omitempty"`
+	Layout   *Layout   `json:"layout,omitempty"`
+	Kind     string    `json:"kind,omitempty"`     // "layout" (default) or "widgets"
+	Audience string    `json:"audience,omitempty"` // "all" (default) or "client"
+	For      string    `json:"for,omitempty"`
+	Requires *[]string `json:"requires,omitempty"`
+}
+
+// Needs is what an alternative requires.
+func (a Alternative) Needs() []string {
+	if a.Requires == nil {
+		return nil
+	}
+	return *a.Requires
+}
+
+// Panel is one entry of the panel list (section 3.2.8).
+type Panel struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Bind  string `json:"bind"`
+}
+
+// Route maps a place to a view (section 3.2.18).
+type Route struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id,omitempty"`
+	View     string `json:"view"`
+	Region   string `json:"region,omitempty"`
+	Priority int    `json:"priority,omitempty"`
+}
+
+// Layout is a compiled layout.
+type Layout struct {
+	Format      int               `json:"format"`
+	Kind        string            `json:"kind"`
+	ID          string            `json:"id"`
+	Version     string            `json:"version"`
+	Source      string            `json:"source,omitempty"`
+	SourceFnv   string            `json:"sourceFnv,omitempty"`
+	Art         string            `json:"art,omitempty"`
+	Tokens      map[string]string `json:"tokens,omitempty"`
+	Palettes    *Palettes         `json:"palettes,omitempty"`
+	Parts       []SVGPart         `json:"parts,omitempty"`
+	Hits        []Hit             `json:"hits,omitempty"`
+	Animate     []Animate         `json:"animate,omitempty"`
+	Transitions []Transition      `json:"transitions,omitempty"`
+	States      []StateDecl       `json:"states,omitempty"`
+	ArtStates   []ArtState        `json:"artStates,omitempty"`
+	Plays       []Play            `json:"plays,omitempty"`
+	Screens     []Screen          `json:"screens"`
+}
+
+// Palettes are token sets chosen by a bound value.
+type Palettes struct {
+	By      *Binding                     `json:"by"`
+	Default string                       `json:"default"`
+	Sets    map[string]map[string]string `json:"sets"`
+	Edge    []string                     `json:"edge,omitempty"`
+}
+
+// SVGPart recolours a layer of the art.
+type SVGPart struct {
+	Ref    string `json:"ref"`
+	Fill   *Value `json:"fill,omitempty"`
+	Stroke *Value `json:"stroke,omitempty"`
+}
+
+// Hit makes a layer of the art a control.
+type Hit struct {
+	Ref       string   `json:"ref"`
+	Value     string   `json:"value,omitempty"`
+	Key       string   `json:"key,omitempty"`
+	HoverFill *Value   `json:"hoverFill,omitempty"`
+	DownScale string   `json:"downScale,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	On        []Action `json:"on,omitempty"`
+}
+
+// Condition is when="..." with when-in.
+type Condition struct {
+	When   *Value   `json:"when,omitempty"`
+	WhenIn []string `json:"whenIn,omitempty"`
+}
+
+// Animate plays a standard effect.
+type Animate struct {
+	Ref    string `json:"ref"`
+	Effect string `json:"effect"`
+	Condition
+	Period int    `json:"period,omitempty"`
+	On     string `json:"on,omitempty"`
+	For    int    `json:"for,omitempty"`
+}
+
+// Transition is a change of properties over time. To and From hold strings or numbers.
+type Transition struct {
+	Ref      string         `json:"ref"`
+	ID       string         `json:"id,omitempty"`
+	After    string         `json:"after,omitempty"`
+	On       string         `json:"on,omitempty"`
+	To       map[string]any `json:"to,omitempty"`
+	From     map[string]any `json:"from,omitempty"`
+	MS       *int           `json:"ms,omitempty"`
+	Ease     string         `json:"ease,omitempty"`
+	Delay    int            `json:"delay,omitempty"`
+	Loop     int            `json:"loop,omitempty"`
+	Yoyo     bool           `json:"yoyo,omitempty"`
+	OnFinish string         `json:"onFinish,omitempty"`
+}
+
+// StateDecl holds properties while a state is on.
+type StateDecl struct {
+	Ref   string         `json:"ref"`
+	On    string         `json:"on"`
+	Set   map[string]any `json:"set"`
+	MS    *int           `json:"ms,omitempty"`
+	Ease  string         `json:"ease,omitempty"`
+	Delay int            `json:"delay,omitempty"`
+}
+
+// ArtState keeps a state of the drawing set.
+type ArtState struct {
+	Name string `json:"name"`
+	Condition
+}
+
+// Play runs an animation of the drawing.
+type Play struct {
+	Animation string `json:"animation"`
+	Condition
+}
+
+// Screen is one screen of a layout.
+type Screen struct {
+	ID       string `json:"id"`
+	Title    string `json:"title,omitempty"`
+	Textport string `json:"textport,omitempty"` // "none" or absent
+	Root     []Node `json:"root"`
+}
+
+// Node is a widget.
+type Node struct {
+	W        string           `json:"w"`
+	ID       string           `json:"id,omitempty"`
+	Anchor   string           `json:"anchor,omitempty"`
+	Props    map[string]Value `json:"props,omitempty"`
+	Columns  []Column         `json:"columns,omitempty"`
+	On       []Action         `json:"on,omitempty"`
+	Children []Node           `json:"children,omitempty"`
+}
+
+// Column is a table column.
+type Column struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+}
+
+// Action is an <on>. Args is JSON in which every value the XML rules read is a value object.
+type Action struct {
+	Event string `json:"event"`
+	Cmd   string `json:"cmd,omitempty"`
+	Args  any    `json:"args,omitempty"`
+	Set   string `json:"set,omitempty"`
+	To    *Value `json:"to,omitempty"`
+	Show  *Value `json:"show,omitempty"`
+	Emit  string `json:"emit,omitempty"`
+	Sound string `json:"sound,omitempty"`
+}
+
+// Defs is compiled widget definitions (section 3.2.21).
+type Defs struct {
+	Format int    `json:"format"`
+	Kind   string `json:"kind"`
+	Source string `json:"source,omitempty"`
+	Defs   []Def  `json:"defs"`
+}
+
+// Def is one widget definition.
+type Def struct {
+	ID       string    `json:"id"`
+	Fallback string    `json:"fallback,omitempty"`
+	Art      string    `json:"art"`
+	Props    []DefProp `json:"props,omitempty"`
+	Parts    []Part    `json:"parts,omitempty"`
+	Repeats  []Repeat  `json:"repeats,omitempty"`
+	Hits     []Hit     `json:"hits,omitempty"`
+}
+
+// DefProp is a property of a definition.
+type DefProp struct {
+	Name    string `json:"name"`
+	Default string `json:"default,omitempty"`
+}
+
+// Part sets attributes of a layer.
+type Part struct {
+	Ref   string           `json:"ref,omitempty"`
+	Attrs map[string]Value `json:"attrs"`
+}
+
+// Repeat draws a layer once per row.
+type Repeat struct {
+	Ref   string   `json:"ref"`
+	Rows  Value    `json:"rows"`
+	StepX float64  `json:"stepX,omitempty"`
+	StepY float64  `json:"stepY,omitempty"`
+	Parts []Part   `json:"parts,omitempty"`
+	On    []Action `json:"on,omitempty"`
+}
+
+// Catalogue is the compiled widget catalogue (section 3.2.15).
+type Catalogue struct {
+	Format  int             `json:"format"`
+	Kind    string          `json:"kind"`
+	Source  string          `json:"source,omitempty"`
+	Widgets []CatalogWidget `json:"widgets"`
+}
+
+// CatalogWidget is one widget the player may choose.
+type CatalogWidget struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Group   string   `json:"group,omitempty"`
+	Default bool     `json:"default,omitempty"`
+	Places  []string `json:"places,omitempty"`
+	Zone    string   `json:"zone,omitempty"`
+	Styles  []Style  `json:"styles"`
+}
+
+// Style is one way of showing a widget.
+type Style struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name,omitempty"`
+	Requires []string `json:"requires,omitempty"`
+	Root     []Node   `json:"root"`
+}

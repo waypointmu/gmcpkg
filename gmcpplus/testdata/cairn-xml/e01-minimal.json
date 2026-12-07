@@ -1,0 +1,25 @@
+{
+ "name": "e01-minimal",
+ "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<layout format=\"1\" id=\"a\" version=\"1.0.0\"><screen id=\"s\"><label text=\"hi\"/></screen></layout>\n",
+ "expect": {
+  "format": 1,
+  "kind": "layout",
+  "id": "a",
+  "version": "1.0.0",
+  "source": "layouts/e01-minimal.layout.xml",
+  "sourceFnv": "70e500e9",
+  "screens": [
+   {
+    "id": "s",
+    "root": [
+     {
+      "w": "label",
+      "props": {
+       "text": "hi"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

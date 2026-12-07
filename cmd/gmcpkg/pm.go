@@ -1,0 +1,487 @@
+package main
+
+// The package manager commands. Each is one call of the library's management API, so -json
+// prints exactly what a client's package window receives.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/waypointmu/gmcpkg"
+)
+
+const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
+-contained, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+  gmcpkg search [TEXT]            gmcpkg list              gmcpkg info ID         gmcpkg state
+  gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
+  gmcpkg link FOLDER              [-copy]                  (developer mode)
+  gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
+  gmcpkg remove ID                [-keep-data]
+  gmcpkg enable|disable|pin|unpin ID
+  gmcpkg activate|deactivate ID -in WORLD [-order N]
+  gmcpkg autorun ID on|off|default
+  gmcpkg client-wide ID on|off
+  gmcpkg settings ID [KEY [VALUE|-reset]]
+  gmcpkg grants                   gmcpkg allow|deny|forget ID PERMISSION [-where W|*]
+  gmcpkg source list|inspect LOCATION|add NAME LOCATION|remove NAME|trust NAME|untrust NAME|enable NAME|disable NAME
+        add takes [-trust] [-fingerprint HEX] [-unverified]
+  gmcpkg trust-game HOST PORT|untrust-game HOST PORT|developer on|off
+
+Nothing that adds trust happens without -yes. Running code outside a sandbox also needs -run,
+permissions -grant NAME,NAME or -grant all, and trusting an opened file's author -trust-file.
+This program installs packages; it does not run them.`
+
+var managerCommands = []string{"search", "list", "info", "state", "install", "link", "update", "updates", "rollback",
+	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
+	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
+
+type options struct {
+	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
+	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
+	order                                                                                              int
+}
+
+// parse takes flags before, between or after the other arguments.
+func parse(args []string) (options, []string, error) {
+	var o options
+	f := flag.NewFlagSet("gmcpkg", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.StringVar(&o.data, "data", os.Getenv("GMCPKG_DATA"), "")
+	f.StringVar(&o.roots, "root", os.Getenv("GMCPKG_ROOT"), "")
+	f.StringVar(&o.platform, "platform", "waypointmu-engine", "")
+	f.StringVar(&o.version, "platform-version", "0.1.0", "")
+	f.StringVar(&o.lang, "lang", "lua,js", "")
+	f.StringVar(&o.contained, "contained", "", "")
+	f.StringVar(&o.world, "world", "", "")
+	f.StringVar(&o.in, "in", "", "")
+	f.StringVar(&o.rng, "version", "", "")
+	f.StringVar(&o.source, "source", "", "")
+	f.StringVar(&o.grant, "grant", "", "")
+	f.StringVar(&o.where, "where", "", "")
+	f.StringVar(&o.fingerprint, "fingerprint", "", "")
+	f.BoolVar(&o.json, "json", false, "")
+	f.BoolVar(&o.yes, "yes", false, "")
+	f.BoolVar(&o.run, "run", false, "")
+	f.BoolVar(&o.trustFile, "trust-file", false, "")
+	f.BoolVar(&o.noActivate, "no-activate", false, "")
+	f.BoolVar(&o.unverified, "unverified", false, "")
+	f.BoolVar(&o.keepData, "keep-data", false, "")
+	f.BoolVar(&o.copyDir, "copy", false, "")
+	f.BoolVar(&o.trust, "trust", false, "")
+	f.BoolVar(&o.reset, "reset", false, "")
+	f.IntVar(&o.order, "order", 0, "")
+	var rest []string
+	for {
+		if err := f.Parse(args); err != nil {
+			return o, nil, err
+		}
+		if f.NArg() == 0 {
+			return o, rest, nil
+		}
+		rest, args = append(rest, f.Arg(0)), f.Args()[1:]
+	}
+}
+
+func list(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
+}
+
+type cli struct {
+	o   options
+	api *gmcpkg.API
+	out io.Writer
+}
+
+type params map[string]any
+
+// errShown marks a failure already printed as JSON.
+var errShown = errors.New("failed")
+
+func (c *cli) call(method string, p params) (json.RawMessage, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	raw := c.api.Call(context.Background(), method, b)
+	var res struct {
+		OK     bool             `json:"ok"`
+		Result json.RawMessage  `json:"result"`
+		Error  *gmcpkg.APIError `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	if !res.OK {
+		if c.o.json {
+			fmt.Fprintf(c.out, "%s\n", raw)
+			return nil, errShown
+		}
+		return nil, errors.New(res.Error.Message)
+	}
+	return res.Result, nil
+}
+
+// show prints a result: the API's own JSON with -json, else indented text.
+func (c *cli) show(result json.RawMessage) error {
+	if c.o.json {
+		b, err := json.Marshal(gmcpkg.Response{OK: true, Result: result})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(c.out, "%s\n", b)
+		return err
+	}
+	if len(result) == 0 {
+		_, err := fmt.Fprintln(c.out, "done")
+		return err
+	}
+	var v any
+	if err := json.Unmarshal(result, &v); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(c.out, "%s\n", b)
+	return err
+}
+
+func (c *cli) do(method string, p params) error {
+	res, err := c.call(method, p)
+	if err != nil {
+		return err
+	}
+	return c.show(res)
+}
+
+func describe(w io.Writer, v gmcpkg.PlanView) {
+	for _, ch := range v.Changes {
+		if ch.Action == gmcpkg.ActionRefused {
+			fmt.Fprintf(w, "refused   %s%s: %s\n", ch.ID, ch.File, ch.Error)
+			continue
+		}
+		fmt.Fprintf(w, "%-9s %s %s", ch.Action, ch.ID, ch.Version)
+		if ch.From != "" {
+			fmt.Fprintf(w, " (installed: %s)", ch.From)
+		}
+		fmt.Fprintf(w, "  %s, %s, %d files\n", ch.Kind, ch.Trust, len(ch.Files))
+		if ch.Signer != "" {
+			fmt.Fprintf(w, "          author key %s\n", ch.Signer)
+		}
+		if ch.FullAccess {
+			fmt.Fprintln(w, "          its code would run with full access (needs -run)")
+		}
+		if ch.CanTrustFile {
+			fmt.Fprintln(w, "          nobody has checked this file; -trust-file runs its code")
+		}
+		if ch.CanTrustGame != "" {
+			fmt.Fprintf(w, "          code runs only if you trust the game %s\n", ch.CanTrustGame)
+		}
+		for _, p := range ch.Permissions {
+			fmt.Fprintf(w, "          asks for %s: %s\n", p.Name, p.Reason)
+		}
+	}
+	for _, warning := range v.Warnings {
+		fmt.Fprintln(w, "warning:", warning)
+	}
+}
+
+// approve runs a call that returns a plan, and applies it only with -yes. This program is the
+// user's own interface, so it may issue the approval.
+func (c *cli) approve(method string, p params) error {
+	res, err := c.call(method, p)
+	if err != nil {
+		return err
+	}
+	var view gmcpkg.PlanView
+	if len(res) > 0 {
+		if err := json.Unmarshal(res, &view); err != nil {
+			return err
+		}
+	}
+	if view.Plan == "" {
+		return c.show(res) // it needed no approval
+	}
+	if !c.o.yes {
+		if c.o.json {
+			return c.show(res)
+		}
+		describe(c.out, view)
+		fmt.Fprintf(c.out, "%s\nNothing was changed; run again with -yes to agree.\n", view.Question)
+		return nil
+	}
+	if !c.o.json {
+		describe(c.out, view)
+	}
+	var a gmcpkg.Approval
+	a.Grant = map[string][]string{}
+	for _, ch := range view.Changes {
+		if c.o.run {
+			a.Run = append(a.Run, ch.ID)
+		}
+		if c.o.trustFile {
+			a.TrustFile = append(a.TrustFile, ch.ID)
+		}
+		for _, perm := range ch.Permissions {
+			if c.o.grant == "all" || slices.Contains(list(c.o.grant), perm.Name) {
+				a.Grant[ch.ID] = append(a.Grant[ch.ID], perm.Name)
+			}
+		}
+	}
+	token, err := c.api.Approve(view.Plan, a)
+	if err != nil {
+		return err
+	}
+	return c.do("apply", params{"plan": view.Plan, "approval": token})
+}
+
+func onOff(s string) (bool, error) {
+	switch s {
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("want on or off, not %q", s)
+}
+
+func manage(cmd string, args []string, out io.Writer) error {
+	o, rest, err := parse(args)
+	if err != nil {
+		return err
+	}
+	if o.data == "" {
+		return errors.New("-data or $GMCPKG_DATA names the data folder")
+	}
+	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained)}
+	for _, p := range list(o.roots) {
+		r, err := readObject(p)
+		if err != nil {
+			return err
+		}
+		cfg.Roots = append(cfg.Roots, r)
+	}
+	m, err := gmcpkg.OpenManager(cfg)
+	if err != nil {
+		return err
+	}
+	c := &cli{o, gmcpkg.NewAPI(m), out}
+	need := func(n int) error {
+		if len(rest) < n {
+			return errors.New(managerUsage)
+		}
+		return nil
+	}
+	arg := func(i int) string {
+		if i < len(rest) {
+			return rest[i]
+		}
+		return ""
+	}
+	id := arg(0)
+	at := func(extra params) params {
+		p := params{"world": o.world, "id": id}
+		for k, v := range extra {
+			p[k] = v
+		}
+		return p
+	}
+	switch cmd {
+	case "search":
+		return c.do("search", params{"query": strings.Join(rest, " ")})
+	case "list":
+		return c.do("list", params{"world": o.world})
+	case "state", "updates":
+		return c.do(cmd, params{})
+	case "grants":
+		return c.do("grants.list", params{})
+	case "info", "enable", "disable", "repair":
+		if err := need(1); err != nil {
+			return err
+		}
+		return c.do(cmd, at(nil))
+	case "install":
+		if err := need(1); err != nil {
+			return err
+		}
+		// A path or address opens files; anything else is an id from the sources.
+		_, statErr := os.Stat(id)
+		if len(rest) > 1 || statErr == nil || strings.Contains(id, "://") || strings.HasSuffix(id, ".mudcpk") || strings.HasSuffix(id, ".wpkz") {
+			var paths []string
+			for _, p := range rest {
+				if !strings.Contains(p, "://") {
+					if p, err = filepath.Abs(p); err != nil {
+						return err
+					}
+				}
+				paths = append(paths, p)
+			}
+			return c.approve("plan.files", params{"paths": paths, "world": o.world, "unverified": o.unverified, "no_activate": o.noActivate})
+		}
+		return c.approve("plan.install", at(params{"version": o.rng, "source": o.source, "no_activate": o.noActivate}))
+	case "link":
+		if err := need(1); err != nil {
+			return err
+		}
+		return c.approve("plan.folder", params{"dir": id, "world": o.world, "link": !o.copyDir})
+	case "update":
+		if id != "" {
+			return c.approve("plan.update", at(nil))
+		}
+		all, _, err := m.Updates(context.Background())
+		if err != nil {
+			return err
+		}
+		var failed []error
+		for _, u := range all {
+			if u.To == "" || u.Pinned {
+				continue
+			}
+			failed = append(failed, c.approve("plan.update", params{"world": u.World, "id": u.ID}))
+		}
+		return errors.Join(failed...)
+	case "rollback":
+		if err := need(1); err != nil {
+			return err
+		}
+		return c.do("rollback", at(params{"keep_data": o.keepData}))
+	case "remove":
+		if err := need(1); err != nil {
+			return err
+		}
+		return c.do("remove", at(params{"keep_data": o.keepData}))
+	case "pin", "unpin":
+		if err := need(1); err != nil {
+			return err
+		}
+		return c.do("pin", at(params{"on": cmd == "pin"}))
+	case "activate", "deactivate":
+		if err := need(1); err != nil {
+			return err
+		}
+		if o.in == "" {
+			return errors.New("-in WORLD is required")
+		}
+		return c.do("activate", at(params{"in": o.in, "active": cmd == "activate", "order": o.order}))
+	case "autorun":
+		if err := need(2); err != nil {
+			return err
+		}
+		if arg(1) == "default" {
+			return c.do("autostart", at(nil))
+		}
+		on, err := onOff(arg(1))
+		if err != nil {
+			return err
+		}
+		return c.do("autostart", at(params{"auto_start": on}))
+	case "client-wide":
+		on, err := onOff(arg(1))
+		if err != nil {
+			return err
+		}
+		return c.approve("client_wide", params{"id": id, "on": on})
+	case "settings":
+		if err := need(1); err != nil {
+			return err
+		}
+		switch {
+		case len(rest) == 1:
+			return c.do("settings.list", at(nil))
+		case o.reset:
+			return c.do("settings.set", at(params{"key": arg(1)}))
+		case len(rest) == 2:
+			res, err := c.call("settings.list", at(nil))
+			if err != nil {
+				return err
+			}
+			var all []json.RawMessage
+			if err := json.Unmarshal(res, &all); err != nil {
+				return err
+			}
+			for _, s := range all {
+				var head struct {
+					Key string `json:"key"`
+				}
+				if json.Unmarshal(s, &head) == nil && head.Key == arg(1) {
+					return c.show(s)
+				}
+			}
+			return fmt.Errorf("%s has no setting %s", id, arg(1))
+		}
+		return c.do("settings.set", at(params{"key": arg(1), "value": strings.Join(rest[2:], " ")}))
+	case "allow", "deny", "forget":
+		if err := need(2); err != nil {
+			return err
+		}
+		p := at(params{"name": arg(1), "where": o.where})
+		if cmd != "forget" {
+			p["allow"] = cmd == "allow"
+		}
+		return c.approve("grants.set", p)
+	case "source":
+		switch arg(0) {
+		case "list":
+			return c.do("sources.list", params{})
+		case "inspect":
+			if err := need(2); err != nil {
+				return err
+			}
+			return c.do("sources.inspect", params{"location": location(arg(1))})
+		case "add":
+			if err := need(3); err != nil {
+				return err
+			}
+			return c.approve("sources.add", params{"config": gmcpkg.SourceConfig{Name: arg(1), Location: location(arg(2)),
+				Fingerprint: o.fingerprint, TrustCode: o.trust, Unverified: o.unverified}})
+		case "remove":
+			return c.do("sources.remove", params{"name": arg(1)})
+		case "trust", "untrust":
+			return c.approve("sources.set", params{"name": arg(1), "change": params{"trust_code": arg(0) == "trust"}})
+		case "enable", "disable":
+			return c.do("sources.set", params{"name": arg(1), "change": params{"disabled": arg(0) == "disable"}})
+		}
+	case "trust-game", "untrust-game":
+		port, err := strconv.Atoi(arg(1))
+		if err != nil {
+			return errors.New("want HOST PORT")
+		}
+		origin, err := gmcpkg.GameOrigin(arg(0), port)
+		if err != nil {
+			return err
+		}
+		return c.approve("trust.game", params{"origin": origin, "on": cmd == "trust-game"})
+	case "developer":
+		on, err := onOff(arg(0))
+		if err != nil {
+			return err
+		}
+		return c.approve("trust.developer", params{"on": on})
+	}
+	return errors.New(managerUsage)
+}
+
+// location makes a local folder absolute.
+func location(s string) string {
+	if strings.Contains(s, "://") {
+		return s
+	}
+	abs, err := filepath.Abs(s)
+	if err != nil {
+		return s
+	}
+	return abs
+}

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/waypointmu/gmcpkg"
@@ -17,16 +17,22 @@ const usage = `usage:
   gmcpkg keygen  -out FILE
   gmcpkg root    -key ROOTKEY -namespaces ns/*,... -out root-1.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
-  gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk
-  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] FILE.mudcpk...
+  gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
+  gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
+  gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
+  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] FILE.mudcpk...
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
 
-Set GMCPKG_PASSPHRASE to encrypt new keys and to open encrypted ones.`
+Set GMCPKG_PASSPHRASE to encrypt new keys and to open encrypted ones.
+
+` + managerUsage
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "gmcpkg:", err)
+		if !errors.Is(err, errShown) {
+			fmt.Fprintln(os.Stderr, "gmcpkg:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -52,6 +58,9 @@ func run(args []string) error {
 		return errors.New(usage)
 	}
 	cmd := args[0]
+	if slices.Contains(managerCommands, cmd) {
+		return manage(cmd, args[1:], os.Stdout)
+	}
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var (
 		out      = f.String("out", "", "output")
@@ -66,18 +75,14 @@ func run(args []string) error {
 		revs     = f.String("revocations", "", "revocation files, comma separated")
 		target   = f.String("target", "", "key id to revoke")
 		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
+		rotation = f.String("rotation", "", "rotation record to carry")
+		wpkz     = f.Bool("wpkz", false, "also post tar+zstd renditions")
 	)
 	if err := f.Parse(args[1:]); err != nil {
 		return err
 	}
 	pass := os.Getenv("GMCPKG_PASSPHRASE")
 	now := time.Now().UTC().Truncate(time.Second)
-	list := func(s string) []string {
-		if s == "" {
-			return nil
-		}
-		return strings.Split(s, ",")
-	}
 	key := func() (gmcpkg.Key, error) { return gmcpkg.LoadKey(*keyPath, pass) }
 	roots := func() (objs []gmcpkg.Object, err error) {
 		for _, p := range list(*rootPath) {
@@ -159,18 +164,51 @@ func run(args []string) error {
 				return err
 			}
 		}
-		b, err := gmcpkg.Pack(*dir, k, cert, now)
+		records := map[string]gmcpkg.Object{}
+		if *rotation != "" {
+			if records["rotation"], err = readObject(*rotation); err != nil {
+				return err
+			}
+		}
+		b, err := gmcpkg.PackWith(*dir, k, cert, now, records)
 		if err != nil {
 			return err
 		}
 		return os.WriteFile(*out, b, 0o644)
+	case "rotate":
+		k, err := key()
+		if err != nil {
+			return err
+		}
+		next, err := gmcpkg.LoadKey(*subject, pass)
+		if err != nil {
+			return err
+		}
+		o, err := gmcpkg.Rotate(k, next.Public(), now)
+		if err != nil {
+			return err
+		}
+		return writeObject(*out, o)
+	case "wpkz":
+		if f.NArg() != 1 {
+			return errors.New(usage)
+		}
+		b, err := os.ReadFile(f.Arg(0))
+		if err != nil {
+			return err
+		}
+		z, err := gmcpkg.ToTarZstd(b)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(*out, z, 0o644)
 	case "repo":
 		k, err := key()
 		if err != nil {
 			return err
 		}
 		o := gmcpkg.RepoOptions{ID: *id, Name: *id, Role: "independent", Namespaces: list(*ns), Sequence: *seq,
-			Now: now, Expires: now.AddDate(1, 0, 0), Signer: k}
+			Now: now, Expires: now.AddDate(1, 0, 0), Signer: k, TarZstd: *wpkz}
 		if *id == "" || *seq < 1 {
 			return errors.New("-id and -sequence are required")
 		}

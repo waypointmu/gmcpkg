@@ -43,7 +43,7 @@ Publishing alone, once and then for each release:
 gmcpkg keygen -out root.key && gmcpkg keygen -out everyday.key      # keep root.key offline
 gmcpkg root -key root.key -namespaces 'you/*' -out root-1.json      # built into your hosts
 gmcpkg certify -key root.key -root root-1.json -subject everyday.key -namespaces 'you/*' -out cert.json
-gmcpkg check SRC                                                    # SRC/manifest.json, without "files"
+gmcpkg check SRC                                                    # SRC/mudpackage.json, without "files"
 gmcpkg pack -key everyday.key -cert cert.json -dir SRC -out you-thing-1.0.0.mudcpk
 gmcpkg repo -key everyday.key -cert cert.json -root root-1.json -id you/main -namespaces 'you/*' -sequence 1 -out site *.mudcpk
 ```
@@ -69,11 +69,12 @@ Changes are made under a file lock and `state.json` is replaced atomically, so a
 
 The scanned chain (path B) and intermediate certificates; compatibility statements and installing across targets
 (document 07, section 8); plain-files delivery (part I, section 8); upload (document 07, section 6); compatibility of a
-revoked key's releases re-listed by another key; offers of earlier `.wpk`/`.gnpk` archives from a game.
+revoked key's releases re-listed by another key.
 
 ## Changing over from WaypointMU's earlier packages
 
-Migration (`gmcpkg migrate`, `Manager.Migrate`), the earlier signed registry (`PrepareLegacy`), formats the host reads
+The `.wpk` and `.gnpk` formats and their registry are retired: nothing reads those archives. Migration of a player's data
+(`gmcpkg migrate`, `Manager.Migrate`), replacing what it brings over with `.mudcpk` releases, formats the host reads
 itself (`AddHost`) and provider hooks are described in [docs/client-api.md](docs/client-api.md).
 
 ## Never commit

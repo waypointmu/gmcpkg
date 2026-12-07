@@ -38,7 +38,7 @@ func newSolo(t *testing.T) solo {
 func source(t *testing.T, manifest string, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
-	files["manifest.json"] = manifest
+	files["mudpackage.json"] = manifest
 	for name, body := range files {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

@@ -80,7 +80,7 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 `sole-signed`, `trusted repository`, `trusted game`, `trusted file author`, `developer mode`, `data only`), `signer`
 (author key fingerprint), `old_signer`; `has_code`, `language`, `contained`, `full_access`, `needs_run_approval`,
 `autorun`; `can_trust_file`, `can_trust_game`; `permissions` (`name`, `reason`, `granted`), `settings`, `attributes`,
-`files`, `download_bytes`.
+`files`, `download_bytes`; `replaces` (the retired-format record this takes over from).
 
 ## Methods
 
@@ -96,7 +96,7 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `details` | `id` | one search result |
 | `versions` | `world`, `id` | every installed version |
 | `search` | `query`, `kind`, `role`, `audience`, `category`, `all` (developer mode) | `items`, `warnings` |
-| `updates` | | `items` (`from`, `to`, `pinned`, `yanked`), `warnings` |
+| `updates` | | `items` (`from`, `to`, `pinned`, `yanked`; for a retired-format record `replacement`, `status`), `warnings` |
 | `sources.list` | | sources |
 | `sources.inspect` | `location` | id, namespaces, key fingerprint, `certified` |
 | `sources.add` | `config` {`name`, `location`, `fingerprint`, `trust_code`, `unverified`, `only`} | plan |
@@ -104,8 +104,6 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `sources.set` | `name`, `change` {`trust_code`, `disabled`, `only`, `priority`} | nothing, or a plan |
 | `plan.install` | `id`, `version` (range), `source`, `world`, `no_activate`, `pin`, `side_by_side` | plan |
 | `plan.update` | `world`, `id` | plan |
-| `legacy.list` | | what the earlier registry offers |
-| `plan.legacy` | `name` or `paths` (one `.wpk`/`.gnpk`), `world`, `no_activate` | plan |
 | `plan.files` | `paths` (files or https addresses), `world`, `unverified`, `no_activate` | plan |
 | `plan.folder` | `dir`, `world`, `link` (developer mode) | plan |
 | `apply` | `plan`, `approval` | the installed records, or the change's result |
@@ -137,7 +135,7 @@ signed source's own words. A window shows that label; it never presents `unsigne
 
 ## Providers: extending the manager
 
-The manager knows the standard's packages and the earlier `.wpk`/`.gnpk` releases. A host adds anything else (another
+The manager knows the standard's packages. A host adds anything else (another
 client's package format, a catalogue of one) with a provider: the manager raises events and the host's own extension
 answers them.
 
@@ -211,15 +209,23 @@ These are not methods, because a script must not supply them:
 1. Give the manager a **new** folder, for example `~/.wpmu/gmcpkg`. It cannot be `~/.wpmu` itself: both keep a
    `state.json`.
 2. `Config`: `Platform` `waypointmu-engine`, `Languages` including `lua`, `js`, `tf` as the client runs them,
-   `Legacy: gmcpkg.WaypointRegistry()`, `Permissions` as in parity.md, and `Layers: {"mudlet": "<version>"}` if
-   packages that target Mudlet are to fit.
-3. `Manager.Migrate` with every world's name (first with `DryRun`). The earlier files are only read; running it again
-   adds only what is new, and never brings back what the player has since removed. Stop writing the earlier files after.
+   `Permissions` as in parity.md, and `Layers: {"mudlet": "<version>"}` if packages that target Mudlet are to fit. Add
+   the source that publishes the `waypointmu/*` releases (and its root in `Roots`).
+3. `Manager.Migrate` with every world's name (first with `DryRun`). The earlier files are only read, and no `.wpk` or
+   `.gnpk` archive is opened: what is carried over is the folders already unpacked, with settings, activations, grants,
+   pins, previous versions and per-world data. Running it again adds only what is new, and never brings back what the
+   player has since removed. Stop writing the earlier files after.
 4. Earlier packages are records with `foreign` set (`format` `wpk`, `gnpk`, `mudlet` or `extension`, the engine's own
-   `name`), under `HostID(format, name)`. The host runs them as before; the manager keeps their activation, order,
-   settings, data, grants, pin and previous version. `Allowed` judges them by grants alone, so the engine keeps its
-   implicit grants for them.
-5. Per-package leftovers are in `Options`: `auto_add`, `needs`, and `world:<name>` (`priority`, `module_sync`,
+   `name`), under `HostID(format, name)`. The manager keeps their activation, order, settings, data, grants, pin and
+   previous version. `Allowed` judges them by grants alone, so the engine keeps its implicit grants for them. Mudlet
+   items stay host (or provider) records for good.
+5. `wpk` and `gnpk` records are waiting to be replaced: the formats are retired, and nothing installs or updates them.
+   The replacement is the release published as `waypointmu/<name>` (`ReplacementID`). `updates` lists every such record
+   with `replacement`; with `to` it is available, without `to` the `status` says why not (none is published, none fits
+   this client, or the record is kept for one world only). `plan.update` on the record plans installing it, and `apply`
+   then calls `Manager.Replace(oldID, newID)`: choices, settings, data and the grants the new release also asks for move
+   over, and the old record is removed. For a record kept for one world only, the host installs the release in that
+   world and removes the record itself.
+6. Per-package leftovers are in `Options`: `auto_add`, `needs`, and `world:<name>` (`priority`, `module_sync`,
    `adopted_from`, `needs`). Declined game offers are in `HostData("waypointmu/offers/<world>")`; switches for the
    engine's own libraries in `HostData("waypointmu/activations")`.
-6. When a package is republished as `.mudcpk`, install it and call `Manager.Replace(oldID, newID)`.

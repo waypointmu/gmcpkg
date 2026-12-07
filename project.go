@@ -140,7 +140,7 @@ func unpack(p *Package, archive []byte, dir, from string, status SignatureStatus
 	if err != nil {
 		return out, err
 	}
-	if err := write("manifest.json", append(mb, '\n')); err != nil {
+	if err := write(rules.ManifestFile, append(mb, '\n')); err != nil {
 		return out, err
 	}
 	if len(keep) > 0 {

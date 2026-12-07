@@ -100,13 +100,13 @@ type sourceTree struct {
 
 // walkSource reads a source folder's manifest and the files that ship.
 func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
-	mb, err := readLocal(filepath.Join(dir, "manifest.json"), rules.Limits.Manifest)
+	mb, err := readLocal(filepath.Join(dir, rules.ManifestFile), rules.Limits.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	man, err := Parse(mb)
 	if err != nil {
-		return nil, fmt.Errorf("manifest.json: %w", err)
+		return nil, fmt.Errorf("%s: %w", rules.ManifestFile, err)
 	}
 	var lines []string
 	if !o.NoDefaults {
@@ -153,7 +153,7 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 			}
 			return nil
 		}
-		if hidden || rel == "manifest.json" {
+		if hidden || rel == rules.ManifestFile {
 			return nil
 		}
 		if ignored(skip, rel, false) {
@@ -258,7 +258,7 @@ func Build(dir string, o BuildOptions) ([]byte, error) {
 	return writeArchive(mb, t.payload, nil)
 }
 
-// Pack builds a signed .mudcpk from a folder holding manifest.json without its "files".
+// Pack builds a signed .mudcpk from a folder holding mudpackage.json without its "files".
 // cert is the signer's certificate, or nil for a key with none.
 func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
 	return PackFolder(dir, signer, cert, now, nil, BuildOptions{})

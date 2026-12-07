@@ -203,6 +203,9 @@ func describe(w io.Writer, v gmcpkg.PlanView) {
 		if ch.Signer != "" {
 			fmt.Fprintf(w, "          author key %s\n", ch.Signer)
 		}
+		if ch.Replaces != "" {
+			fmt.Fprintln(w, "          takes the place of", ch.Replaces)
+		}
 		if ch.FullAccess {
 			fmt.Fprintln(w, "          its code would run with full access (needs -run)")
 		}

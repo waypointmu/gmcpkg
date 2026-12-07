@@ -1,6 +1,7 @@
 package gmcpkg
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -140,7 +141,7 @@ func TestMigrate(t *testing.T) {
 
 	gm, echo := HostID(FormatWPK, "generic-map"), HostID("mudlet", "Echo Pack")
 	r := must(b.m.Get("", gm))
-	if r.Version != "1.1.0" || !r.Pinned || r.Previous == nil || r.Previous.Version != "1.0.0" || r.Origin != OriginRegistry ||
+	if r.Version != "1.1.0" || !r.Pinned || r.Previous == nil || r.Previous.Version != "1.0.0" || r.Origin != "registry" ||
 		!r.ActiveIn("Nexus MUD") || r.ActiveIn("achaea") || r.ActiveIn("new") || r.Worlds["Nexus MUD"].Order != 2 || r.Options["auto_add"] == nil {
 		t.Fatalf("%+v %+v", r, r.Previous)
 	}
@@ -242,6 +243,37 @@ func TestMigrateSchema1(t *testing.T) {
 		if readTest(l.Dir, "map.xml") != map[string]string{"a": "one", "b": "two"}[world] || !l.Record.ActiveIn(world) {
 			t.Fatalf("%s: %+v %+v", world, l, report)
 		}
+	}
+}
+
+// A record from a retired format is replaced by the release published as waypointmu/<name>;
+// until there is one, Updates says so.
+func TestRetiredRecords(t *testing.T) {
+	b := newBench(t)
+	ctx := context.Background()
+	old := must(b.m.AddHost(HostPackage{Format: FormatGNPK, Name: "vitals", Version: "3.0.0", In: "w",
+		Dir: source(t, "{}", map[string]string{"main.lua": "x"})}))
+	ups, _, err := b.m.Updates(ctx)
+	if err != nil || len(ups) != 1 || ups[0].To != "" || ups[0].Replacement != "waypointmu/vitals" ||
+		!strings.Contains(ups[0].Status, "no .mudcpk replacement is published") {
+		t.Fatalf("%+v %v", ups, err)
+	}
+	_, err = b.m.PrepareUpdate(ctx, "", old.ID)
+	refused(t, err, "retired format")
+
+	id := ReplacementID("vitals")
+	b.add("main", b.repo("", 1, nil, false, b.release(pkgSpec{id: id, version: "1.0.0"})), SourceConfig{})
+	ups, _, err = b.m.Updates(ctx)
+	if err != nil || len(ups) != 1 || ups[0].To != "1.0.0" || ups[0].Status != "" {
+		t.Fatalf("%+v %v", ups, err)
+	}
+	p := must(b.m.PrepareUpdate(ctx, "", old.ID))
+	if len(p.Plan.Changes) != 1 || p.Plan.Changes[0].Replaces != old.ID {
+		t.Fatalf("%+v", p.Plan)
+	}
+	got := must(p.Commit(Approval{Run: []string{id}}))
+	if len(got) != 1 || !got[0].ActiveIn("w") || got[0].ActiveIn("x") || b.ids() != id+"@1.0.0" {
+		t.Fatalf("%+v %s", got, b.ids())
 	}
 }
 

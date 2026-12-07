@@ -50,9 +50,6 @@ type Config struct {
 	// target one fit this host (part III, section 7.6).
 	Layers    map[string]string
 	Contained []string // languages the host runs in a sandbox
-	// Legacy is the earlier registry releases from before the standard may be installed from
-	// (see PrepareLegacy and WaypointRegistry); nil reads none.
-	Legacy *LegacyRegistry
 	// Permissions are the host's own "<platform>/<name>" permissions, with whether each needs
 	// client-wide use. A name ending in ":" takes a value.
 	Permissions map[string]bool

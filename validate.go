@@ -380,13 +380,13 @@ func strict(o Object) FieldErrors {
 	return e
 }
 
-// CheckManifest checks a source folder's manifest.json (one without "files") or a packed one,
+// CheckManifest checks a source folder's mudpackage.json (one without "files") or a packed one,
 // returning every problem. With a source manifest, whether the named files exist is checked
 // by CheckSource.
 func CheckManifest(manifest []byte) FieldErrors {
 	o, err := Parse(manifest)
 	if err != nil {
-		return FieldErrors{{"", "manifest.json: " + err.Error()}}
+		return FieldErrors{{"", rules.ManifestFile + ": " + err.Error()}}
 	}
 	_, packed := o["files"]
 	m, e := checkObject(o)

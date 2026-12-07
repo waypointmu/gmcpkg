@@ -100,7 +100,7 @@ func TestTarZstd(t *testing.T) {
 		t.Fatal("path traversal accepted")
 	}
 	_, err = OpenTarZstd(build(tar.Header{Name: "a.txt", Typeflag: tar.TypeReg}, "x"))
-	refused(t, err, "manifest.json")
+	refused(t, err, "mudpackage.json")
 
 	// A repository's alternate is used when good, and the .mudcpk when it is not.
 	b := newBench(t)

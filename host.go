@@ -1,7 +1,7 @@
 package gmcpkg
 
-// Packages in a format this standard does not define: another client's own format, or a
-// release from before the standard (part I, section 9). The host reads them and asks the player under its
+// Packages in a format this standard does not define: another client's own format, or what
+// Migrate found installed from before the standard. The host reads them under its
 // own rules; the manager keeps them like any other record, so listing, activation, order,
 // settings, permissions, data, rollback and removal work the same way for them.
 
@@ -19,11 +19,11 @@ import (
 	"strings"
 )
 
-// The formats of releases from before the standard. A host may use any other name of lower-case
-// letters and "-" for a format of its own.
+// The retired formats, kept as the names of records Migrate brings over (see ReplacementID).
+// A host may use any other name of lower-case letters and "-" for a format of its own.
 const (
-	FormatWPK  = "wpk"  // tar+zstd with a manifest.json
-	FormatGNPK = "gnpk" // tar+zstd with a package.xml
+	FormatWPK  = "wpk"  // installed from a .wpk
+	FormatGNPK = "gnpk" // installed from a .gnpk: its folder holds a package.xml
 )
 
 var formatRe = regexp.MustCompile(`^[a-z][a-z-]{0,23}$`)

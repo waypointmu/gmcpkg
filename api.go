@@ -389,14 +389,6 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "plan.install":
 		return planned(m.PrepareInstall(ctx, Request{ID: p.ID, Version: p.Version, Source: p.From, World: p.World,
 			NoActivate: p.NoActivate, Pin: p.Pin, SideBySide: p.SideBySide}))
-	case "legacy.list":
-		return m.LegacyList(ctx)
-	case "plan.legacy":
-		req := LegacyRequest{Name: p.Name, World: p.World, NoActivate: p.NoActivate}
-		if len(p.Paths) == 1 {
-			req.File = p.Paths[0]
-		}
-		return planned(m.PrepareLegacy(ctx, req))
 	case "plan.update":
 		return planned(m.PrepareUpdate(ctx, p.World, p.ID))
 	case "plan.files":

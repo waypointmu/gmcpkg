@@ -17,7 +17,7 @@ $g root -key root.key -namespaces 'waypointmu/*' -out root-1.json
 $g certify -key root.key -root root-1.json -subject everyday.key -namespaces 'waypointmu/*' -out cert.json
 mkdir -p src/lib
 echo 'return {}' > src/lib/cairn.lua
-cat > src/manifest.json <<'J'
+cat > src/mudpackage.json <<'J'
 {"format":1,"id":"waypointmu/cairn-lua","kind":"library","version":"1.0.0","title":"cairn",
  "targets":[{"platform":"mudlet","versions":">=4.17"}],
  "provides":[{"id":"cairn","lang":"lua","version":"1.0.0","module":"lib/cairn.lua"}]}

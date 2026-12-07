@@ -78,6 +78,7 @@ var rules = func() (r struct {
 	GameImplied  []string            `json:"game_package_implied_permissions"`
 	KindScope    map[string]string   `json:"kind_scope_includes"`      // kind -> a scope it must have
 	LangTarget   map[string]string   `json:"language_requires_target"` // entry lang -> platform
+	ManifestFile string              `json:"manifest_file"`            // in a package or source folder
 }) {
 	if err := json.Unmarshal(rulesJSON, &r); err != nil {
 		panic("rules.json: " + err.Error())
@@ -194,7 +195,7 @@ type Provide struct {
 	Features   []Feature `json:"features,omitempty"`
 }
 
-// Manifest is the part of manifest.json this implementation reads.
+// Manifest is the part of mudpackage.json this implementation reads.
 type Manifest struct {
 	Format      int          `json:"format"`
 	ID          string       `json:"id"`
@@ -455,19 +456,19 @@ func Open(b []byte) (*Package, error) {
 // assemble applies the manifest and file-list rules to the contents of any container.
 func assemble(files map[string][]byte) (*Package, error) {
 	var err error
-	mb, ok := files["manifest.json"]
+	mb, ok := files[rules.ManifestFile]
 	if !ok || len(mb) > rules.Limits.Manifest || bytes.HasPrefix(mb, []byte("\xef\xbb\xbf")) {
-		return nil, errors.New("manifest.json missing, too large or has a BOM")
+		return nil, errors.New(rules.ManifestFile + " missing, too large or has a BOM")
 	}
 	p := &Package{Files: map[string][]byte{}, Records: map[string]Object{}}
 	if p.Raw, err = Parse(mb); err != nil {
-		return nil, fmt.Errorf("manifest.json: %w", err)
+		return nil, fmt.Errorf("%s: %w", rules.ManifestFile, err)
 	}
 	if p.SHA, err = CanonicalHash(p.Raw); err != nil {
 		return nil, err
 	}
 	if err := decode(p.Raw, &p.Manifest); err != nil {
-		return nil, fmt.Errorf("manifest.json: %w", err)
+		return nil, fmt.Errorf("%s: %w", rules.ManifestFile, err)
 	}
 	for name, data := range files {
 		if rec, ok := strings.CutPrefix(name, "signatures/"); ok {
@@ -476,7 +477,7 @@ func assemble(files map[string][]byte) (*Package, error) {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
 			p.Records[strings.TrimSuffix(rec, ".json")] = o
-		} else if name != "manifest.json" {
+		} else if name != rules.ManifestFile {
 			p.Files[name] = data
 		}
 	}
@@ -509,8 +510,8 @@ func fileList(payload map[string][]byte) []File {
 
 // entryNames is the order files are written in: manifest, records, payload.
 func entryNames(man []byte, payload map[string][]byte, records map[string]Object) ([]string, map[string][]byte, error) {
-	names := []string{"manifest.json"}
-	all := map[string][]byte{"manifest.json": man}
+	names := []string{rules.ManifestFile}
+	all := map[string][]byte{rules.ManifestFile: man}
 	recs := make([]string, 0, len(records))
 	for name := range records {
 		recs = append(recs, name)

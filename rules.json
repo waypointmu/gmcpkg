@@ -217,5 +217,6 @@
   },
   "language_requires_target": {
     "mpackage": "mudlet"
-  }
+  },
+  "manifest_file": "mudpackage.json"
 }

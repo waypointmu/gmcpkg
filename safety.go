@@ -17,7 +17,7 @@ import (
 
 // leaf is where one record's data, values and snapshots live below data/<world>/,
 // settings/ and previous/.
-func leaf(r Installed) string { return idDir(r.ID) }
+func leaf(r Installed) string { return idDir(r.ID) + r.Space }
 
 // undo takes back a run of file moves, last first.
 type undo []func()

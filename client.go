@@ -78,6 +78,8 @@ type Source struct {
 	repoID     string
 	items      map[string]indexItem
 	releases   map[string][]Release
+	skipped    []string // items that could not be read
+	read       int      // metadata bytes taken
 	// RotatedFrom is the key id the player had accepted, when the repository's own
 	// rotation record handed over from it to KeyID.
 	RotatedFrom string
@@ -92,10 +94,22 @@ type AddOptions struct {
 	Unverified  bool // developer mode: skip signature checks
 }
 
+// What one repository may take to read: it is somebody else's server.
+var (
+	maxRepoItems = 5000
+	maxRepoBytes = 64 << 20
+	maxRepoTime  = 2 * time.Minute
+)
+
 // AddRepo verifies a repository and adds it after those already added (lower priority).
 func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, error) {
 	if opt.Unverified && !c.Developer {
 		return nil, errors.New("unverified repositories need developer mode")
+	}
+	deadline := time.Now().Add(maxRepoTime)
+	if h, ok := files.(*httpRepo); ok {
+		h.deadline = deadline
+		defer func() { h.deadline = time.Time{} }()
 	}
 	raw, err := fs.ReadFile(files, "repo.json")
 	if err != nil {
@@ -204,13 +218,24 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 	if err := decode(idx, &index); err != nil {
 		return nil, err
 	}
+	if len(index.Items) > maxRepoItems {
+		return nil, fmt.Errorf("repository %s lists more than %d items", name, maxRepoItems)
+	}
 	for _, it := range index.Items {
+		if s.read > maxRepoBytes {
+			return nil, fmt.Errorf("repository %s is over %d bytes of lists", name, maxRepoBytes)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("repository %s took longer than %s to read", name, maxRepoTime)
+		}
 		if !inScope(s.scope, it.ID) {
 			return nil, fmt.Errorf("%s is outside the repository's namespaces", it.ID)
 		}
 		lo, err := c.pinned(s, it.Path+"/releases.json", it.Releases)
 		if err != nil {
-			return nil, err
+			// A half published item hides itself, not the whole repository.
+			s.skipped = append(s.skipped, it.ID+": "+err.Error())
+			continue
 		}
 		var l releaseList
 		if err := decode(lo, &l); err != nil || l.Item != it.ID {
@@ -405,6 +430,7 @@ func (c *Client) newest(s *Source, id, rng string) (Release, bool) {
 // pinned reads a hash-pinned repository file, from the cache when it holds that hash.
 func (c *Client) pinned(s *Source, name, sha string) (Object, error) {
 	if b, ok := c.Cache.get(s.pin, sha); ok && Hash(b) == sha {
+		s.read += len(b)
 		return Parse(b)
 	}
 	if !goodName(name) {
@@ -418,6 +444,7 @@ func (c *Client) pinned(s *Source, name, sha string) (Object, error) {
 		return nil, errors.New(name + " does not match its pinned hash")
 	}
 	c.Cache.put(s.pin, sha, b)
+	s.read += len(b)
 	return Parse(b)
 }
 

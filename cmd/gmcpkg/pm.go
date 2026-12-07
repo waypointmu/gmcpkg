@@ -28,6 +28,7 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
   gmcpkg remove ID                [-keep-data] [-version V]
+  gmcpkg leftovers                gmcpkg purge [ID]        data no installed package uses
   gmcpkg versions ID              (doc packages may be kept side by side: install -side-by-side)
   gmcpkg enable|disable|pin|unpin ID
   gmcpkg activate|deactivate ID -in WORLD [-order N]
@@ -42,11 +43,13 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
 
 Nothing that adds trust happens without -yes. Running code outside a sandbox also needs -run,
 permissions -grant NAME,NAME or -grant all, and trusting an opened file's author -trust-file.
+A package from someone else than the installed one gets its data only with -take-over;
+client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
 var managerCommands = []string{"restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
-	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
+	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
 type options struct {
 	accepts, gmcpPlus                                                                                  string
@@ -57,7 +60,7 @@ type options struct {
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
-	dryRun                                                                                             bool
+	dryRun, takeOver, clientWide                                                                       bool
 	worlds                                                                                             string
 }
 
@@ -100,6 +103,8 @@ func parse(args []string) (options, []string, error) {
 	f.BoolVar(&o.trust, "trust", false, "")
 	f.BoolVar(&o.reset, "reset", false, "")
 	f.BoolVar(&o.dryRun, "dry-run", false, "")
+	f.BoolVar(&o.takeOver, "take-over", false, "")
+	f.BoolVar(&o.clientWide, "client-wide", false, "")
 	f.StringVar(&o.worlds, "worlds", "", "")
 	f.IntVar(&o.order, "order", 0, "")
 	var rest []string
@@ -219,6 +224,13 @@ func describe(w io.Writer, v gmcpkg.PlanView) {
 		for _, p := range ch.Permissions {
 			fmt.Fprintf(w, "          asks for %s: %s\n", p.Name, p.Reason)
 		}
+		if t := ch.Takeover; t != nil {
+			fmt.Fprintf(w, "          the installed %s came from %s; -take-over hands over its data (%v), settings %v and permissions %v\n",
+				t.Version, t.From, t.Data, t.Settings, t.Permissions)
+		}
+		if ch.CanClientWide {
+			fmt.Fprintln(w, "          could run for the whole client (needs -client-wide)")
+		}
 	}
 	for _, warning := range v.Warnings {
 		fmt.Fprintln(w, "warning:", warning)
@@ -260,6 +272,12 @@ func (c *cli) approve(method string, p params) error {
 		}
 		if c.o.trustFile {
 			a.TrustFile = append(a.TrustFile, ch.ID)
+		}
+		if c.o.takeOver {
+			a.TakeOver = append(a.TakeOver, ch.ID)
+		}
+		if c.o.clientWide {
+			a.ClientWide = append(a.ClientWide, ch.ID)
 		}
 		for _, perm := range ch.Permissions {
 			if c.o.grant == "all" || slices.Contains(list(c.o.grant), perm.Name) {
@@ -361,6 +379,10 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return c.do(cmd, params{})
 	case "grants":
 		return c.do("grants.list", params{})
+	case "leftovers":
+		return c.do("data.leftovers", params{})
+	case "purge":
+		return c.approve("data.purge", params{"id": id})
 	case "info", "versions", "enable", "disable", "repair":
 		if err := need(1); err != nil {
 			return err
@@ -410,7 +432,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 		if err := need(1); err != nil {
 			return err
 		}
-		return c.do("rollback", at(params{"keep_data": o.keepData}))
+		return c.approve("rollback", at(params{"keep_data": o.keepData}))
 	case "remove":
 		if err := need(1); err != nil {
 			return err

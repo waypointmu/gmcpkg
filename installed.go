@@ -19,12 +19,14 @@ import (
 // Installed is the record of one package in one place: the shared library (World "") or a
 // world.
 type Installed struct {
-	World       string `json:"world,omitempty"`
-	ID          string `json:"id"`
-	Version     string `json:"version"`
-	Manifest    string `json:"manifest_sha256"`
-	Archive     string `json:"archive_sha256"`
-	Dir         string `json:"dir"` // under the data folder
+	World    string `json:"world,omitempty"`
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Manifest string `json:"manifest_sha256"`
+	Archive  string `json:"archive_sha256"`
+	Dir      string `json:"dir"` // under the data folder
+	// Space keeps this record's data apart from another owner's of the same id ("" or "~x").
+	Space       string `json:"space,omitempty"`
 	Linked      string `json:"linked,omitempty"`
 	Kind        string `json:"kind"`
 	Title       string `json:"title"`
@@ -369,6 +371,9 @@ func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
 		if i < 0 || !d.Sources[i].TrustCode || d.Sources[i].Disabled {
 			return fmt.Errorf("source %s is no longer trusted to run code", r.Source)
 		}
+		if key := d.Sources[i].Fingerprint; key != "" && !strings.HasPrefix(r.Origin, "repo:") && r.Origin != key {
+			return fmt.Errorf("source %s is now another repository", r.Source)
+		}
 		src = &Source{pin: r.Origin, trusted: true}
 	case Game:
 		if !d.Games[strings.TrimPrefix(r.Origin, "game:")] {
@@ -608,7 +613,10 @@ func (m *Manager) Disable(world, id, by string) error {
 		if len(users) > 0 {
 			return &InUseError{r.ID, users}
 		}
-		r.Disabled, r.DisabledBy = true, by
+		if !(r.Disabled && blocks(r.DisabledBy)) {
+			r.DisabledBy = by
+		}
+		r.Disabled = true
 		return nil
 	})
 }
@@ -619,17 +627,22 @@ func (m *Manager) Enable(world, id string) error {
 		return p.Enable(context.Background(), world, local, true)
 	}
 	return m.change(world, id, func(d *disk, r *Installed) error {
-		var on func(r *Installed)
-		on = func(r *Installed) {
+		var on func(r *Installed) error
+		on = func(r *Installed) error {
+			if r.Disabled && blocks(r.DisabledBy) {
+				return fmt.Errorf("%w: %s is %s; install a newer release or remove it", ErrBlocked, r.ID, r.DisabledBy)
+			}
 			r.Disabled, r.DisabledBy = false, ""
 			for _, l := range r.Requires {
 				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
-					on(dep)
+					if err := on(dep); err != nil {
+						return err
+					}
 				}
 			}
+			return nil
 		}
-		on(r)
-		return nil
+		return on(r)
 	})
 }
 
@@ -641,6 +654,12 @@ func (m *Manager) Activate(world, id, in string, a Activation) error {
 	return m.change(world, id, func(_ *disk, r *Installed) error {
 		if r.World != "" && r.World != in {
 			return fmt.Errorf("%s is installed for world %s only", id, r.World)
+		}
+		if was := r.Worlds[in]; blocks(was.Reason) {
+			if a.Active != nil && *a.Active {
+				return fmt.Errorf("%w: %s is %s in %s; install a newer release or remove it", ErrBlocked, id, was.Reason, in)
+			}
+			a.Reason = was.Reason
 		}
 		if r.Worlds == nil {
 			r.Worlds = map[string]Activation{}
@@ -744,6 +763,9 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 			other.Requires = slices.DeleteFunc(other.Requires, func(l Lock) bool { return recordKey(l.World, l.ID) == key })
 		}
 		gone = append([]Installed{*r}, d.dropOrphans()...)
+		if !o.KeepData {
+			d.forget(gone)
+		}
 		return nil
 	}, func(d *disk) error {
 		if o.KeepData {
@@ -824,12 +846,17 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 				}
 			}
 		}
+		restore := map[string]bool{}
 		for key, prev := range back {
 			cur := d.Installed[key]
 			rec := *prev
+			// A snapshot is of the same owner's data; another owner's was never touched.
+			restore[key] = cur.Space == prev.Space
+			d.claim(rec.ID, rec.Space, rec.who())
 			rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = cur.Disabled, cur.DisabledBy, cur.Default, cur.Order, cur.Worlds
 			rec.Pinned, rec.Options, rec.Explicit, rec.UpdatedAt = cur.Pinned, cur.Options, cur.Explicit, stamp(m.cfg.Now())
 			rec.AutoStart = cur.AutoStart
+			rec.ClientWide = cur.ClientWide && prev.ClientWide
 			rec.Failed = append(slices.Clone(cur.Failed), cur.Manifest)
 			rec.Previous = nil
 			d.Installed[key] = &rec
@@ -849,7 +876,7 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 		}
 		for _, rec := range reverted {
 			at := m.snapshotOf(rec.World, leaf(rec), rec.Manifest)
-			if at == "" {
+			if at == "" || !restore[recordKey(rec.World, rec.ID)] {
 				continue
 			}
 			if err := m.restoreData(d, rec, at, &moved); err != nil {
@@ -1075,7 +1102,7 @@ func (m *Manager) Allowed(world, id, name string) (bool, error) {
 	}
 	given := func() (bool, bool) {
 		for _, where := range []string{world, everyWorld} {
-			if a, ok := answer(d.Grants[grantKey(where, id, r.Signer)], name, r.Foreign != nil); ok {
+			if a, ok := answer(d.Grants[grantsOf(where, r)], name, r.Foreign != nil); ok {
 				return a, true
 			}
 		}
@@ -1134,7 +1161,8 @@ func (m *Manager) Grants() ([]Grant, error) {
 			continue
 		}
 		for _, name := range sortedKeys(d.Grants[k]) {
-			out = append(out, Grant{parts[0], parts[1], parts[2], name, d.Grants[k][name]})
+			signer, _, _ := strings.Cut(parts[2], "~")
+			out = append(out, Grant{parts[0], parts[1], signer, name, d.Grants[k][name]})
 		}
 	}
 	return out, nil
@@ -1151,7 +1179,7 @@ func (m *Manager) SetGrant(world, id, where, name string, allow *bool) error {
 		if where == "" {
 			where = everyWorld
 		}
-		k := grantKey(where, r.ID, r.Signer)
+		k := grantsOf(where, r)
 		if allow == nil {
 			delete(d.Grants[k], name)
 			if len(d.Grants[k]) == 0 {

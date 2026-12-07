@@ -1029,14 +1029,14 @@ func (m *Manager) Replace(oldID, newID string) error {
 		}
 		for _, k := range sortedKeys(d.Grants) {
 			parts := strings.SplitN(k, "\x00", 3)
-			if len(parts) != 3 || parts[1] != oldID || parts[2] != from.Signer {
+			if len(parts) != 3 || parts[1] != oldID || parts[2] != from.Signer+from.Space {
 				continue
 			}
 			for name, allow := range d.Grants[k] {
 				if !slices.ContainsFunc(to.Permissions, func(p Permission) bool { return covers(p.Name, name, false) }) {
 					continue
 				}
-				nk := grantKey(parts[0], newID, to.Signer)
+				nk := grantsOf(parts[0], to)
 				if d.Grants[nk] == nil {
 					d.Grants[nk] = map[string]bool{}
 				}

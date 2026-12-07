@@ -61,7 +61,17 @@ func (m *Manager) prepareReplacement(ctx context.Context, rec *Installed) (*Pend
 		return nil, err
 	}
 	var p *Pending
+	// Only a signed release whose code may run takes over the player's data.
+	vouched := func(signer string, path Path) error {
+		if signer == "" || !path.RunsCode() {
+			return fmt.Errorf("%s is not signed by anyone this client trusts, so it cannot take the place of %s", id, rec.ID)
+		}
+		return nil
+	}
 	if have := d.Installed[recordKey("", id)]; have != nil {
+		if err := vouched(have.Signer, have.Path); err != nil {
+			return nil, err
+		}
 		p = &Pending{m: m, Plan: Plan{Changes: []Change{{ID: id, Title: have.Title, Kind: have.Kind, Version: have.Version,
 			From: have.Version, Action: ActionReinstall}}}}
 	} else if p, err = m.PrepareInstall(ctx, Request{ID: id, NoActivate: true}); errors.Is(err, errMissing) {
@@ -71,7 +81,14 @@ func (m *Manager) prepareReplacement(ctx context.Context, rec *Installed) (*Pend
 	}
 	for i := range p.Plan.Changes {
 		if p.Plan.Changes[i].ID == id {
+			c := p.Plan.Changes[i]
+			if _, installed := d.Installed[recordKey("", id)]; !installed {
+				if err := vouched(c.Signer, c.Trust); err != nil {
+					return nil, err
+				}
+			}
 			p.Plan.Changes[i].Replaces, p.replaces, p.with = rec.ID, rec.ID, id
+			p.Plan.Changes[i].Takeover = m.handover(d, rec)
 		}
 	}
 	return p, nil

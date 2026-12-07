@@ -199,21 +199,101 @@ func (r *resolver) provides(m Manifest, n Need, lang string) (version string, na
 	return version, named
 }
 
-func (r *resolver) library(n Need, lang string, from *Source, trail []string) (Lock, error) {
+// certified reports whether an installed package came through the root chain.
+func (h have) certified() bool { return h.rec.Path == Sole || h.rec.Listed }
+
+func (p *planned) certified() bool { return p.Path == Sole || p.src != nil && p.src.certified }
+
+// provided reports whether certified sources, or certified packages already here, give a
+// library name.
+func (r *resolver) certifiedProvide(n Need, lang string) bool {
+	named := func(list []Provide) bool {
+		return slices.ContainsFunc(list, func(p Provide) bool { return p.ID == n.ID && p.Lang == lang })
+	}
+	for _, h := range r.installed {
+		if h.certified() && named(h.man.Provides) {
+			return true
+		}
+	}
+	for _, s := range r.c.sources {
+		if !s.certified {
+			continue
+		}
+		for _, id := range sortedKeys(s.items) {
+			it := s.items[id]
+			if it.Kind != "library" {
+				continue
+			}
+			list := it.Provides
+			if len(list) == 0 {
+				if rel := r.releases(s, id, ""); len(rel) > 0 {
+					if step, err := r.c.fetch(s, id, rel[0]); err == nil {
+						list = step.Package.Manifest.Provides
+					}
+				}
+			}
+			if named(list) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// kept is the library provider a package was given before: the choice does not change because
+// another library arrives.
+func (r *resolver) kept(consumer, name, lang string) string {
+	for _, h := range r.installed {
+		if h.world == r.world && h.rec.ID == consumer {
+			for _, l := range h.rec.Requires {
+				if l.Library == name && l.Lang == lang {
+					return l.ID
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (r *resolver) library(n Need, lang string, consumer *planned, trail []string) (Lock, error) {
+	// A certified package takes a name certified sources provide only from them.
+	only := consumer.certified() && r.certifiedProvide(n, lang)
+	kept := r.kept(consumer.Package.Manifest.ID, n.ID, lang)
 	for _, p := range r.out {
-		if v, _ := r.provides(p.Package.Manifest, n, lang); v != "" {
+		if v, _ := r.provides(p.Package.Manifest, n, lang); v != "" && (!only || p.certified()) {
 			return r.lockOf(p, n, n.ID, lang), nil
 		}
 	}
-	for _, h := range r.installed {
-		if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] && r.good(h) {
-			return Lock{World: h.world, ID: h.rec.ID, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version,
-				Library: n.ID, Lang: lang, Optional: n.Optional}, nil
+	// Installed: the one given before, then certified ones, then the others.
+	for pass := range 3 {
+		for _, h := range r.installed {
+			if pass == 0 && h.rec.ID != kept || pass == 1 && !h.certified() || only && !h.certified() {
+				continue
+			}
+			if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] && r.good(h) {
+				return Lock{World: h.world, ID: h.rec.ID, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version,
+					Library: n.ID, Lang: lang, Optional: n.Optional}, nil
+			}
+		}
+		if pass == 0 && kept != "" {
+			// A newer release of the one given before, before anyone else's.
+			if lock, err := r.fromSources(n, lang, consumer.src, trail, kept, only); err == nil {
+				return lock, nil
+			}
 		}
 	}
+	return r.fromSources(n, lang, consumer.src, trail, "", only)
+}
+
+// fromSources finds a library among what was offered and what the sources have; one is the
+// only id to consider, "" for any.
+func (r *resolver) fromSources(n Need, lang string, from *Source, trail []string, one string, only bool) (Lock, error) {
 	var best *planned
 	bestVersion := ""
 	for _, p := range r.offered {
+		if one != "" && p.Package.Manifest.ID != one || only && !p.certified() {
+			continue
+		}
 		if v, _ := r.provides(p.Package.Manifest, n, lang); v != "" && (best == nil || newer(v, bestVersion)) {
 			best, bestVersion = p, v
 		}
@@ -222,16 +302,11 @@ func (r *resolver) library(n Need, lang string, from *Source, trail []string) (L
 	// Certified sources first, then the others in the order added.
 	for i, sources := 0, r.sourced(""); best == nil && i < len(sources); i++ {
 		s := sources[i]
-		if s.unverified && s != from {
+		if s.unverified && s != from || only && !s.certified {
 			continue // an unverified source serves only its own packages
 		}
-		ids := make([]string, 0, len(s.items))
-		for id := range s.items {
-			ids = append(ids, id)
-		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			if s.items[id].Kind != "library" {
+		for _, id := range sortedKeys(s.items) {
+			if s.items[id].Kind != "library" || one != "" && id != one {
 				continue
 			}
 			// The index says what the latest release provides, so a library that does not
@@ -335,7 +410,7 @@ func (r *resolver) add(p *planned, trail []string) error {
 		outs, deps := len(r.out), len(p.deps)
 		failed = nil
 		for _, n := range e.Libraries {
-			lock, err := r.library(n, e.Lang, p.src, trail)
+			lock, err := r.library(n, e.Lang, p, trail)
 			if err != nil {
 				if n.Optional && errors.Is(err, errMissing) {
 					continue

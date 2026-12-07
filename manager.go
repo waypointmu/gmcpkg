@@ -146,6 +146,10 @@ type disk struct {
 	Grants    map[string]map[string]bool `json:"grants,omitempty"` // where|id|key -> permission -> allowed
 	Host      map[string]json.RawMessage `json:"host,omitempty"`
 	Migrated  map[string]bool            `json:"migrated,omitempty"` // earlier packages brought over
+	// Spaces says who each id's data belongs to: id -> space -> identity (see identity.go).
+	Spaces    map[string]map[string]string `json:"spaces,omitempty"`
+	Accepted  map[string]string            `json:"accepted_keys,omitempty"` // id|new key -> the key the player replaced
+	Certified []string                     `json:"certified_namespaces,omitempty"`
 }
 
 func (d *disk) init() {
@@ -181,6 +185,17 @@ func (d *disk) init() {
 	}
 	if d.Migrated == nil {
 		d.Migrated = map[string]bool{}
+	}
+	if d.Spaces == nil {
+		d.Spaces = map[string]map[string]string{}
+	}
+	if d.Accepted == nil {
+		d.Accepted = map[string]string{}
+	}
+	for _, k := range sortedKeys(d.Installed) {
+		if r := d.Installed[k]; d.Spaces[r.ID][r.Space] == "" {
+			d.claim(r.ID, r.Space, r.who())
+		}
 	}
 }
 
@@ -414,6 +429,9 @@ func (m *Manager) session(ctx context.Context) (*session, error) {
 			continue
 		}
 		s.sources[cfg.Name] = src
+		for _, w := range src.skipped {
+			s.warnings = append(s.warnings, "source "+cfg.Name+": "+w)
+		}
 	}
 	return s, ctx.Err()
 }
@@ -452,6 +470,13 @@ func (m *Manager) keep(s *session) error {
 				}
 			}
 		}
+		for _, src := range s.c.sources {
+			if src.certified {
+				d.Certified = append(d.Certified, src.scope...)
+			}
+		}
+		slices.Sort(d.Certified)
+		d.Certified = slices.Compact(d.Certified)
 		if len(s.roots) > len(d.Roots) {
 			d.Roots = s.roots
 		}
@@ -750,7 +775,14 @@ func (m *Manager) TrustGame(origin string, trusted bool) error {
 
 // AcceptKey is the player agreeing to a changed author key (see KeyChangedError).
 func (m *Manager) AcceptKey(origin, id, keyID string) error {
-	return m.update(func(d *disk) error { d.Client.AuthorKeys[origin+"|"+id] = keyID; return nil })
+	return m.update(func(d *disk) error {
+		// Accepting the new key also lets it have what the old one's releases kept.
+		if old := d.Client.AuthorKeys[origin+"|"+id]; old != "" && old != keyID {
+			d.Accepted[id+"|"+keyID] = old
+		}
+		d.Client.AuthorKeys[origin+"|"+id] = keyID
+		return nil
+	})
 }
 
 // ForgetFileTrust withdraws trust in files from an author for an id.

@@ -285,6 +285,7 @@ func (m *Manager) putHost(d *disk, rec *Installed, reset bool) error {
 		}
 	}
 	d.Installed[key] = rec
+	d.claim(rec.ID, rec.Space, rec.who())
 	return nil
 }
 

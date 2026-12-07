@@ -3,6 +3,7 @@ package gmcpkg
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -271,7 +272,10 @@ func TestRetiredRecords(t *testing.T) {
 	if len(p.Plan.Changes) != 1 || p.Plan.Changes[0].Replaces != old.ID {
 		t.Fatalf("%+v", p.Plan)
 	}
-	got := must(p.Commit(Approval{Run: []string{id}}))
+	if _, err := p.Commit(Approval{}); !errors.Is(err, ErrNotApproved) {
+		t.Fatal("handed the data over without a yes:", err)
+	}
+	got := must(p.Commit(Approval{Run: []string{id}, TakeOver: []string{id}}))
 	if len(got) != 1 || !got[0].ActiveIn("w") || got[0].ActiveIn("x") || b.ids() != id+"@1.0.0" {
 		t.Fatalf("%+v %s", got, b.ids())
 	}

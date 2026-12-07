@@ -84,9 +84,10 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 }
 
 type httpRepo struct {
-	ctx  context.Context
-	base *url.URL
-	o    HTTPOptions
+	ctx      context.Context
+	base     *url.URL
+	o        HTTPOptions
+	deadline time.Time // while its lists are read
 }
 
 // HTTPRepo reads a static repository served over HTTPS, for AddRepo. Every read is bounded;
@@ -102,7 +103,7 @@ func HTTPRepo(ctx context.Context, base string, o HTTPOptions) (fs.FS, error) {
 	if !strings.HasSuffix(u.Path, "/") {
 		u.Path, u.RawPath = u.Path+"/", ""
 	}
-	return &httpRepo{ctx, u, o}, nil
+	return &httpRepo{ctx: ctx, base: u, o: o}, nil
 }
 
 // readMax is the bounded read; names are repository paths, which cannot leave the base.
@@ -110,7 +111,13 @@ func (h *httpRepo) readMax(name string, max int) ([]byte, error) {
 	if !goodName(name) || !fs.ValidPath(name) {
 		return nil, fmt.Errorf("bad path %q", name)
 	}
-	return fetchURL(h.ctx, h.o, h.base.String()+name, max)
+	ctx := h.ctx
+	if !h.deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, h.deadline)
+		defer cancel()
+	}
+	return fetchURL(ctx, h.o, h.base.String()+name, max)
 }
 
 // ReadFile is for repository metadata; archives are read with their own limit.

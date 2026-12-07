@@ -50,6 +50,13 @@ type Change struct {
 	Dependency bool   `json:"dependency,omitempty"`
 	Alongside  bool   `json:"alongside,omitempty"` // the installed version stays
 	Replaces   string `json:"replaces,omitempty"`  // a retired-format record it takes over from
+	// Takeover is set when the installed package came from someone else (or is replaced):
+	// what Approval.TakeOver would hand to this one.
+	Takeover *Takeover `json:"takeover,omitempty"`
+	// ClientWide says it will run for the whole client; CanClientWide that it now could, and
+	// does only with Approval.ClientWide.
+	ClientWide    bool `json:"client_wide,omitempty"`
+	CanClientWide bool `json:"can_client_wide,omitempty"`
 
 	Trust     Path   `json:"trust,omitempty"` // why its code may run, or "data only"
 	Signer    string `json:"signer,omitempty"`
@@ -90,6 +97,10 @@ type Approval struct {
 	Run       []string            `json:"run,omitempty"`        // ids allowed to run code
 	Grant     map[string][]string `json:"grant,omitempty"`      // id -> permissions allowed
 	TrustFile []string            `json:"trust_file,omitempty"` // ids whose opened file the player trusts
+	// TakeOver are ids that get the data, settings and permissions of the installed package
+	// of that id although it came from someone else (see Change.Takeover).
+	TakeOver   []string `json:"take_over,omitempty"`
+	ClientWide []string `json:"client_wide,omitempty"` // ids newly allowed client-wide use
 }
 
 // ErrNotApproved means the plan needs an approval that was not given; nothing was changed.
@@ -106,6 +117,7 @@ type item struct {
 	listed   bool
 	newKey   string // an opened file's trusted key moves to this one by rotation
 	linked   string // a developer folder run in place
+	filePin  string // pinned when committed, not when only looked at
 }
 
 // Pending is a prepared plan.
@@ -443,7 +455,7 @@ func (m *Manager) openFile(ctx context.Context, s *session, path string, req Fil
 	if old, ok := s.c.State.Releases[key]; ok && old != pkg.SHA {
 		return nil, fmt.Errorf("%s %s changed after it was first seen", id, pkg.Manifest.Version)
 	}
-	s.c.State.Releases[key] = pkg.SHA
+	it.filePin = key
 	// Path D2: signed by a key nobody else vouches for; the player may trust it for this id.
 	if signer := signerOf(pkg); it.Path == DataOnly && signer != "" {
 		switch old := s.d.Files[id]; {
@@ -707,6 +719,18 @@ func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
 	return trust != Sole || enforced
 }
 
+// wasContained reports whether the installed release ran in a sandbox.
+func (m *Manager) wasContained(r *Installed) bool {
+	lang := ""
+	switch {
+	case r.Entry != nil:
+		lang = r.Entry.Lang
+	case len(r.Provides) > 0:
+		lang = r.Provides[0].Lang
+	}
+	return m.contained(Manifest{Targets: r.Targets}, lang, r.Path)
+}
+
 // permissionInfo says whether a permission means anything on this host and whether it needs
 // client-wide use. An undefined name of the host's own platform is an error (part II, 3.1).
 func (m *Manager) permissionInfo(name string) (globalOnly, mine bool, err error) {
@@ -748,6 +772,13 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 	c.World, c.ID, c.Title, c.Description, c.Kind, c.Version = world, man.ID, man.Title, man.Description, man.Kind, man.Version
 	c.Source, c.Trust, c.License, c.Download = it.Source, it.Path, man.License, len(it.Archive)
 	c.Signer, c.Dependency = signerOf(it.Package), !it.explicit
+	if it.Path == Developer {
+		c.Signer = "" // nothing was verified: a key it claims means nothing
+	}
+	// A developer's linked folder, marked unverified, is the one exception.
+	if it.Path != Sole && it.linked == "" && m.certifiedID(d, r.c, man.ID) {
+		return fmt.Errorf("%s is a certified id and this is not signed for it", man.ID)
+	}
 	c.Settings, c.Files, c.Attributes = man.Settings, man.Files, man.Attributes
 	c.Autorun = man.Autorun == nil || *man.Autorun
 	if man.Publisher != nil {
@@ -801,19 +832,32 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 	if runs {
 		c.Contained = m.contained(man, c.Language, it.Path)
 		c.FullAccess = !c.Contained
-		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin
+		// An earlier yes counts only if it was a yes to full access.
+		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin && !m.wasContained(rec)
 		c.NeedsRun = it.Path.RunsCode() && !c.Contained && !approved
 	}
-	clientWide := world == "" && man.Allows("global")
+	n := newcomer{man.ID, it.origin, c.Signer, it.Path, it.Package}
+	if prior := installedSeen(d, world, man.ID); prior != nil && !n.sameAs(d, prior, r.c) {
+		c.Takeover = m.handover(d, prior)
+	}
+	if world == "" && man.Allows("global") {
+		// An update never switches client-wide use on, or back on, unasked.
+		if rec == nil || rec.ClientWide && c.Takeover == nil {
+			c.ClientWide = true
+		} else {
+			c.CanClientWide = true
+		}
+	}
+	space := n.spaceFor(d, world, false, r.c)
 	for _, perm := range man.Permissions {
 		globalOnly, mine, err := m.permissionInfo(perm.Name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", man.ID, err)
 		}
-		if !mine || globalOnly && !clientWide || impliedByGame(it.origin, man.Kind, perm.Name) {
+		if !mine || globalOnly && !c.ClientWide && !c.CanClientWide || impliedByGame(it.origin, man.Kind, perm.Name) {
 			continue
 		}
-		c.Permissions = append(c.Permissions, PermissionAsk{perm.Name, perm.Reason, d.Grants[grantKey(grantWhere(world), man.ID, c.Signer)][perm.Name]})
+		c.Permissions = append(c.Permissions, PermissionAsk{perm.Name, perm.Reason, d.Grants[grantKey(grantWhere(world), man.ID, c.Signer+space)][perm.Name]})
 	}
 	// A pending plan holds the archive only; the files are unpacked again at Commit.
 	header := *it.Package
@@ -1032,11 +1076,23 @@ func carry(rec, old *Installed) {
 	rec.Previous = old.Previous
 }
 
+// client is the trust rules as they are now.
+func (p *Pending) client() (*Client, error) {
+	d, err := p.m.load()
+	if err != nil {
+		return nil, err
+	}
+	return p.m.newClient(d)
+}
+
 // Commit puts the plan in place as the player approved it: all of it, or nothing. Run the
 // "install" or "upgrade" event afterwards, and call Revert if it fails.
 func (p *Pending) Commit(a Approval) ([]Installed, error) {
 	if err := p.checkProvided(a); err != nil {
 		return nil, err
+	}
+	if p.replaces != "" && !slices.Contains(a.TakeOver, p.with) {
+		return nil, fmt.Errorf("%w: handing the data of %s to %s", ErrNotApproved, p.replaces, p.with)
 	}
 	if len(p.items) == 0 && p.replaces != "" {
 		r, err := p.replace()
@@ -1071,8 +1127,18 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 	}
 	now := stamp(m.cfg.Now())
 	var out []Installed
-	err := m.updateThen(func(d *disk) error {
+	client, err := p.client()
+	if err != nil {
+		return nil, err
+	}
+	err = m.updateThen(func(d *disk) error {
 		for _, it := range p.items {
+			if it.filePin != "" {
+				if old, ok := d.Client.Releases[it.filePin]; ok && old != it.Package.SHA {
+					return ErrStale
+				}
+				d.Client.Releases[it.filePin] = it.Package.SHA
+			}
 			key := recordKey(it.change.World, it.change.ID)
 			got := ""
 			if r := d.Installed[key]; r != nil {
@@ -1112,11 +1178,41 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes, Targets: man.Targets,
 				Source: it.Source, Origin: it.origin, Path: trust, Signer: c.Signer, Listed: it.listed,
 				Entry: it.entry, Requires: it.deps, Provides: man.Provides, ABI: man.ABI, Conflicts: man.Conflicts,
-				Permissions: man.Permissions, ClientWide: c.World == "" && man.Allows("global"),
+				Permissions: man.Permissions, ClientWide: c.ClientWide || c.CanClientWide && slices.Contains(a.ClientWide, c.ID),
 				Explicit: it.explicit, Default: !p.noActivate, Pinned: p.pin && it.explicit,
 				Autorun:     man.Autorun == nil || *man.Autorun,
-				RunApproved: slices.Contains(a.Run, c.ID) || slices.Contains(a.TrustFile, c.ID), InstalledAt: now, UpdatedAt: now}
+				RunApproved: c.FullAccess && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
+				InstalledAt: now, UpdatedAt: now}
 			rec.Linked = it.linked
+			// Whose data it uses.
+			n := newcomer{c.ID, it.origin, c.Signer, trust, it.Package}
+			takeOver := c.Takeover != nil && slices.Contains(a.TakeOver, c.ID)
+			prior := installedSeen(d, c.World, c.ID)
+			same := prior == nil || n.sameAs(d, prior, client)
+			rec.Space = n.spaceFor(d, c.World, takeOver, client)
+			if takeOver && prior != nil {
+				rec.ClientWide = rec.ClientWide || c.CanClientWide && prior.ClientWide
+				// The permissions come with it, those it still asks for.
+				for _, k := range sortedKeys(d.Grants) {
+					parts := strings.SplitN(k, "\x00", 3)
+					if len(parts) != 3 || parts[1] != c.ID || parts[2] != prior.Signer+prior.Space || parts[2] == c.Signer+rec.Space {
+						continue
+					}
+					for name, allow := range d.Grants[k] {
+						if slices.ContainsFunc(man.Permissions, func(q Permission) bool { return covers(q.Name, name, false) }) {
+							nk := grantKey(parts[0], c.ID, c.Signer+rec.Space)
+							if d.Grants[nk] == nil {
+								d.Grants[nk] = map[string]bool{}
+							}
+							d.Grants[nk][name] = allow
+						}
+					}
+				}
+			}
+			// A space another identity still uses stays recorded as its own.
+			if takeOver || same || d.Spaces[c.ID][rec.Space] == "" {
+				d.claim(c.ID, rec.Space, rec.who())
+			}
 			if old != nil && c.Alongside {
 				if !newer(man.Version, old.Version) {
 					// The newer one stays current; this joins it.
@@ -1136,19 +1232,34 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				rec.Kept = withoutVersion(old.Kept, man.Version)
 				rec.Explicit, rec.Pinned, rec.RunApproved = explicit, pinned, run
 				rec.Previous = old.Previous
+				if !same && !takeOver {
+					rec.Options, rec.Failed = nil, nil // the host's own values were the other's
+				}
 				if old.Manifest != rec.Manifest {
+					// A new release lifts a block on the old one.
+					if blocks(rec.DisabledBy) {
+						rec.Disabled, rec.DisabledBy = false, ""
+					}
+					for w, act := range rec.Worlds {
+						if blocks(act.Reason) {
+							act.Reason, act.Active = "", nil
+							rec.Worlds[w] = act
+						}
+					}
 					prev := *old
 					prev.Previous = nil
 					rec.Previous = &prev
-					if err := m.snapshotData(d, *old); err != nil {
-						return err
+					if rec.Space == old.Space {
+						if err := m.snapshotData(d, *old); err != nil {
+							return err
+						}
 					}
 				}
 			}
 			d.Installed[key] = rec
 			// Grants are kept per package and signing key.
 			if len(c.Permissions) > 0 {
-				k := grantKey(grantWhere(c.World), c.ID, c.Signer)
+				k := grantKey(grantWhere(c.World), c.ID, c.Signer+rec.Space)
 				if d.Grants[k] == nil {
 					d.Grants[k] = map[string]bool{}
 				}

@@ -55,7 +55,7 @@ type approvalFor struct {
 // PlanView is a change waiting for the player's yes.
 type PlanView struct {
 	Plan     string   `json:"plan"` // the id to approve and apply
-	Kind     string   `json:"kind"` // install, source, trust-source, trust-game, developer, key, grant, client-wide
+	Kind     string   `json:"kind"` // install, source, trust-source, trust-game, developer, key, grant, client-wide, rollback, purge
 	Question string   `json:"question"`
 	Changes  []Change `json:"changes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -216,7 +216,14 @@ func (a *API) Call(ctx context.Context, method string, params []byte) []byte {
 		err = d.Decode(&p)
 	}
 	if err == nil {
+		var before map[string]Installed
+		if a.Runner != nil && slices.Contains(takesRights, method) {
+			before = a.runnable()
+		}
 		res.Result, err = a.dispatch(ctx, method, p)
+		if before != nil {
+			a.stopLost(before, p.World, p.In)
+		}
 	}
 	if err != nil {
 		res = Response{Error: apiError(err)}
@@ -226,6 +233,75 @@ func (a *API) Call(ctx context.Context, method string, params []byte) []byte {
 		b, _ = json.Marshal(Response{Error: &APIError{Code: "internal", Message: err.Error()}})
 	}
 	return b
+}
+
+// takesRights are the calls after which something may no longer be allowed to run: a choice
+// withdrawn, a revocation learned, a package or a dependency gone.
+var takesRights = []string{"disable", "remove", "rollback", "apply", "sources.add", "sources.remove", "sources.set", "sources.inspect",
+	"trust.game", "trust.developer", "trust.forget_file", "updates", "search", "plan.install", "plan.update", "plan.files"}
+
+// runnable are the records whose code may run now, by record key.
+func (a *API) runnable() map[string]Installed {
+	out := map[string]Installed{}
+	d, err := a.m.load()
+	if err != nil {
+		return out
+	}
+	for k, r := range d.Installed {
+		if l, err := a.m.Load(r.World, r.ID); err == nil && l.RunsCode {
+			out[k] = *r
+		}
+	}
+	return out
+}
+
+// stopLost stops what could run before and cannot now. world "" for a shared package means
+// everywhere.
+func (a *API) stopLost(before map[string]Installed, worlds ...string) {
+	now := a.runnable()
+	for k, r := range before {
+		if _, still := now[k]; !still {
+			_ = a.Runner.Stop(r.World, r.ID)
+		}
+	}
+	a.Enforce(worlds...)
+}
+
+// Enforce stops whatever runs in these worlds, and in every world the manager knows of, and
+// may no longer. A host calls it after changing trust through the Manager itself, or after
+// Updates or Search may have learned of a revocation, naming its open worlds. Calls through
+// the API do this themselves.
+func (a *API) Enforce(worlds ...string) {
+	if a.Runner == nil {
+		return
+	}
+	d, err := a.m.load()
+	if err != nil {
+		return
+	}
+	known := map[string]bool{"": true}
+	for _, w := range worlds {
+		known[w] = true
+	}
+	for _, r := range d.Installed {
+		known[r.World] = true
+		for w := range r.Worlds {
+			known[w] = true
+		}
+	}
+	for g := range d.Games {
+		known[g] = true
+	}
+	for _, w := range sortedKeys(known) {
+		for _, id := range a.Runner.Running(w) {
+			if _, _, provided := a.m.provided(id); provided {
+				continue
+			}
+			if l, err := a.m.Load(w, id); err != nil || !l.RunsCode {
+				_ = a.Runner.Stop(w, id)
+			}
+		}
+	}
 }
 
 func apiError(err error) *APIError {
@@ -241,6 +317,8 @@ func apiError(err error) *APIError {
 		e.Code = "not_approved"
 	case errors.Is(err, ErrStale):
 		e.Code = "stale"
+	case errors.Is(err, ErrBlocked):
+		e.Code = "blocked"
 	case errors.Is(err, ErrNotForThisClient):
 		e.Code = "not_for_this_client"
 	case errors.Is(err, errMissing):
@@ -284,12 +362,22 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			return nil, err
 		}
 		var names []string
+		notes := ""
 		for _, c := range pending.Plan.Changes {
-			if c.Action != ActionRefused {
-				names = append(names, c.ID+" "+c.Version)
+			if c.Action == ActionRefused {
+				continue
+			}
+			names = append(names, c.ID+" "+c.Version)
+			if c.Replaces != "" {
+				notes += fmt.Sprintf(" It takes the place of %s and gets its data, settings and permissions.", c.Replaces)
+			} else if t := c.Takeover; t != nil {
+				notes += fmt.Sprintf(" The installed %s %s came from %s: its data, settings and permissions are kept apart unless you hand them over.", c.ID, t.Version, t.From)
+			}
+			if c.CanClientWide {
+				notes += fmt.Sprintf(" %s can run for the whole client; it will not unless you allow it.", c.ID)
 			}
 		}
-		return a.Register(pending, "Install "+strings.Join(names, ", ")+"?")
+		return a.Register(pending, "Install "+strings.Join(names, ", ")+"?"+notes)
 	}
 	switch method {
 	case "state":
@@ -370,6 +458,9 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		if cfg.TrustCode {
 			question += " Its code will be allowed to run."
 		}
+		if cfg.Unverified {
+			question += " NOTHING in it is signature-checked: its code runs unsigned, whatever is put there."
+		}
 		look.SourceConfig = cfg
 		return ask("source", question, look, func() (any, error) { return m.AddSource(ctx, cfg) })
 	case "sources.remove":
@@ -415,7 +506,11 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		}
 		return done(m.Disable(p.World, p.ID, by))
 	case "activate":
-		return done(m.Activate(p.World, p.ID, p.In, Activation{Active: p.Active, AutoStart: p.AutoStart, Order: p.Order}))
+		err := m.Activate(p.World, p.ID, p.In, Activation{Active: p.Active, AutoStart: p.AutoStart, Order: p.Order})
+		if err == nil && a.Runner != nil && p.Active != nil && !*p.Active {
+			_ = a.Runner.Stop(p.In, p.ID)
+		}
+		return done(err)
 	case "default":
 		return done(m.SetDefault(p.ID, p.On, p.Order))
 	case "autostart":
@@ -438,6 +533,22 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "pin":
 		return done(m.Pin(p.World, p.ID, p.On))
 	case "rollback":
+		if !p.KeepData {
+			lost, err := m.RollbackLoss(p.World, p.ID)
+			if err != nil {
+				return nil, err
+			}
+			if len(lost) > 0 {
+				where := slices.Clone(lost)
+				for i, w := range where {
+					if w == "" {
+						where[i] = "client-wide use"
+					}
+				}
+				question := fmt.Sprintf("Roll back %s? What it stored since the update in %s is replaced with what was there before (the newer data is set aside).", p.ID, strings.Join(where, ", "))
+				return ask("rollback", question, lost, func() (any, error) { return m.Revert(p.World, p.ID, false) })
+			}
+		}
 		return m.Revert(p.World, p.ID, p.KeepData)
 	case "repair":
 		return done(m.Repair(p.World, p.ID))
@@ -461,6 +572,14 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		return done(m.SetSetting(p.World, p.ID, p.Key, v))
 	case "data.reset":
 		return done(m.ResetData(p.World, p.ID))
+	case "data.leftovers":
+		return m.Leftovers()
+	case "data.purge":
+		question := "Delete the stored data, settings and permissions left behind by " + p.ID + "?"
+		if p.ID == "" {
+			question = "Delete all the data that was set aside by rollbacks and renames?"
+		}
+		return ask("purge", question, nil, func() (any, error) { return done(m.Purge(p.ID)) })
 
 	case "grants.list":
 		return m.Grants()
@@ -492,7 +611,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			return done(m.SetDeveloper(true))
 		})
 	case "trust.accept_key":
-		return ask("key", fmt.Sprintf("%s from %s is now signed by key %s. Accept it?", p.ID, p.Origin, p.Key), nil, func() (any, error) {
+		return ask("key", fmt.Sprintf("%s from %s is now signed by key %s. Accept it? Its releases will get the data, settings and secrets the earlier ones kept.", p.ID, p.Origin, p.Key), nil, func() (any, error) {
 			return done(m.AcceptKey(p.Origin, p.ID, p.Key))
 		})
 	case "trust.forget_file":

@@ -176,6 +176,17 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 	if err != nil {
 		return nil, err
 	}
+	// An SVG that has been compiled stays at home: clients load <name>.mudart (document 14).
+	if !o.NoDefaults {
+		for name := range t.payload {
+			if stem, ok := strings.CutSuffix(name, ".svg"); ok {
+				if _, compiled := t.payload[stem+".mudart"]; compiled {
+					delete(t.payload, name)
+					t.excluded = append(t.excluded, name)
+				}
+			}
+		}
+	}
 	return t, addDocsIndex(man, t.payload)
 }
 

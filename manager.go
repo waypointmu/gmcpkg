@@ -83,6 +83,7 @@ func OpenManager(cfg Config) (*Manager, error) {
 		return nil, err
 	}
 	cfg.Dir = dir
+	cfg.Version = hostRelease(cfg.Version)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -757,6 +758,24 @@ func (m *Manager) find(ctx context.Context, f Filter) ([]Listing, []string, erro
 		}
 	}
 	return out, s.warnings, m.keep(s)
+}
+
+// DevelopmentRelease is the release number of a host build that has none ("dev", a commit).
+const DevelopmentRelease = "0.1.0"
+
+// hostRelease is a host's version as targets are matched against it: its release number,
+// without a pre-release or build tag (part II, section 2.1). A development build with no
+// number counts as the first release, so that it is not "not for this platform" to everything.
+func hostRelease(v string) string {
+	if r, ok := strings.CutPrefix(v, "v"); ok {
+		if _, valid := parseVersion(core(r)); valid {
+			v = r
+		}
+	}
+	if _, ok := parseVersion(core(v)); !ok {
+		return DevelopmentRelease
+	}
+	return core(v)
 }
 
 // SetDeveloper turns developer mode on or off. Only the player may, after a warning.

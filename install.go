@@ -642,6 +642,7 @@ type Offer struct {
 	Version  string `json:"version"`
 	Manifest string `json:"manifest_sha256"`
 	Size     int    `json:"size"`
+	SHA256   string `json:"sha256,omitempty"` // of the archive's bytes: a transport check
 	URL      string `json:"url,omitempty"`
 	Data     []byte `json:"data,omitempty"` // when the protocol delivered the bytes itself
 }
@@ -715,6 +716,9 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 		}
 		if o.Size != 0 && len(b) != o.Size {
 			return nil, errors.New("the size differs from the offer")
+		}
+		if o.SHA256 != "" && !strings.EqualFold(o.SHA256, Hash(b)) {
+			return nil, errors.New("the bytes differ from the offer")
 		}
 		if pkg, err = openAny(b); err != nil {
 			return nil, err

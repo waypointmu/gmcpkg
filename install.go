@@ -218,6 +218,14 @@ func (m *Manager) prepareInstall(ctx context.Context, req Request, update bool) 
 	r := m.resolverFor(s, req.World)
 	r.refresh[req.ID] = true
 	rec := s.d.Installed[recordKey(req.World, req.ID)]
+	// A shipped core library has no source yet: only a certified one takes over.
+	shipped := ""
+	if rec != nil && rec.Source == "" && rec.Origin == originShipped {
+		shipped = certifiedSource(s, req.ID)
+		if shipped == "" && update {
+			return nil, errors.Join(fmt.Errorf("%w: no certified source has %s", errMissing, req.ID), asError(s.warnings))
+		}
+	}
 	switch {
 	case req.Source != "":
 		src := s.sources[req.Source]
@@ -232,6 +240,8 @@ func (m *Manager) prepareInstall(ctx context.Context, req Request, update bool) 
 			return nil, errors.Join(fmt.Errorf("%s came from source %s, which is not available", req.ID, rec.Source), asError(s.warnings))
 		}
 		r.only[req.ID] = src
+	case shipped != "":
+		r.only[req.ID] = s.sources[shipped]
 	}
 	if rec != nil && (req.Version == "" || update) {
 		for _, h := range rec.Failed {
@@ -286,7 +296,7 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s is pinned at %s", id, rec.Version)
 	case retired(rec):
 		return m.prepareReplacement(ctx, rec)
-	case rec.Source == "":
+	case rec.Source == "" && !m.isCore(id):
 		return nil, fmt.Errorf("%s did not come from a source", id)
 	}
 	rng := ">=" + core(rec.Version)
@@ -362,6 +372,11 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 			out = append(out, m.replacement(s, rec))
 			continue
 		}
+		if rec.Source == "" && rec.Origin == originShipped {
+			from := *rec
+			from.Source = certifiedSource(s, rec.ID)
+			rec = &from
+		}
 		src := s.sources[rec.Source]
 		if src == nil {
 			continue
@@ -375,7 +390,7 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 				}
 			}
 		}
-		u.Gone = !slices.ContainsFunc(src.releases[rec.ID], func(r Release) bool { return r.Manifest == rec.Manifest }) &&
+		u.Gone = s.d.Installed[key].Source != "" && !slices.ContainsFunc(src.releases[rec.ID], func(r Release) bool { return r.Manifest == rec.Manifest }) &&
 			!slices.ContainsFunc(src.skipped, func(w string) bool { return strings.HasPrefix(w, rec.ID+": ") })
 		// Only an update this client would take is offered.
 		if it := src.items[rec.ID]; (!rec.Explicit || m.accepts(rec.Kind, rec.Attributes)) && m.cannotRun(it.Languages) == "" {
@@ -461,6 +476,16 @@ func (m *Manager) newestFor(s *session, rec *Installed) (to, beyond string, hold
 		}
 	}
 	return "", beyond, holders
+}
+
+// certifiedSource is the name of a certified source that has an id.
+func certifiedSource(s *session, id string) string {
+	for _, cfg := range s.d.Sources {
+		if src := s.sources[cfg.Name]; src != nil && src.certified && len(src.releases[id]) > 0 {
+			return cfg.Name
+		}
+	}
+	return ""
 }
 
 // FileRequest opens package files the player dropped or chose (document 07, section 3A).
@@ -1372,6 +1397,9 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 						}
 					}
 				}
+			}
+			if c.World == "" && m.isCore(c.ID) {
+				rec.Explicit, rec.Default, rec.Disabled, rec.DisabledBy = true, true, false, ""
 			}
 			d.Installed[key] = rec
 			// Grants are kept per package and signing key.

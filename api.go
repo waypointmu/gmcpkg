@@ -322,6 +322,8 @@ func apiError(err error) *APIError {
 		e.Code = "stale"
 	case errors.Is(err, ErrBlocked):
 		e.Code = "blocked"
+	case errors.Is(err, ErrCore):
+		e.Code = "core"
 	case errors.Is(err, ErrNotForThisClient):
 		e.Code = "not_for_this_client"
 	case errors.Is(err, errMissing):

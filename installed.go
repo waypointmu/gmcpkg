@@ -36,6 +36,8 @@ type Installed struct {
 	Targets    []Target       `json:"targets,omitempty"`
 	// Unfit says why this client has no use for the record. It is worked out when listing.
 	Unfit string `json:"unfit,omitempty"`
+	// Core marks a core library of this host. It is worked out when listing.
+	Core bool `json:"core,omitempty"`
 
 	Source string `json:"source,omitempty"`
 	Origin string `json:"origin"`
@@ -218,6 +220,7 @@ func (m *Manager) List() ([]Installed, error) {
 	out := []Installed{}
 	for _, k := range sortedKeys(d.Installed) {
 		if r := d.Installed[k]; !m.listedByProvider(*r) {
+			r.Core = r.World == "" && m.isCore(r.ID)
 			out = append(out, *r)
 		}
 	}
@@ -491,6 +494,8 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 	}
 	out.Manifest, out.Dir = pkg.Manifest, dir
 	m.chooseEntry(&out, deny)
+	out.Record.Core = out.Record.World == "" && m.isCore(out.Record.ID)
+	m.coreModules(world, &out)
 	return out, nil
 }
 
@@ -575,6 +580,9 @@ func (m *Manager) RemoveVersion(world, id, version string, o RemoveOptions) erro
 		if r == nil || r.Version == version && len(r.Kept) == 0 {
 			return ErrStale
 		}
+		if world == "" && m.isCore(id) && Line(version) == m.builtAgainst(id) {
+			return fmt.Errorf("%s %s is the line this client was built against: %w", id, version, ErrCore)
+		}
 		if r.Version != version {
 			n := len(r.Kept)
 			left := withoutVersion(r.Kept, version)
@@ -646,6 +654,9 @@ func (m *Manager) Disable(world, id, by string) error {
 		return p.Enable(context.Background(), world, local, false)
 	}
 	return m.change(world, id, func(d *disk, r *Installed) error {
+		if r.World == "" && m.isCore(r.ID) && !blocks(by) {
+			return fmt.Errorf("%s cannot be disabled: %w", r.ID, ErrCore)
+		}
 		var users []string
 		for _, o := range d.dependents(recordKey(r.World, r.ID)) {
 			if !o.Disabled {
@@ -696,6 +707,9 @@ func (m *Manager) Activate(world, id, in string, a Activation) error {
 	return m.change(world, id, func(_ *disk, r *Installed) error {
 		if r.World != "" && r.World != in {
 			return fmt.Errorf("%s is installed for world %s only", id, r.World)
+		}
+		if r.World == "" && m.isCore(r.ID) && a.Active != nil && !*a.Active {
+			return fmt.Errorf("%s cannot be switched off: %w", r.ID, ErrCore)
 		}
 		if was := r.Worlds[in]; blocks(was.Reason) {
 			if a.Active != nil && *a.Active {
@@ -792,6 +806,9 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 		r := d.Installed[key]
 		if r == nil {
 			return fmt.Errorf("%s is not installed there", id)
+		}
+		if world == "" && m.isCore(id) {
+			return fmt.Errorf("%s cannot be removed: %w", id, ErrCore)
 		}
 		if users := d.dependents(key); len(users) > 0 {
 			var ids []string

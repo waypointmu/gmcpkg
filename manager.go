@@ -30,6 +30,8 @@ import (
 
 // Config is what a host is and allows.
 type Config struct {
+	// Core are libraries this host ships and protects (see core.go). Optional.
+	Core []CoreLibrary
 	// Accepts is what the host takes: "kind", "kind/role" or "*" (document 08, section 3B).
 	// nil takes the standard's default for the platform, or read-only content only for a
 	// platform it does not name.

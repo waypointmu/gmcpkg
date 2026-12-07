@@ -24,6 +24,8 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg restore-state     put back state.json as it was before its last change
+  gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
+  gmcpkg libraries         [-default NAME@LINE]            library versions installed side by side
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
@@ -47,7 +49,7 @@ A package from someone else than the installed one gets its data only with -take
 client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"seed", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -61,6 +63,7 @@ type options struct {
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
 	dryRun, takeOver, clientWide                                                                       bool
+	core, defaultLine                                                                                  string
 	worlds                                                                                             string
 }
 
@@ -104,6 +107,8 @@ func parse(args []string) (options, []string, error) {
 	f.BoolVar(&o.reset, "reset", false, "")
 	f.BoolVar(&o.dryRun, "dry-run", false, "")
 	f.BoolVar(&o.takeOver, "take-over", false, "")
+	f.StringVar(&o.core, "core", "", "")
+	f.StringVar(&o.defaultLine, "default", "", "")
 	f.BoolVar(&o.clientWide, "client-wide", false, "")
 	f.StringVar(&o.worlds, "worlds", "", "")
 	f.IntVar(&o.order, "order", 0, "")
@@ -319,6 +324,10 @@ func manage(cmd string, args []string, out io.Writer) error {
 	for _, p := range list(o.permissions) {
 		cfg.Permissions[p] = false
 	}
+	for _, c := range list(o.core) {
+		id, line, _ := strings.Cut(c, "@")
+		cfg.Core = append(cfg.Core, gmcpkg.CoreLibrary{ID: id, Line: line})
+	}
 	for _, p := range list(o.roots) {
 		r, err := readObject(p)
 		if err != nil {
@@ -371,6 +380,24 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return p
 	}
 	switch cmd {
+	case "seed":
+		if err := need(1); err != nil {
+			return err
+		}
+		done, err := m.Seed(context.Background(), rest)
+		if err != nil {
+			return err
+		}
+		for _, r := range done {
+			fmt.Fprintln(out, "installed", r.ID, r.Version)
+		}
+		return nil
+	case "libraries":
+		if o.defaultLine != "" {
+			name, line, _ := strings.Cut(o.defaultLine, "@")
+			return c.do("libraries.default", params{"name": name, "version": line})
+		}
+		return c.do("libraries", params{"world": o.world})
 	case "search":
 		return c.do("search", params{"query": strings.Join(rest, " "), "kind": o.kind, "role": o.role, "audience": o.audience, "category": o.category, "all": o.all})
 	case "list":

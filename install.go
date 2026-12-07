@@ -810,25 +810,37 @@ func (m *Manager) planGiven(s *session, world, game string, items []*item, refus
 }
 
 // contained reports whether the host runs this package's code in a sandbox.
+//
+// What the package says of the host's own platform decides. A target that names the host only
+// through a compatibility layer (Mudlet, in a client that also takes Mudlet packages) describes
+// how the code runs on that other client: it counts when the package says nothing of this one.
 func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
 	if !slices.Contains(m.cfg.Contained, lang) {
 		return false
 	}
-	enforced := false
 	if lang == LangMpackage {
 		return false // another client's own installer runs it
 	}
 	host := m.self()
+	var own, layer []string // what the targets that name this host say of its sandbox
 	for _, t := range man.Targets {
-		if host.isTarget(t) {
-			if t.Sandbox == "none" {
-				return false
-			}
-			enforced = enforced || t.Sandbox == "enforced"
+		switch {
+		case !host.isTarget(t):
+		case t.Platform == m.cfg.Platform || t.Platform == EnginePlatform:
+			own = append(own, t.Sandbox)
+		default:
+			layer = append(layer, t.Sandbox)
 		}
 	}
+	says := own
+	if !slices.Contains(own, "none") && !slices.Contains(own, "enforced") {
+		says = append(own, layer...)
+	}
+	if slices.Contains(says, "none") {
+		return false
+	}
 	// A sole-signed release runs unasked only when written for a sandbox (part V, 4A).
-	return trust != Sole || enforced
+	return trust != Sole || slices.Contains(says, "enforced")
 }
 
 // wasContained reports whether the installed release ran in a sandbox.

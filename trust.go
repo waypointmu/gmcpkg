@@ -302,67 +302,115 @@ func stronger(a, b Revocation) bool {
 	return a.Effective < b.Effective
 }
 
+// CertificateReason says why a certificate does not serve.
+type CertificateReason string
+
+// The reasons in a CertificateError.
+const (
+	CertNoRoot        CertificateReason = "no_root"         // there is no root to check against
+	CertMalformed     CertificateReason = "malformed"       // not a certificate this can read
+	CertUnknownRoot   CertificateReason = "unknown_root"    // not from a root version that is accepted
+	CertBadSignature  CertificateReason = "bad_signature"   // altered, or signed by another root
+	CertWrongKey      CertificateReason = "wrong_key"       // it is for another key
+	CertNotSoleSigner CertificateReason = "not_sole_signer" // it grants something else
+	CertNamespace     CertificateReason = "namespace"       // it does not cover the package id
+	CertNotYetValid   CertificateReason = "not_yet_valid"
+	CertExpired       CertificateReason = "expired"
+	CertRevoked       CertificateReason = "revoked"
+)
+
+// CertificateError is why CheckCertificate, or the verification of a sole-signed record,
+// refused a certificate.
+type CertificateError struct {
+	Reason CertificateReason
+	Err    error
+}
+
+func (e *CertificateError) Error() string { return e.Err.Error() }
+func (e *CertificateError) Unwrap() error { return e.Err }
+
+func certErr(r CertificateReason, format string, a ...any) error {
+	return &CertificateError{r, fmt.Errorf(format, a...)}
+}
+
+// CheckCertificate reports whether cert lets the key public sole-sign the package id at now,
+// by the same rules a client applies. public is Key.Public or KeyFileInfo.Public, so no
+// passphrase is needed. revs may be nil. A refusal is a *CertificateError.
+func CheckCertificate(chain *Chain, revs Revocations, cert Object, public, id string, now time.Time) error {
+	now = now.UTC().Truncate(time.Second) // as packing records the time
+	return verifySole(chain, revs, []Object{cert}, public, id, now, now, false)
+}
+
 // verifySole checks that a certificate path makes public a sole signer for id at time now.
 // listed says a currently valid repository vouches for the release, so an expired signer is
 // still accepted (part V, section 4A).
 func verifySole(c *Chain, revs Revocations, path []Object, public, id string, signedAt, now time.Time, listed bool) error {
 	if c == nil {
-		return errors.New("no root is built in")
+		return certErr(CertNoRoot, "no root is built in")
 	}
 	if len(path) != 1 {
-		return errors.New("only a certificate issued directly by the root is supported")
+		return certErr(CertMalformed, "only a certificate issued directly by the root is supported")
 	}
 	var cert Certificate
 	if err := decode(path[0], &cert); err != nil {
-		return err
+		return &CertificateError{CertMalformed, err}
 	}
 	root, ok := c.versions[cert.RootVersion]
 	if cert.Issuer != "root" || !ok {
-		return errors.New("certificate does not come from a known root version")
+		return certErr(CertUnknownRoot, "certificate does not come from a known root version")
 	}
 	keys, err := root.keyMap()
 	if err != nil {
 		return err
 	}
 	if err := verifyThreshold("certificate", path[0], keys, root.Threshold); err != nil {
-		return err
+		return &CertificateError{CertBadSignature, err}
 	}
 	if cert.RootVersion < c.minCert() {
-		return fmt.Errorf("certificates of root version %d are no longer accepted", cert.RootVersion)
+		return certErr(CertUnknownRoot, "certificates of root version %d are no longer accepted", cert.RootVersion)
 	}
 	_, keyID, err := ParsePublic(public)
 	if err != nil {
 		return err
 	}
-	if cert.Role != "sole-signer" || !slices.Contains(cert.Scope.Attestations, "sole") || cert.Public != public || cert.KeyID != keyID {
-		return errors.New("signer is not a sole signer")
+	if cert.Public != public || cert.KeyID != keyID {
+		return certErr(CertWrongKey, "signer is not a sole signer: the certificate is for another key")
+	}
+	if cert.Role != "sole-signer" || !slices.Contains(cert.Scope.Attestations, "sole") {
+		return certErr(CertNotSoleSigner, "signer is not a sole signer")
 	}
 	if !inScope(cert.Scope.Namespaces, id) {
-		return fmt.Errorf("signer may not sign %s", id)
+		return certErr(CertNamespace, "signer may not sign %s", id)
 	}
 	from, err1 := parseTime(cert.ValidFrom)
 	until, err2 := parseTime(cert.ValidUntil)
 	rootFrom, err3 := parseTime(root.ValidFrom)
 	rootUntil, err4 := parseTime(root.Expires)
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
-		return err
+		return &CertificateError{CertMalformed, err}
 	}
 	if until.After(from.AddDate(1, 0, 0)) {
-		return errors.New("certificate lasts longer than one year")
+		return certErr(CertMalformed, "certificate lasts longer than one year")
 	}
 	if from.Before(rootFrom) || from.After(rootUntil) {
-		return errors.New("certificate was not issued while its root version was valid")
+		return certErr(CertUnknownRoot, "certificate was not issued while its root version was valid")
 	}
-	if signedAt.Before(from) || signedAt.After(until) {
-		return errors.New("signed outside the certificate's validity")
+	if signedAt.Before(from) {
+		return certErr(CertNotYetValid, "signed outside the certificate's validity: before %s", cert.ValidFrom)
 	}
-	if now.Before(from) || (!listed && now.After(until)) {
-		return errors.New("certificate is not currently valid")
+	if signedAt.After(until) {
+		return certErr(CertExpired, "signed outside the certificate's validity: after %s", cert.ValidUntil)
+	}
+	if now.Before(from) {
+		return certErr(CertNotYetValid, "certificate is not currently valid: starts %s", cert.ValidFrom)
+	}
+	if !listed && now.After(until) {
+		return certErr(CertExpired, "certificate is not currently valid: expired %s", cert.ValidUntil)
 	}
 	if r, ok := revs[keyID]; ok {
 		at, err := parseTime(r.Effective)
 		if err != nil || r.Reason == "compromised" || !signedAt.Before(at) {
-			return fmt.Errorf("signer is revoked (%s)", r.Reason)
+			return certErr(CertRevoked, "signer is revoked (%s)", r.Reason)
 		}
 	}
 	return nil

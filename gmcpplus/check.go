@@ -16,13 +16,23 @@ import (
 
 // Issue is one finding.
 type Issue struct {
-	File    string `json:"file"`
+	File string `json:"file"`
+	// Line is where in the XML the finding is, counted from 1: the line the element starts on,
+	// in the source File was compiled from (gmcp.xml for "gmcp" and "gmcp:<view>"). 0 is
+	// unknown, as for a file that came already compiled.
+	Line    int    `json:"line,omitempty"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Warning bool   `json:"warning,omitempty"`
 }
 
-func (i Issue) Error() string { return i.File + ": " + i.Code + ": " + i.Message }
+func (i Issue) Error() string {
+	file := i.File
+	if i.Line > 0 {
+		file += ":" + strconv.Itoa(i.Line)
+	}
+	return file + ": " + i.Code + ": " + i.Message
+}
 
 // Effects are the standard effects (3.2.2).
 var Effects = []string{"sweep", "pulse", "blink", "scan", "shimmer", "flicker"}
@@ -90,17 +100,18 @@ func AfterCycle(ts []Transition) string {
 
 type checker struct {
 	file  string
+	line  int // of what is being checked
 	skin  bool
 	views []string
 	out   []Issue
 }
 
 func (c *checker) err(code, format string, a ...any) {
-	c.out = append(c.out, Issue{File: c.file, Code: code, Message: fmt.Sprintf(format, a...)})
+	c.out = append(c.out, Issue{File: c.file, Line: c.line, Code: code, Message: fmt.Sprintf(format, a...)})
 }
 
 func (c *checker) warn(code, format string, a ...any) {
-	c.out = append(c.out, Issue{File: c.file, Code: code, Message: fmt.Sprintf(format, a...), Warning: true})
+	c.out = append(c.out, Issue{File: c.file, Line: c.line, Code: code, Message: fmt.Sprintf(format, a...), Warning: true})
 }
 
 func (c *checker) value(v Value) {
@@ -156,6 +167,7 @@ func (c *checker) args(x any) {
 
 func (c *checker) actions(as []Action) {
 	for _, a := range as {
+		c.line = a.line
 		if a.Set != "" {
 			if pkg, _, ok := strings.Cut(a.Set, ":"); ok && pkg != "UI" {
 				c.err("set_package", "set writes %q; only UI may be written", a.Set)
@@ -180,6 +192,7 @@ func (c *checker) node(n Node) (textports, slots int) {
 	case "slot":
 		slots++
 	}
+	c.line = n.line
 	for k, v := range n.Props {
 		if k == "on-change" && c.skin {
 			c.err("skin_code", "a skin has no on-change")
@@ -199,6 +212,7 @@ func (c *checker) node(n Node) (textports, slots int) {
 }
 
 func (c *checker) layout(l *Layout, widgets bool) {
+	c.line = l.line
 	if l.ID == "" {
 		c.err("no_id", "the layout has no id")
 	}
@@ -211,30 +225,37 @@ func (c *checker) layout(l *Layout, widgets bool) {
 			t, _ := c.node(r)
 			n += t
 		}
+		c.line = s.line
 		if !widgets && s.Textport != "none" && n != 1 {
 			c.warn("textport", "screen %q has %d textports; a screen has one, or says textport=\"none\"", s.ID, n)
 		}
 	}
 	for _, p := range l.Parts {
+		c.line = p.line
 		c.opt(p.Fill)
 		c.opt(p.Stroke)
 	}
 	for _, h := range l.Hits {
+		c.line = h.line
 		c.opt(h.HoverFill)
 		c.actions(h.On)
 	}
 	for _, a := range l.Animate {
+		c.line = a.line
 		c.opt(a.When)
 		if !slices.Contains(Effects, a.Effect) {
 			c.err("unknown_effect", "%q", a.Effect)
 		}
 	}
 	for _, a := range l.ArtStates {
+		c.line = a.line
 		c.opt(a.When)
 	}
 	for _, p := range l.Plays {
+		c.line = p.line
 		c.opt(p.When)
 	}
+	c.line = l.line
 	if len(l.Transitions)+len(l.States) > MaxTransitions {
 		c.err("limit_exceeded", "more than %d transitions and states", MaxTransitions)
 	}
@@ -254,15 +275,23 @@ func (c *checker) layout(l *Layout, widgets bool) {
 		}
 	}
 	for _, t := range l.Transitions {
+		c.line = t.line
 		motion(t.Ref, t.Ease, t.MS, t.To, t.From)
 		if t.OnFinish != "" && c.skin {
 			c.err("skin_code", "a skin has no on-finish")
 		}
 	}
 	for _, s := range l.States {
+		c.line = s.line
 		motion(s.Ref, s.Ease, s.MS, s.Set)
 	}
 	if id := AfterCycle(l.Transitions); id != "" {
+		for _, t := range l.Transitions {
+			if t.ID == id {
+				c.line = t.line
+				break
+			}
+		}
 		c.err("transition_cycle", "after comes back to %q", id)
 	}
 }
@@ -294,7 +323,14 @@ func artIDs(b []byte) map[string]bool {
 	return out
 }
 
-func (c *checker) art(files fs.FS, art string, refs []string) {
+// artRef is a part of a drawing that something names, and where it does.
+type artRef struct {
+	ref  string
+	line int
+}
+
+func (c *checker) art(files fs.FS, art string, artLine int, refs []artRef) {
+	c.line = artLine
 	if art == "" || files == nil {
 		return
 	}
@@ -315,8 +351,9 @@ func (c *checker) art(files fs.FS, art string, refs []string) {
 	}
 	ids := artIDs(b)
 	for _, r := range refs {
-		if r != "" && ids != nil && !ids[r] {
-			c.warn("unknown_ref", "%s has no part %q", art, r)
+		if r.ref != "" && ids != nil && !ids[r.ref] {
+			c.line = r.line
+			c.warn("unknown_ref", "%s has no part %q", art, r.ref)
 		}
 	}
 }
@@ -344,6 +381,7 @@ func Check(s Set, files fs.FS) []Issue {
 		c.views = append(c.views, v.Name)
 	}
 	for _, r := range g.Routes {
+		c.line = r.line
 		if !slices.Contains(c.views, r.View) {
 			c.err("unknown_view", "a route names %q, which is not a view", r.View)
 		}
@@ -351,11 +389,11 @@ func Check(s Set, files fs.FS) []Issue {
 	check := func(name string, l *Layout, widgets bool) {
 		c.file = name
 		c.layout(l, widgets)
-		var refs []string
+		var refs []artRef
 		for _, h := range l.Hits {
-			refs = append(refs, h.Ref)
+			refs = append(refs, artRef{h.Ref, h.line})
 		}
-		c.art(files, l.Art, refs)
+		c.art(files, l.Art, l.artLine, refs)
 	}
 	for _, v := range g.Views {
 		floor, classed := false, false
@@ -371,7 +409,7 @@ func Check(s Set, files fs.FS) []Issue {
 			}
 		}
 		if classed && !floor {
-			c.file = "gmcp"
+			c.file, c.line = "gmcp", v.line
 			c.warn("no_floor", "view %q has no alternative with requires=\"\"", v.Name)
 		}
 	}
@@ -379,6 +417,7 @@ func Check(s Set, files fs.FS) []Issue {
 		c.file = g.Widgets
 		ids := map[string]bool{}
 		for _, w := range s.Catalogue.Widgets {
+			c.line = w.line
 			if w.ID == "" || ids[w.ID] {
 				c.err("duplicate_id", "widget %q", w.ID)
 			}
@@ -388,6 +427,7 @@ func Check(s Set, files fs.FS) []Issue {
 			}
 			styles := map[string]bool{}
 			for _, st := range w.Styles {
+				c.line = st.line
 				if styles[st.ID] {
 					c.err("duplicate_id", "widget %q: style %q", w.ID, st.ID)
 				}
@@ -396,6 +436,7 @@ func Check(s Set, files fs.FS) []Issue {
 					c.node(n)
 				}
 			}
+			c.line = w.line
 			if len(w.Styles) == 0 {
 				c.err("no_style", "widget %q shows nothing", w.ID)
 			}
@@ -404,6 +445,7 @@ func Check(s Set, files fs.FS) []Issue {
 	if s.Defs != nil {
 		c.file = g.WidgetDefs
 		for _, d := range s.Defs.Defs {
+			c.line = d.line
 			if !reDefID.MatchString(d.ID) {
 				c.err("no_namespace", "widget definition %q needs an id like name.widget", d.ID)
 			}
@@ -413,10 +455,11 @@ func Check(s Set, files fs.FS) []Issue {
 			if d.Art == "" {
 				c.err("missing_file", "widget definition %q has no drawing", d.ID)
 			}
-			var refs []string
+			var refs []artRef
 			attrs := func(ps []Part) {
 				for _, p := range ps {
-					refs = append(refs, p.Ref)
+					refs = append(refs, artRef{p.Ref, p.line})
+					c.line = p.line
 					for _, v := range p.Attrs {
 						c.value(v)
 					}
@@ -424,16 +467,18 @@ func Check(s Set, files fs.FS) []Issue {
 			}
 			attrs(d.Parts)
 			for _, r := range d.Repeats {
-				refs = append(refs, r.Ref)
+				refs = append(refs, artRef{r.Ref, r.line})
 				attrs(r.Parts)
+				c.line = r.line
 				c.value(r.Rows)
 				c.actions(r.On)
 			}
 			for _, h := range d.Hits {
-				refs = append(refs, h.Ref)
+				refs = append(refs, artRef{h.Ref, h.line})
+				c.line = h.line
 				c.actions(h.On)
 			}
-			c.art(files, d.Art, refs)
+			c.art(files, d.Art, d.artLine, refs)
 		}
 	}
 	return c.out

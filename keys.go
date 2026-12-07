@@ -1,6 +1,7 @@
 package gmcpkg
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
@@ -67,22 +68,33 @@ func sealer(passphrase string, salt []byte, iter int) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// Save writes the key file with owner-only access. It never overwrites. An empty passphrase
-// stores the key unencrypted.
+// ErrNoPassphrase is Save's answer to an empty passphrase.
+var ErrNoPassphrase = errors.New("an empty passphrase would store the key unencrypted; use SaveUnprotected if that is meant")
+
+// Save writes the key file, encrypted with the passphrase, with owner-only access. It never
+// overwrites. An empty passphrase is refused with ErrNoPassphrase.
 func (k Key) Save(path, passphrase string) error {
-	f := keyFile{Public: k.Public()}
 	if passphrase == "" {
-		f.Seed = k.priv.Seed()
-	} else {
-		f.Salt, f.Nonce, f.Iterations = make([]byte, 16), make([]byte, 12), 600_000
-		rand.Read(f.Salt)
-		rand.Read(f.Nonce)
-		a, err := sealer(passphrase, f.Salt, f.Iterations)
-		if err != nil {
-			return err
-		}
-		f.Sealed = a.Seal(nil, f.Nonce, k.priv.Seed(), []byte(f.Public))
+		return ErrNoPassphrase
 	}
+	f := keyFile{Public: k.Public(), Salt: make([]byte, 16), Nonce: make([]byte, 12), Iterations: 600_000}
+	rand.Read(f.Salt)
+	rand.Read(f.Nonce)
+	a, err := sealer(passphrase, f.Salt, f.Iterations)
+	if err != nil {
+		return err
+	}
+	f.Sealed = a.Seal(nil, f.Nonce, k.priv.Seed(), []byte(f.Public))
+	return f.write(path)
+}
+
+// SaveUnprotected is Save without encryption, for a key that must be usable unattended:
+// whoever can read the file can sign with it.
+func (k Key) SaveUnprotected(path string) error {
+	return keyFile{Public: k.Public(), Seed: k.priv.Seed()}.write(path)
+}
+
+func (f keyFile) write(path string) error {
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -97,6 +109,50 @@ func (k Key) Save(path, passphrase string) error {
 	}
 	return w.Close()
 }
+
+// KeyFileInfo is what a key file says without its passphrase.
+type KeyFileInfo struct {
+	Public    string `json:"public_key"`
+	ID        string `json:"key_id"` // the fingerprint, as Key.ID
+	Encrypted bool   `json:"encrypted"`
+}
+
+// parseKeyFile reports whether b is a secret key file.
+func parseKeyFile(b []byte) (keyFile, bool) {
+	var f keyFile
+	err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &f)
+	return f, err == nil && strings.HasPrefix(f.Public, "ed25519:") && (len(f.Seed) > 0 || len(f.Sealed) > 0)
+}
+
+// IsSecretKey reports whether b is the content of a key file, encrypted or not.
+func IsSecretKey(b []byte) bool {
+	_, ok := parseKeyFile(b)
+	return ok
+}
+
+// InspectKeyFile reads a key file's public key without opening its secret. For an encrypted
+// file this is what the file says: only LoadKey, with the passphrase, proves that the secret
+// belongs to it.
+func InspectKeyFile(path string) (KeyFileInfo, error) {
+	b, err := readLocal(path, maxKeyFile)
+	if err != nil {
+		return KeyFileInfo{}, err
+	}
+	f, ok := parseKeyFile(b)
+	if !ok {
+		return KeyFileInfo{}, fmt.Errorf("%s is not a key file with a public key", path)
+	}
+	_, id, err := ParsePublic(f.Public)
+	if err != nil {
+		return KeyFileInfo{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(f.Sealed) == 0 && (len(f.Seed) != ed25519.SeedSize || (Key{ed25519.NewKeyFromSeed(f.Seed)}).Public() != f.Public) {
+		return KeyFileInfo{}, fmt.Errorf("%s: key file's public key does not match", path)
+	}
+	return KeyFileInfo{Public: f.Public, ID: id, Encrypted: len(f.Sealed) > 0}, nil
+}
+
+const maxKeyFile = 64 << 10
 
 // LoadKey reads a key file.
 func LoadKey(path, passphrase string) (Key, error) {

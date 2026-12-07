@@ -3,6 +3,10 @@ package gmcpplus
 // The compiled forms. Every one has "format": 1 and its "kind". A reader ignores members it
 // does not know; encoding/json does.
 
+// pos is the line of the element something was compiled from. Only Compile keeps it, to place
+// its findings; it is not part of the compiled forms.
+type pos struct{ line int }
+
 // Format is the version of the compiled forms.
 const Format = 1
 
@@ -35,6 +39,7 @@ type Look struct {
 
 // View is a named unit with its alternatives.
 type View struct {
+	pos
 	Name    string        `json:"name"`
 	Reads   []string      `json:"reads,omitempty"`
 	Layouts []Alternative `json:"layouts"`
@@ -67,6 +72,7 @@ type Panel struct {
 
 // Route maps a place to a view (section 3.2.18).
 type Route struct {
+	pos
 	Kind     string `json:"kind"`
 	ID       string `json:"id,omitempty"`
 	View     string `json:"view"`
@@ -76,6 +82,8 @@ type Route struct {
 
 // Layout is a compiled layout.
 type Layout struct {
+	pos
+	artLine     int
 	Format      int               `json:"format"`
 	Kind        string            `json:"kind"`
 	ID          string            `json:"id"`
@@ -105,6 +113,7 @@ type Palettes struct {
 
 // SVGPart recolours a layer of the art.
 type SVGPart struct {
+	pos
 	Ref    string `json:"ref"`
 	Fill   *Value `json:"fill,omitempty"`
 	Stroke *Value `json:"stroke,omitempty"`
@@ -112,6 +121,7 @@ type SVGPart struct {
 
 // Hit makes a layer of the art a control.
 type Hit struct {
+	pos
 	Ref       string   `json:"ref"`
 	Value     string   `json:"value,omitempty"`
 	Key       string   `json:"key,omitempty"`
@@ -129,6 +139,7 @@ type Condition struct {
 
 // Animate plays a standard effect.
 type Animate struct {
+	pos
 	Ref    string `json:"ref"`
 	Effect string `json:"effect"`
 	Condition
@@ -139,6 +150,7 @@ type Animate struct {
 
 // Transition is a change of properties over time. To and From hold strings or numbers.
 type Transition struct {
+	pos
 	Ref      string         `json:"ref"`
 	ID       string         `json:"id,omitempty"`
 	After    string         `json:"after,omitempty"`
@@ -155,6 +167,7 @@ type Transition struct {
 
 // StateDecl holds properties while a state is on.
 type StateDecl struct {
+	pos
 	Ref   string         `json:"ref"`
 	On    string         `json:"on"`
 	Set   map[string]any `json:"set"`
@@ -165,18 +178,21 @@ type StateDecl struct {
 
 // ArtState keeps a state of the drawing set.
 type ArtState struct {
+	pos
 	Name string `json:"name"`
 	Condition
 }
 
 // Play runs an animation of the drawing.
 type Play struct {
+	pos
 	Animation string `json:"animation"`
 	Condition
 }
 
 // Screen is one screen of a layout.
 type Screen struct {
+	pos
 	ID       string `json:"id"`
 	Title    string `json:"title,omitempty"`
 	Textport string `json:"textport,omitempty"` // "none" or absent
@@ -185,6 +201,7 @@ type Screen struct {
 
 // Node is a widget.
 type Node struct {
+	pos
 	W        string           `json:"w"`
 	ID       string           `json:"id,omitempty"`
 	Anchor   string           `json:"anchor,omitempty"`
@@ -202,6 +219,7 @@ type Column struct {
 
 // Action is an <on>. Args is JSON in which every value the XML rules read is a value object.
 type Action struct {
+	pos
 	Event string `json:"event"`
 	Cmd   string `json:"cmd,omitempty"`
 	Args  any    `json:"args,omitempty"`
@@ -222,6 +240,8 @@ type Defs struct {
 
 // Def is one widget definition.
 type Def struct {
+	pos
+	artLine  int
 	ID       string    `json:"id"`
 	Fallback string    `json:"fallback,omitempty"`
 	Art      string    `json:"art"`
@@ -239,12 +259,14 @@ type DefProp struct {
 
 // Part sets attributes of a layer.
 type Part struct {
+	pos
 	Ref   string           `json:"ref,omitempty"`
 	Attrs map[string]Value `json:"attrs"`
 }
 
 // Repeat draws a layer once per row.
 type Repeat struct {
+	pos
 	Ref   string   `json:"ref"`
 	Rows  Value    `json:"rows"`
 	StepX float64  `json:"stepX,omitempty"`
@@ -263,6 +285,7 @@ type Catalogue struct {
 
 // CatalogWidget is one widget the player may choose.
 type CatalogWidget struct {
+	pos
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Group   string   `json:"group,omitempty"`
@@ -274,6 +297,7 @@ type CatalogWidget struct {
 
 // Style is one way of showing a widget.
 type Style struct {
+	pos
 	ID       string   `json:"id"`
 	Name     string   `json:"name,omitempty"`
 	Requires []string `json:"requires,omitempty"`

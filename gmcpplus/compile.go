@@ -4,6 +4,7 @@ package gmcpplus
 // (testdata/cairn-xml) except where SPEC.3 differs from it: see compile_test.go.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -36,13 +37,17 @@ func artName(src string) string {
 	return src
 }
 
-func root(text []byte, name string) (*element, error) {
+// root parses a document. lines keeps where each element is, for Compile's findings.
+func root(text []byte, name string, lines bool) (*element, error) {
 	e, err := parseXML(text)
 	if err != nil {
 		return nil, err
 	}
 	if e.name != name {
-		return nil, fmt.Errorf("the root element is <%s>, not <%s>", e.name, name)
+		return nil, &lineError{e.line, fmt.Errorf("the root element is <%s>, not <%s>", e.name, name)}
+	}
+	if !lines {
+		e.forget()
 	}
 	return e, nil
 }
@@ -133,7 +138,7 @@ func compileArgs(raw string) any {
 }
 
 func action(e *element) Action {
-	return Action{Event: e.attr("event"), Cmd: e.attr("cmd"), Args: compileArgs(e.attr("args")), Set: e.attr("set"),
+	return Action{pos: pos{e.line}, Event: e.attr("event"), Cmd: e.attr("cmd"), Args: compileArgs(e.attr("args")), Set: e.attr("set"),
 		To: optValue(e.attr("to")), Show: optValue(e.attr("show")), Emit: e.attr("emit"), Sound: e.attr("sound")}
 }
 
@@ -148,7 +153,7 @@ func actions(e *element) []Action {
 }
 
 func hit(e *element) Hit {
-	return Hit{Ref: e.attr("ref"), Value: e.attr("value"), Key: e.attr("key"), HoverFill: optValue(e.attr("hover-fill")),
+	return Hit{pos: pos{e.line}, Ref: e.attr("ref"), Value: e.attr("value"), Key: e.attr("key"), HoverFill: optValue(e.attr("hover-fill")),
 		DownScale: e.attr("down-scale"), Name: e.attr("accessible-name"), On: actions(e)}
 }
 
@@ -199,23 +204,23 @@ func condition(e *element) Condition {
 func (l *Layout) collect(e *element) bool {
 	switch e.name {
 	case "svg-part":
-		l.Parts = append(l.Parts, SVGPart{Ref: e.attr("ref"), Fill: optValue(e.attr("fill")), Stroke: optValue(e.attr("stroke"))})
+		l.Parts = append(l.Parts, SVGPart{pos: pos{e.line}, Ref: e.attr("ref"), Fill: optValue(e.attr("fill")), Stroke: optValue(e.attr("stroke"))})
 	case "hit":
 		l.Hits = append(l.Hits, hit(e))
 	case "animate":
-		a := Animate{Ref: e.attr("ref"), Effect: e.attr("effect"), Condition: condition(e), On: e.attr("on")}
+		a := Animate{pos: pos{e.line}, Ref: e.attr("ref"), Effect: e.attr("effect"), Condition: condition(e), On: e.attr("on")}
 		a.Period, _ = intAttr(e, "period")
 		a.For, _ = intAttr(e, "for")
 		l.Animate = append(l.Animate, a)
 	case "transition":
-		t := Transition{Ref: e.attr("ref"), ID: e.attr("id"), After: e.attr("after"), On: e.attr("on"), To: pairs(e.attr("to")),
+		t := Transition{pos: pos{e.line}, Ref: e.attr("ref"), ID: e.attr("id"), After: e.attr("after"), On: e.attr("on"), To: pairs(e.attr("to")),
 			From: pairs(e.attr("from")), MS: optInt(e, "ms"), Ease: e.attr("ease"), OnFinish: e.attr("on-finish"),
 			Yoyo: e.attr("yoyo") == "true"}
 		t.Delay, _ = intAttr(e, "delay")
 		t.Loop, _ = intAttr(e, "loop")
 		l.Transitions = append(l.Transitions, t)
 	case "state":
-		s := StateDecl{Ref: e.attr("ref"), On: e.attr("on"), Set: map[string]any{}, MS: optInt(e, "ms"), Ease: e.attr("ease")}
+		s := StateDecl{pos: pos{e.line}, Ref: e.attr("ref"), On: e.attr("on"), Set: map[string]any{}, MS: optInt(e, "ms"), Ease: e.attr("ease")}
 		s.Delay, _ = intAttr(e, "delay")
 		for _, a := range e.attrs {
 			switch a.Name.Local {
@@ -226,9 +231,9 @@ func (l *Layout) collect(e *element) bool {
 		}
 		l.States = append(l.States, s)
 	case "art-state":
-		l.ArtStates = append(l.ArtStates, ArtState{Name: e.attr("name"), Condition: condition(e)})
+		l.ArtStates = append(l.ArtStates, ArtState{pos: pos{e.line}, Name: e.attr("name"), Condition: condition(e)})
 	case "play":
-		l.Plays = append(l.Plays, Play{Animation: e.attr("animation"), Condition: condition(e)})
+		l.Plays = append(l.Plays, Play{pos: pos{e.line}, Animation: e.attr("animation"), Condition: condition(e)})
 	default:
 		return false
 	}
@@ -249,7 +254,7 @@ func (l *Layout) node(e *element) *Node {
 		}
 		return nil
 	}
-	n := &Node{W: e.name, ID: e.attr("id"), Anchor: e.attr("anchor")}
+	n := &Node{pos: pos{e.line}, W: e.name, ID: e.attr("id"), Anchor: e.attr("anchor")}
 	for _, a := range e.attrs {
 		if k := a.Name.Local; k != "id" && k != "anchor" {
 			if n.Props == nil {
@@ -283,12 +288,12 @@ func tokensInto(m map[string]string, e *element) {
 
 // layout compiles the content of a <layout> element.
 func layout(e *element) *Layout {
-	l := &Layout{Format: Format, Kind: KindLayout, ID: e.attr("id"), Version: e.attr("version"), Screens: []Screen{}}
+	l := &Layout{pos: pos{e.line}, Format: Format, Kind: KindLayout, ID: e.attr("id"), Version: e.attr("version"), Screens: []Screen{}}
 	tokens := map[string]string{}
 	for _, c := range e.children {
 		switch c.name {
 		case "art":
-			l.Art = artName(c.attr("src"))
+			l.Art, l.artLine = artName(c.attr("src")), c.line
 			l.node(c)
 		case "tokens":
 			tokensInto(tokens, c)
@@ -316,7 +321,7 @@ func layout(e *element) *Layout {
 			}
 			l.Palettes = p
 		case "screen":
-			s := Screen{ID: c.attr("id"), Title: c.attr("title"), Root: []Node{}}
+			s := Screen{pos: pos{c.line}, ID: c.attr("id"), Title: c.attr("title"), Root: []Node{}}
 			if c.attr("textport") == "none" {
 				s.Textport = "none"
 			}
@@ -338,7 +343,11 @@ func layout(e *element) *Layout {
 
 // CompileLayout compiles a <layout> document. source is the path recorded in it.
 func CompileLayout(text []byte, source string) (*Layout, error) {
-	e, err := root(text, "layout")
+	return compileLayout(text, source, false)
+}
+
+func compileLayout(text []byte, source string, lines bool) (*Layout, error) {
+	e, err := root(text, "layout", lines)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +357,7 @@ func CompileLayout(text []byte, source string) (*Layout, error) {
 }
 
 func defPart(e *element) Part {
-	p := Part{Attrs: map[string]Value{}}
+	p := Part{pos: pos{e.line}, Attrs: map[string]Value{}}
 	for _, a := range e.attrs {
 		if a.Name.Local == "ref" {
 			p.Ref = a.Value
@@ -361,7 +370,11 @@ func defPart(e *element) Part {
 
 // CompileDefs compiles <widget-defs>: definitions sorted by id.
 func CompileDefs(text []byte, source string) (*Defs, error) {
-	e, err := root(text, "widget-defs")
+	return compileDefs(text, source, false)
+}
+
+func compileDefs(text []byte, source string, lines bool) (*Defs, error) {
+	e, err := root(text, "widget-defs", lines)
 	if err != nil {
 		return nil, err
 	}
@@ -370,13 +383,13 @@ func CompileDefs(text []byte, source string) (*Defs, error) {
 		if d.name != "widget-def" {
 			continue
 		}
-		def := Def{ID: d.attr("id"), Fallback: d.attr("fallback")}
+		def := Def{pos: pos{d.line}, ID: d.attr("id"), Fallback: d.attr("fallback")}
 		art := false
 		for _, c := range d.children {
 			switch c.name {
 			case "art":
 				if !art {
-					def.Art, art = artName(c.attr("src")), true
+					def.Art, def.artLine, art = artName(c.attr("src")), c.line, true
 				}
 			case "prop":
 				def.Props = append(def.Props, DefProp{c.attr("name"), c.attr("default")})
@@ -385,7 +398,7 @@ func CompileDefs(text []byte, source string) (*Defs, error) {
 			case "hit":
 				def.Hits = append(def.Hits, hit(c))
 			case "repeat":
-				r := Repeat{Ref: c.attr("ref"), Rows: ParseDefValue(c.attr("rows"))}
+				r := Repeat{pos: pos{c.line}, Ref: c.attr("ref"), Rows: ParseDefValue(c.attr("rows"))}
 				r.StepX, _ = strconv.ParseFloat(c.attr("step-x"), 64)
 				r.StepY, _ = strconv.ParseFloat(c.attr("step-y"), 64)
 				r.StepX, r.StepY = finite(r.StepX), finite(r.StepY)
@@ -417,7 +430,11 @@ func finite(f float64) float64 {
 // CompileCatalogue compiles the widget catalogue. A widget without <style> has one style
 // "default".
 func CompileCatalogue(text []byte, source string) (*Catalogue, error) {
-	e, err := root(text, "widgets")
+	return compileCatalogue(text, source, false)
+}
+
+func compileCatalogue(text []byte, source string, lines bool) (*Catalogue, error) {
+	e, err := root(text, "widgets", lines)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +444,7 @@ func CompileCatalogue(text []byte, source string) (*Catalogue, error) {
 		if w.name != "widget" {
 			continue
 		}
-		c := CatalogWidget{ID: w.attr("id"), Name: w.attr("name"), Group: w.attr("group"), Default: w.attr("default") == "true",
+		c := CatalogWidget{pos: pos{w.line}, ID: w.attr("id"), Name: w.attr("name"), Group: w.attr("group"), Default: w.attr("default") == "true",
 			Places: fields(w.attr("places")), Zone: w.attr("zone"), Styles: []Style{}}
 		var plain []Node
 		for _, ch := range w.children {
@@ -437,7 +454,7 @@ func CompileCatalogue(text []byte, source string) (*Catalogue, error) {
 				}
 				continue
 			}
-			s := Style{ID: ch.attr("id"), Name: ch.attr("name"), Requires: fields(ch.attr("requires")), Root: []Node{}}
+			s := Style{pos: pos{ch.line}, ID: ch.attr("id"), Name: ch.attr("name"), Requires: fields(ch.attr("requires")), Root: []Node{}}
 			for _, x := range ch.children {
 				if n := scratch.node(x); n != nil && len(s.Root) == 0 {
 					s.Root = append(s.Root, *n)
@@ -456,7 +473,11 @@ func CompileCatalogue(text []byte, source string) (*Catalogue, error) {
 // CompileGMCP compiles gmcp.xml. File names in the result are the compiled ones; the source
 // names are those with .xml.
 func CompileGMCP(text []byte) (*GMCP, []string, error) {
-	e, err := root(text, "gmcp")
+	return compileGMCP(text, false)
+}
+
+func compileGMCP(text []byte, lines bool) (*GMCP, []string, error) {
+	e, err := root(text, "gmcp", lines)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -485,7 +506,7 @@ func CompileGMCP(text []byte) (*GMCP, []string, error) {
 				if v.name != "view" {
 					continue
 				}
-				view := View{Name: v.attr("name"), Reads: fields(v.attr("reads")), Layouts: []Alternative{}}
+				view := View{pos: pos{v.line}, Name: v.attr("name"), Reads: fields(v.attr("reads")), Layouts: []Alternative{}}
 				for _, a := range v.children {
 					if a.name != "layout" {
 						continue
@@ -525,7 +546,7 @@ func CompileGMCP(text []byte) (*GMCP, []string, error) {
 				if r.name != "route" {
 					continue
 				}
-				rt := Route{Kind: r.attr("kind"), ID: r.attr("id"), View: r.attr("view"), Region: r.attr("region")}
+				rt := Route{pos: pos{r.line}, Kind: r.attr("kind"), ID: r.attr("id"), View: r.attr("view"), Region: r.attr("region")}
 				rt.Priority, _ = intAttr(r, "priority")
 				g.Routes = append(g.Routes, rt)
 			}
@@ -551,6 +572,9 @@ func Decode(b []byte, v any) error {
 		Kind   string `json:"kind"`
 	}
 	if err := json.Unmarshal(b, &head); err != nil {
+		if x, ok := err.(*json.SyntaxError); ok {
+			return &lineError{1 + bytes.Count(b[:min(int(x.Offset), len(b))], []byte("\n")), err}
+		}
 		return err
 	}
 	want := ""

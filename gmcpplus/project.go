@@ -169,7 +169,7 @@ func (r Result) Failed() bool {
 func Compile(files fs.FS) (Result, error) {
 	r := Result{Files: map[string][]byte{}}
 	fail := func(file, code string, err error) {
-		r.Issues = append(r.Issues, Issue{File: file, Code: code, Message: err.Error()})
+		r.Issues = append(r.Issues, Issue{File: file, Line: ErrorLine(err), Code: code, Message: err.Error()})
 	}
 	text, err := readFile(files, XMLFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -186,7 +186,7 @@ func Compile(files fs.FS) (Result, error) {
 	if err != nil {
 		return r, err
 	}
-	g, sources, err := CompileGMCP(text)
+	g, sources, err := compileGMCP(text, true)
 	if err != nil {
 		return r, fmt.Errorf("%s: %w", XMLFile, err)
 	}
@@ -220,7 +220,7 @@ func Compile(files fs.FS) (Result, error) {
 		case g.Widgets:
 			c := &Catalogue{}
 			if compiled {
-				c, err = CompileCatalogue(b, src)
+				c, err = compileCatalogue(b, src, true)
 			} else {
 				err = Decode(b, c)
 			}
@@ -228,7 +228,7 @@ func Compile(files fs.FS) (Result, error) {
 		case g.WidgetDefs:
 			d := &Defs{}
 			if compiled {
-				d, err = CompileDefs(b, src)
+				d, err = compileDefs(b, src, true)
 			} else {
 				err = Decode(b, d)
 			}
@@ -236,7 +236,7 @@ func Compile(files fs.FS) (Result, error) {
 		default:
 			l := &Layout{}
 			if compiled {
-				l, err = CompileLayout(b, src)
+				l, err = compileLayout(b, src, true)
 			} else {
 				err = Decode(b, l)
 			}

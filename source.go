@@ -22,9 +22,14 @@ import (
 const IgnoreFile = ".gmcpkgignore"
 
 // DefaultIgnore is left out unless a source says otherwise. Hidden files and signatures/
-// never ship. A default folder the manifest points into is shipped.
+// never ship. A default folder the manifest points into is shipped. Apart from these names,
+// packing refuses any shipped file whose content is a secret key (IsSecretKey).
 var DefaultIgnore = []string{"/README*", "/tools/", "/source/", "/src/", "node_modules/", "__pycache__/",
 	"/Makefile", "/package.json", "/package-lock.json", "/tsconfig*.json", "*.mudcpk", "*.wpkz", "*.key", "*.pem"}
+
+// SecretKeyMessage is the FieldError message for a file that would ship a secret key; its
+// Field is the file.
+const SecretKeyMessage = "this is a private key: move it out of the package folder"
 
 // BuildOptions adjusts which files of a source folder ship.
 type BuildOptions struct {
@@ -136,6 +141,7 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 	}
 	t := &sourceTree{manifest: man, payload: map[string][]byte{}}
 	total := int64(0)
+	var secrets FieldErrors
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -176,11 +182,22 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 		if total += info.Size(); total > int64(rules.Limits.Unpacked) || len(t.payload) >= rules.Limits.Files {
 			return fmt.Errorf("too much for one package: over %d bytes or %d files", rules.Limits.Unpacked, rules.Limits.Files)
 		}
-		t.payload[rel], err = os.ReadFile(p)
-		return err
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		// By content, whatever the file is called and whatever the ignore options say.
+		if len(b) <= maxKeyFile && IsSecretKey(b) {
+			secrets.add(rel, SecretKeyMessage)
+		}
+		t.payload[rel] = b
+		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(secrets) > 0 {
+		return nil, secrets
 	}
 	// An SVG that has been compiled stays at home: clients load <name>.mudart (document 14).
 	if !o.NoDefaults {
@@ -230,7 +247,11 @@ func (t *sourceTree) compileGMCP(dir string, o BuildOptions) error {
 		if i.Warning {
 			t.warnings = append(t.warnings, i)
 		} else {
-			bad.add(i.File, "%s: %s", i.Code, i.Message)
+			at := ""
+			if i.Line > 0 {
+				at = fmt.Sprintf(" (line %d)", i.Line)
+			}
+			bad.add(i.File, "%s: %s%s", i.Code, i.Message, at)
 		}
 	}
 	if len(bad) > 0 {

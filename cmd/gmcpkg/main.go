@@ -163,11 +163,13 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := k.Save(*out, pass); err != nil {
-			return err
-		}
-		if pass == "" {
+		if pass != "" {
+			err = k.Save(*out, pass)
+		} else if err = k.SaveUnprotected(*out); err == nil {
 			fmt.Fprintln(os.Stderr, "warning: key stored unencrypted (set GMCPKG_PASSPHRASE to encrypt)")
+		}
+		if err != nil {
+			return err
 		}
 		fmt.Println("key id", k.ID())
 		return nil
@@ -292,6 +294,9 @@ func run(args []string) error {
 				fmt.Println("problem  ", e.Field, e.Message)
 			}
 			for _, w := range r.Warnings {
+				if w.Line > 0 {
+					w.File = fmt.Sprintf("%s:%d", w.File, w.Line)
+				}
 				fmt.Println("warning  ", w.File, w.Code, w.Message)
 			}
 		}

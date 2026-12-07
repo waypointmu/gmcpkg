@@ -53,7 +53,8 @@ different manifest is refused (`-replace` overrides, for rehearsals only). Raise
 
 **What ships.** Hidden files and `signatures/` never do. By default neither do a root `README*`, `tools/`, `source/`,
 `src/` (unless the manifest points into it), `node_modules/` and a few build files. A `.gmcpkgignore` adds patterns;
-`!pattern` ships something after all; `-no-default-ignore` turns the defaults off.
+`!pattern` ships something after all; `-no-default-ignore` turns the defaults off. A file that would ship and whose
+content is a secret key stops the pack, whatever it is named.
 
 ## Data folder
 

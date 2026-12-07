@@ -19,7 +19,39 @@ const (
 	maxElements = 20000
 )
 
+// lineError is a fault at a line of the XML.
+type lineError struct {
+	line int
+	err  error
+}
+
+func (e *lineError) Error() string { return fmt.Sprintf("%v (line %d)", e.err, e.line) }
+func (e *lineError) Unwrap() error { return e.err }
+
+// ErrorLine is the line a compile or decode error points at, or 0 when it names none.
+func ErrorLine(err error) int {
+	var l *lineError
+	if errors.As(err, &l) {
+		return l.line
+	}
+	var x *xml.SyntaxError
+	if errors.As(err, &x) {
+		return x.Line
+	}
+	return 0
+}
+
+// forget drops the lines, so that what the exported compile functions return compares equal to
+// what is decoded from a compiled file.
+func (e *element) forget() {
+	e.line = 0
+	for _, c := range e.children {
+		c.forget()
+	}
+}
+
 type element struct {
+	line     int
 	name     string
 	attrs    []xml.Attr
 	children []*element
@@ -52,6 +84,8 @@ func parseXML(text []byte) (*element, error) {
 	var stack []*element
 	n := 0
 	for {
+		line, _ := d.InputPos() // where the next token starts
+		at := func(msg string, a ...any) error { return &lineError{line, fmt.Errorf(msg, a...)} }
 		t, err := d.Token()
 		if err == io.EOF {
 			break
@@ -61,26 +95,26 @@ func parseXML(text []byte) (*element, error) {
 		}
 		switch t := t.(type) {
 		case xml.Directive:
-			return nil, errors.New("bad XML: a DOCTYPE or other declaration is not allowed")
+			return nil, at("bad XML: a DOCTYPE or other declaration is not allowed")
 		case xml.StartElement:
 			if n++; n > maxElements || len(stack) >= MaxDepth {
-				return nil, errors.New("bad XML: too many or too deeply nested elements")
+				return nil, at("bad XML: too many or too deeply nested elements")
 			}
-			e := &element{name: t.Name.Local}
+			e := &element{line: line, name: t.Name.Local}
 			seen := map[string]bool{}
 			for _, a := range t.Attr {
 				if a.Name.Local == "xmlns" || a.Name.Space == "xmlns" {
 					continue
 				}
 				if seen[a.Name.Local] {
-					return nil, fmt.Errorf("bad XML: <%s> repeats the attribute %s", e.name, a.Name.Local)
+					return nil, at("bad XML: <%s> repeats the attribute %s", e.name, a.Name.Local)
 				}
 				seen[a.Name.Local] = true
 				e.attrs = append(e.attrs, a)
 			}
 			if len(stack) == 0 {
 				if root != nil {
-					return nil, errors.New("bad XML: more than one root element")
+					return nil, at("bad XML: more than one root element")
 				}
 				root = e
 			} else {
@@ -92,7 +126,7 @@ func parseXML(text []byte) (*element, error) {
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
 			if len(stack) == 0 && strings.Trim(string(t), spaces) != "" {
-				return nil, errors.New("bad XML: text outside the root element")
+				return nil, at("bad XML: text outside the root element")
 			}
 		}
 	}

@@ -1,7 +1,8 @@
 package gmcpkg
 
 // Providers: how a host extends the manager. The manager raises events and the host's own
-// extensions answer them; what they report appears alongside the standard's own packages.
+// extensions answer them. What a provider has installed is listed alongside the standard's own
+// packages, labelled; what a search source offers is kept apart, one source at a time.
 //
 //	claim             Provider.Claims        a file or address was dropped, opened or fetched
 //	list              Provider.List          what is installed
@@ -10,7 +11,7 @@ package gmcpkg
 //	remove            Provider.Remove
 //	enable, disable   Provider.Enable
 //	updates           Provider.Updates
-//	search, browse    SearchSource.Search
+//	search, browse    SearchSource.Search    one source at a time (Manager.SearchIn)
 //	details           SearchSource.Details
 //	download          SearchSource.Fetch     hands the file to the provider that claims it
 //	game offer        Provider.Describe      with Origin set (Manager.PrepareProvidedOffer)
@@ -47,7 +48,9 @@ type ProviderRequest struct {
 // SearchSource only finds things: a catalogue such as another client's repository. What it
 // finds is installed by the provider that claims what Fetch returns.
 type SearchSource interface {
-	Name() string // lower-case letters and "-"
+	Name() string  // lower-case letters and "-"; its id
+	Title() string // what the window calls its tab
+	Signed() bool  // whether what it offers is signed
 	Search(ctx context.Context, f Filter) ([]Listing, error)
 	Details(ctx context.Context, id string) (Listing, error)
 	// Fetch obtains one item and returns a file path or https address for a Provider.
@@ -134,30 +137,56 @@ func (m *Manager) searchSource(id string) (SearchSource, string, bool) {
 	return nil, "", false
 }
 
+// SearchInfo describes a registered search source, which a window presents on its own,
+// apart from the standard's repositories.
+type SearchInfo struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Signed bool   `json:"signed"`
+}
+
+// SearchSources lists the registered search sources.
+func (m *Manager) SearchSources() []SearchInfo {
+	out := []SearchInfo{}
+	for _, s := range m.allSearches() {
+		out = append(out, SearchInfo{s.Name(), s.Title(), s.Signed()})
+	}
+	return out
+}
+
 // labelled marks a search source's result with where it came from. It can never claim the
-// standard's own certification, and is unsigned unless the source says what signed it.
+// standard's own certification, and what an unsigned source offers is marked unsigned.
 func labelled(s SearchSource, l Listing) Listing {
 	l.Provider, l.Source, l.ID = s.Name(), s.Name(), s.Name()+":"+l.ID
 	l.Certified, l.Fits = false, l.Why == ""
-	if l.Trust == "" || l.Trust == TrustCertified {
+	switch {
+	case !s.Signed():
 		l.Trust = TrustUnsigned
+	case l.Trust == "" || l.Trust == TrustCertified:
+		l.Trust = "signed by " + s.Title()
 	}
 	return l
 }
 
-func (m *Manager) searchProvided(ctx context.Context, f Filter) (out []Listing, warnings []string) {
+// SearchIn asks one search source. Its results are never mixed with the repositories'.
+func (m *Manager) SearchIn(ctx context.Context, source string, f Filter) ([]Listing, error) {
 	for _, s := range m.allSearches() {
+		if s.Name() != source {
+			continue
+		}
 		list, err := s.Search(ctx, f)
 		if err != nil {
-			warnings = append(warnings, s.Name()+": "+err.Error())
+			return nil, fmt.Errorf("%s: %w", source, err)
 		}
+		out := []Listing{}
 		for _, l := range list {
 			if l.Why == "" || f.All {
 				out = append(out, labelled(s, l))
 			}
 		}
+		return out, nil
 	}
-	return out, warnings
+	return nil, fmt.Errorf("no search source %s", source)
 }
 
 // Details describes one thing a search found.
@@ -261,6 +290,11 @@ func claimant(providers []Provider, ref string) Provider {
 		}
 	}
 	return nil
+}
+
+// listedByProvider reports a host record its provider shows instead.
+func (m *Manager) listedByProvider(r Installed) bool {
+	return r.Foreign != nil && slices.ContainsFunc(m.allProviders(), func(p Provider) bool { return p.Name() == r.Foreign.Format })
 }
 
 // shown marks a provider's records as the host's interface sees them.

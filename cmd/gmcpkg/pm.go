@@ -27,7 +27,7 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
   gmcpkg remove ID                [-keep-data] [-version V]
-  gmcpkg versions ID              (help, reference and guide may be kept side by side: install -side-by-side)
+  gmcpkg versions ID              (doc packages may be kept side by side: install -side-by-side)
   gmcpkg enable|disable|pin|unpin ID
   gmcpkg activate|deactivate ID -in WORLD [-order N]
   gmcpkg autorun ID on|off|default
@@ -37,12 +37,13 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg source list|inspect LOCATION|add NAME LOCATION|remove NAME|trust NAME|untrust NAME|enable NAME|disable NAME
         add takes [-trust] [-fingerprint HEX] [-unverified]
   gmcpkg trust-game HOST PORT|untrust-game HOST PORT|developer on|off
+  gmcpkg migrate OLDDATA [-dry-run] [-worlds NAME,...]     bring an earlier WaypointMU data folder over (originals kept)
 
 Nothing that adds trust happens without -yes. Running code outside a sandbox also needs -run,
 permissions -grant NAME,NAME or -grant all, and trusting an opened file's author -trust-file.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -55,6 +56,8 @@ type options struct {
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
+	dryRun                                                                                             bool
+	worlds                                                                                             string
 }
 
 // parse takes flags before, between or after the other arguments.
@@ -95,6 +98,8 @@ func parse(args []string) (options, []string, error) {
 	f.BoolVar(&o.copyDir, "copy", false, "")
 	f.BoolVar(&o.trust, "trust", false, "")
 	f.BoolVar(&o.reset, "reset", false, "")
+	f.BoolVar(&o.dryRun, "dry-run", false, "")
+	f.StringVar(&o.worlds, "worlds", "", "")
 	f.IntVar(&o.order, "order", 0, "")
 	var rest []string
 	for {
@@ -302,6 +307,18 @@ func manage(cmd string, args []string, out io.Writer) error {
 	m, err := gmcpkg.OpenManager(cfg)
 	if err != nil {
 		return err
+	}
+	if cmd == "migrate" {
+		if len(rest) != 1 {
+			return errors.New(managerUsage)
+		}
+		report, err := m.Migrate(gmcpkg.MigrateOptions{From: rest[0], Worlds: list(o.worlds), DryRun: o.dryRun})
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
 	}
 	c := &cli{o, gmcpkg.NewAPI(m), out}
 	need := func(n int) error {

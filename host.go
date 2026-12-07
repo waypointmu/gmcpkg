@@ -248,6 +248,26 @@ func (m *Manager) putHost(d *disk, rec *Installed, reset bool) error {
 			a.Order = rec.Worlds[w].Order
 			rec.Worlds[w] = a
 		}
+		// Grants for an unsigned package are tied to its bytes, but the folders the player
+		// gave it stay given across versions, as the engine did.
+		if old.Foreign != nil && old.Foreign.Signer == "" && rec.Foreign.Signer == "" && old.Signer != rec.Signer {
+			for _, k := range sortedKeys(d.Grants) {
+				parts := strings.SplitN(k, "\x00", 3)
+				if len(parts) != 3 || parts[1] != rec.ID || parts[2] != old.Signer {
+					continue
+				}
+				for name, allow := range d.Grants[k] {
+					if _, _, ok := folder(name); !ok {
+						continue
+					}
+					nk := grantKey(parts[0], rec.ID, rec.Signer)
+					if d.Grants[nk] == nil {
+						d.Grants[nk] = map[string]bool{}
+					}
+					d.Grants[nk][name] = allow
+				}
+			}
+		}
 		if old.Manifest != rec.Manifest {
 			prev := *old
 			prev.Previous = nil

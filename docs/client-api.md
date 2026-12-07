@@ -91,6 +91,8 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `state` | `world` | trust choices, `installed`, `grants`, `running` |
 | `list` | `world` (empty: every record; else what is active there, in load order) | records |
 | `info` | `world`, `id`, `version` | the record, manifest, folder, `runs_code`, `why_not`, `libraries` |
+| `search.sources` | | registered search sources: `id`, `title`, `signed` |
+| `search.source` | `name`, `query` and the other `search` filters | that source's `items` |
 | `details` | `id` | one search result |
 | `versions` | `world`, `id` | every installed version |
 | `search` | `query`, `kind`, `role`, `audience`, `category`, `all` (developer mode) | `items`, `warnings` |
@@ -127,9 +129,11 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `trust.accept_key` | `origin`, `id`, `key` | plan |
 | `trust.forget_file` | `id` | |
 
-A `search` result says what stands behind it in `trust`: `certified`, `repository` (signed by a repository the player
-added), `unsigned`, or a search source's own words, with the source's name in `source` and `provider`. A window shows
-that label; it never presents `unsigned` as checked.
+`search` (browse) covers only the standard's repositories. Each registered search source is **its own tab** in the
+window: `search.sources` lists them (`id`, `title`, `signed`), `search.source` queries one, and results are never mixed
+with browse. The installed list may show provider items alongside ours, labelled with `provider`. A result says what
+stands behind it in `trust`: `certified`, `repository` (signed by a repository the player added), `unsigned`, or a
+signed source's own words. A window shows that label; it never presents `unsigned` as checked.
 
 ## Providers: extending the manager
 
@@ -151,7 +155,7 @@ provider, claim a file or add a search source.
 | Remove | `Provider.Remove` | `remove` |
 | Enable, disable | `Provider.Enable` | `enable`, `disable`, `activate` |
 | Updates | `Provider.Updates` | `updates` |
-| Search, browse | `SearchSource.Search` | `search` |
+| Search, browse one source | `SearchSource.Search` | `search.source` (`search.sources` lists them) |
 | Item details | `SearchSource.Details` | `details` |
 | Download | `SearchSource.Fetch` | `plan.install` of a search result; the file goes to the provider that claims it |
 | Game offer | `Provider.Describe` with `Origin` | the host: `Manager.PrepareProvidedOffer`, then `API.Register` |
@@ -201,3 +205,21 @@ These are not methods, because a script must not supply them:
 - **A package's files in a world:** `Manager.Overlay(world, id)`: the shared installed files with that world's writes
   over them. A host with its own file layer uses its `Lower` and `Upper` folders (OCI whiteout markers).
 - **Formats it unpacks itself:** `Manager.AddHost`, after reading the package and asking the player under its own rules.
+
+## Changing over from the earlier package system
+
+1. Give the manager a **new** folder, for example `~/.wpmu/gmcpkg`. It cannot be `~/.wpmu` itself: both keep a
+   `state.json`.
+2. `Config`: `Platform` `waypointmu-engine`, `Languages` including `lua`, `js`, `tf` as the client runs them,
+   `Legacy: gmcpkg.WaypointRegistry()`, `Permissions` as in parity.md, and `Layers: {"mudlet": "<version>"}` if
+   packages that target Mudlet are to fit.
+3. `Manager.Migrate` with every world's name (first with `DryRun`). The earlier files are only read; running it again
+   adds only what is new, and never brings back what the player has since removed. Stop writing the earlier files after.
+4. Earlier packages are records with `foreign` set (`format` `wpk`, `gnpk`, `mudlet` or `extension`, the engine's own
+   `name`), under `HostID(format, name)`. The host runs them as before; the manager keeps their activation, order,
+   settings, data, grants, pin and previous version. `Allowed` judges them by grants alone, so the engine keeps its
+   implicit grants for them.
+5. Per-package leftovers are in `Options`: `auto_add`, `needs`, and `world:<name>` (`priority`, `module_sync`,
+   `adopted_from`, `needs`). Declined game offers are in `HostData("waypointmu/offers/<world>")`; switches for the
+   engine's own libraries in `HostData("waypointmu/activations")`.
+6. When a package is republished as `.mudcpk`, install it and call `Manager.Replace(oldID, newID)`.

@@ -248,7 +248,7 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s is not installed", id)
 	case rec.Pinned:
 		return nil, fmt.Errorf("%s is pinned at %s", id, rec.Version)
-	case rec.Foreign != nil && rec.Origin == OriginRegistry:
+	case fromRegistry(rec):
 		return m.PrepareLegacy(ctx, LegacyRequest{Name: rec.Foreign.Name, NoActivate: true})
 	case rec.Source == "":
 		return nil, fmt.Errorf("%s did not come from a source", id)

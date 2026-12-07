@@ -210,13 +210,10 @@ func (m *Manager) List() ([]Installed, error) {
 	}
 	m.markUnfit(d)
 	out := []Installed{}
-	providers := m.allProviders()
 	for _, k := range sortedKeys(d.Installed) {
-		r := d.Installed[k]
-		if r.Foreign != nil && slices.ContainsFunc(providers, func(p Provider) bool { return p.Name() == r.Foreign.Format }) {
-			continue // its provider lists it
+		if r := d.Installed[k]; !m.listedByProvider(*r) {
+			out = append(out, *r)
 		}
-		out = append(out, *r)
 	}
 	return append(out, m.providerItems(context.Background())...), nil
 }
@@ -896,6 +893,10 @@ func (m *Manager) RenameWorld(from, to string) error {
 				delete(r.Worlds, from)
 				r.Worlds[to] = a
 			}
+			if o, ok := r.Options["world:"+from]; ok {
+				delete(r.Options, "world:"+from)
+				r.Options["world:"+to] = o
+			}
 			if r.World == to {
 				delete(d.Installed, k)
 				d.Installed[recordKey(to, r.ID)] = r
@@ -986,6 +987,12 @@ func (m *Manager) Allowed(world, id, name string) (bool, error) {
 	}
 	if r.Foreign == nil && !m.declared(r, name) {
 		return false, nil
+	}
+	if r.Foreign != nil && !r.ClientWide {
+		// A package in a world never reaches the whole client or starts processes.
+		if globalOnly, _, err := m.permissionInfo(name); err == nil && globalOnly || name == "process" {
+			return false, nil
+		}
 	}
 	allow, _ := given()
 	return allow, nil

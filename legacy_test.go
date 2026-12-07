@@ -287,6 +287,24 @@ func TestOverlay(t *testing.T) {
 		t.Fatal("not reset")
 	}
 	must(b.m.Revert("", r.ID, false))
+	linked := must(b.m.AddHost(HostPackage{Format: "other", Name: "single", Link: filepath.Join(files, "a.txt")}))
+	_, err := b.m.Overlay("one", linked.ID)
+	refused(t, err, "no folder")
+	yes := true
+	for _, name := range []string{"fs:write:/p", "notify", "worlds:all", "process"} {
+		if err := b.m.SetGrant("", r.ID, "one", name, &yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if must(b.m.Allowed("one", r.ID, "worlds:all")) || must(b.m.Allowed("one", r.ID, "process")) || !must(b.m.Allowed("one", r.ID, "fs:read:/p/x")) {
+		t.Fatal("a package in a world reached the client")
+	}
+	// An unsigned update asks again, but keeps the folders given.
+	must(b.m.AddHost(HostPackage{Format: "other", Name: "My Mapper", Version: "3.0", SHA256: "abc", Dir: source(t, "{}", map[string]string{"a.txt": "v3"})}))
+	if must(b.m.Allowed("one", r.ID, "notify")) || !must(b.m.Allowed("one", r.ID, "fs:write:/p")) {
+		t.Fatal("grants across an update")
+	}
+	must(b.m.Revert("", r.ID, false))
 	one = must(b.m.Overlay("one", r.ID))
 	if read(one, "kept.txt")+read(one, "a.txt") != "kshared" {
 		t.Fatal(read(one, "kept.txt"), read(one, "a.txt"))

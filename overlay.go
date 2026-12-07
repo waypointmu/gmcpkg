@@ -10,6 +10,7 @@ package gmcpkg
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -42,8 +43,9 @@ func (m *Manager) Overlay(world, id string) (*Overlay, error) {
 		return nil, err
 	}
 	o := &Overlay{Lower: l.Dir, Upper: filepath.Join(s.Dir, "files")}
-	if st, err := os.Stat(o.Lower); err == nil && !st.IsDir() {
-		o.Lower = filepath.Dir(o.Lower) // a linked single file
+	if st, err := os.Stat(o.Lower); err != nil || !st.IsDir() {
+		// A linked single file has no folder; its neighbours are the player's, not its own.
+		return nil, fmt.Errorf("%s has no folder of files", id)
 	}
 	return o, os.MkdirAll(o.Upper, 0o700)
 }

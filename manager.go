@@ -147,6 +147,7 @@ type disk struct {
 	Installed map[string]*Installed      `json:"installed,omitempty"`
 	Grants    map[string]map[string]bool `json:"grants,omitempty"` // where|id|key -> permission -> allowed
 	Host      map[string]json.RawMessage `json:"host,omitempty"`
+	Migrated  map[string]bool            `json:"migrated,omitempty"` // earlier packages brought over
 }
 
 func (d *disk) init() {
@@ -177,6 +178,9 @@ func (d *disk) init() {
 	}
 	if d.Host == nil {
 		d.Host = map[string]json.RawMessage{}
+	}
+	if d.Migrated == nil {
+		d.Migrated = map[string]bool{}
 	}
 }
 
@@ -600,7 +604,7 @@ type Listing struct {
 	Attributes map[string]any `json:"attributes,omitempty"`
 	Certified  bool           `json:"certified"`
 	// Trust says what stands behind it: TrustCertified, TrustRepository or TrustUnsigned, or a
-	// search source's own words.
+	// signed search source's own words.
 	Trust    string `json:"trust,omitempty"`
 	Provider string `json:"provider,omitempty"` // found by a search source
 	Fits     bool   `json:"fits"`               // false only when asked for everything
@@ -699,8 +703,7 @@ func (m *Manager) find(ctx context.Context, f Filter) ([]Listing, []string, erro
 				Certified: src.certified, Attributes: it.Attributes, Role: RoleOf(it.Kind, it.Attributes), Why: why, Fits: why == ""})
 		}
 	}
-	found, warnings := m.searchProvided(ctx, f)
-	return append(out, found...), append(s.warnings, warnings...), m.keep(s)
+	return out, s.warnings, m.keep(s)
 }
 
 // SetDeveloper turns developer mode on or off. Only the player may, after a warning.

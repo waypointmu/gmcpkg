@@ -69,7 +69,12 @@ Changes are made under a file lock and `state.json` is replaced atomically, so a
 
 The scanned chain (path B) and intermediate certificates; compatibility statements and installing across targets
 (document 07, section 8); plain-files delivery (part I, section 8); upload (document 07, section 6); compatibility of a
-revoked key's releases re-listed by another key; migration from the old `.wpk` library.
+revoked key's releases re-listed by another key; offers of earlier `.wpk`/`.gnpk` archives from a game.
+
+## Changing over from WaypointMU's earlier packages
+
+Migration (`gmcpkg migrate`, `Manager.Migrate`), the earlier signed registry (`PrepareLegacy`), formats the host reads
+itself (`AddHost`) and provider hooks are described in [docs/client-api.md](docs/client-api.md).
 
 ## Never commit
 

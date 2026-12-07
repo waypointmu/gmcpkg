@@ -73,7 +73,9 @@ func (f *fakeFormat) Updates(context.Context) ([]Update, error) {
 
 type fakeCatalogue struct{ path string }
 
-func (fakeCatalogue) Name() string { return "shelf" }
+func (fakeCatalogue) Name() string  { return "shelf" }
+func (fakeCatalogue) Title() string { return "The Shelf" }
+func (fakeCatalogue) Signed() bool  { return false }
 func (c fakeCatalogue) Search(_ context.Context, f Filter) ([]Listing, error) {
 	// A source cannot pass itself off as certified.
 	return []Listing{{ID: "found", Title: "Found " + f.Query, Certified: true, Trust: TrustCertified}}, nil
@@ -147,7 +149,7 @@ func TestProviders(t *testing.T) {
 		t.Fatal(code)
 	}
 	call("enable", `{"id":"fake:thing"}`)
-	if raw, _ := call("list", `{"world":"w"}`); !strings.Contains(string(raw), "fake:thing") {
+	if raw, _ := call("list", `{"world":"w"}`); !strings.Contains(string(raw), "fake:thing") || strings.Contains(string(raw), "_fake/") {
 		t.Fatal(string(raw))
 	}
 	ups, _, err := b.m.Updates(ctx)
@@ -159,8 +161,17 @@ func TestProviders(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 
-	// Search results come with ours, labelled; installing one goes to the format.
-	found := must2(b.m.Search(ctx, "x"))
+	// A search source is its own tab: browse does not include it, and it is asked by name.
+	if ours := must2(b.m.Search(ctx, "")); len(ours) != 0 {
+		t.Fatalf("%+v", ours)
+	}
+	if got := b.m.SearchSources(); len(got) != 1 || got[0] != (SearchInfo{"shelf", "The Shelf", false}) {
+		t.Fatalf("%+v", got)
+	}
+	if raw, code := call("search.source", `{"name":"shelf","query":"x"}`); code != "" || !strings.Contains(string(raw), "shelf:found") {
+		t.Fatal(code, string(raw))
+	}
+	found := must(b.m.SearchIn(ctx, "shelf", Filter{Query: "x"}))
 	if len(found) != 1 || found[0].ID != "shelf:found" || found[0].Certified || found[0].Trust != TrustUnsigned || found[0].Source != "shelf" {
 		t.Fatalf("%+v", found)
 	}

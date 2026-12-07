@@ -318,6 +318,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		if err != nil {
 			return nil, err
 		}
+		active = slices.DeleteFunc(active, m.listedByProvider)
 		for _, r := range m.providerItems(ctx) {
 			if r.ActiveIn(p.World) {
 				active = append(active, r)
@@ -329,6 +330,11 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			return m.LoadVersion(p.World, p.ID, p.Version)
 		}
 		return m.Load(p.World, p.ID)
+	case "search.sources":
+		return m.SearchSources(), nil
+	case "search.source":
+		items, err := m.SearchIn(ctx, p.Name, Filter{p.Query, p.Kind, p.Role, p.Audience, p.Category, p.All})
+		return Found{Items: items}, err
 	case "details":
 		return m.Details(ctx, p.ID)
 	case "versions":

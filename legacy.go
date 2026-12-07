@@ -626,11 +626,16 @@ func (m *Manager) commitLegacy(d *disk, p *legacyPackage) error {
 	return m.putHost(d, rec, false)
 }
 
+// fromRegistry reports a record the earlier registry can update: one of its own archives.
+func fromRegistry(r *Installed) bool {
+	return r.Foreign != nil && r.Origin == OriginRegistry && (r.Foreign.Format == FormatWPK || r.Foreign.Format == FormatGNPK)
+}
+
 // legacyUpdates asks the earlier registry about records installed from it.
 func (m *Manager) legacyUpdates(ctx context.Context, d *disk) (out []Update, yanked map[string]string, warnings []string) {
 	var mine []string
 	for _, key := range sortedKeys(d.Installed) {
-		if r := d.Installed[key]; r.Foreign != nil && r.Origin == OriginRegistry {
+		if fromRegistry(d.Installed[key]) {
 			mine = append(mine, key)
 		}
 	}

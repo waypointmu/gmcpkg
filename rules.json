@@ -15,7 +15,12 @@
     "setting_help": 2000,
     "setting_choices": 100,
     "setting_string": 4096,
-    "attributes": 16384
+    "attributes": 16384,
+    "title": 200,
+    "reason": 300,
+    "description": 2000,
+    "repository_metadata": 16777216,
+    "storage": 16777216
   },
   "manifest_members": [
     "format",
@@ -42,18 +47,11 @@
     "files"
   ],
   "kinds": {
-    "package": {
+    "world": {
       "targets": true,
       "entries": true,
       "provides": false,
       "permissions": true,
-      "scope": null
-    },
-    "library": {
-      "targets": true,
-      "entries": false,
-      "provides": true,
-      "permissions": false,
       "scope": null
     },
     "extension": {
@@ -63,35 +61,21 @@
       "permissions": true,
       "scope": "global"
     },
-    "mpackage": {
+    "library": {
       "targets": true,
       "entries": false,
+      "provides": true,
+      "permissions": false,
+      "scope": null
+    },
+    "doc": {
+      "targets": false,
+      "entries": false,
       "provides": false,
-      "permissions": true,
+      "permissions": false,
       "scope": null
     },
     "skin": {
-      "targets": false,
-      "entries": false,
-      "provides": false,
-      "permissions": false,
-      "scope": null
-    },
-    "help": {
-      "targets": false,
-      "entries": false,
-      "provides": false,
-      "permissions": false,
-      "scope": null
-    },
-    "reference": {
-      "targets": false,
-      "entries": false,
-      "provides": false,
-      "permissions": false,
-      "scope": null
-    },
-    "guide": {
       "targets": false,
       "entries": false,
       "provides": false,
@@ -167,68 +151,71 @@
   "known_languages": [
     "lua",
     "js",
-    "tf"
+    "tf",
+    "mpackage"
   ],
   "client_only_languages": [
     "tf"
   ],
   "side_by_side_kinds": [
-    "reference",
-    "help",
-    "guide"
+    "doc"
   ],
   "document_roles": {
-    "reference": {
-      "default": "api-reference",
-      "others": [
-        "abi-reference"
-      ]
-    },
-    "help": {
+    "doc": {
       "default": "client-help",
       "others": [
         "game-help",
-        "package-help"
-      ]
-    },
-    "guide": {
-      "default": "how-to",
-      "others": [
-        "tutorial"
+        "package-help",
+        "how-to",
+        "tutorial",
+        "api-reference",
+        "abi-reference"
       ]
     }
   },
   "default_accepts": {
     "studio": [
-      "reference",
-      "help",
-      "guide",
+      "doc",
       "extension",
       "library",
       "skin"
     ],
     "waypointmu-client": [
-      "package",
+      "world",
       "library",
       "extension",
       "skin",
-      "help",
-      "guide",
-      "mpackage"
+      "doc/client-help",
+      "doc/game-help",
+      "doc/package-help",
+      "doc/how-to",
+      "doc/tutorial"
     ],
     "waypointmu-engine": [
-      "package",
+      "world",
       "library",
       "extension",
-      "help",
-      "guide",
-      "mpackage"
+      "doc/client-help",
+      "doc/game-help",
+      "doc/package-help",
+      "doc/how-to",
+      "doc/tutorial"
     ],
     "mudlet": [
-      "package",
+      "world",
       "library",
-      "mpackage",
-      "help/package-help"
+      "doc/package-help"
     ]
+  },
+  "game_package_implied_permissions": [
+    "lines",
+    "send"
+  ],
+  "kind_scope_includes": {
+    "world": "world",
+    "extension": "global"
+  },
+  "language_requires_target": {
+    "mpackage": "mudlet"
   }
 }

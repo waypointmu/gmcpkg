@@ -44,7 +44,11 @@ type Config struct {
 	Features     []string          // feature tokens the host has
 	Capabilities map[string]string // capability -> version, for example "api:mudlet": "4.17"
 	ABI          map[string]int    // host interfaces libraries may bind to
-	Contained    []string          // languages the host runs in a sandbox
+	// Layers are other platforms the host runs through its own compatibility layer: platform
+	// id to the version it stands in for, for example "mudlet": "4.19.0". Packages that
+	// target one fit this host (part III, section 7.6).
+	Layers    map[string]string
+	Contained []string // languages the host runs in a sandbox
 	// Permissions are the host's own "<platform>/<name>" permissions, with whether each needs
 	// client-wide use. A name ending in ":" takes a value.
 	Permissions map[string]bool
@@ -285,6 +289,7 @@ type session struct {
 	roots    []Object
 	sources  map[string]*Source // by configured name
 	warnings []string
+	rotated  map[string]*Source // repositories that handed over to a new key
 }
 
 func (m *Manager) files(ctx context.Context, location string) (fs.FS, error) {
@@ -305,7 +310,7 @@ func (m *Manager) newClient(d *disk) (*Client, error) {
 	c := NewClient(chain, m.cfg.Platform, m.cfg.Version)
 	c.State, c.Developer, c.Now = cloneState(d.Client), d.Developer, m.cfg.Now
 	c.Cache, c.Alternates, c.Limits = m.cache, true, m.cfg.Limits
-	c.GMCPPlus = m.cfg.Capabilities[GMCPPlusCapability]
+	c.GMCPPlus, c.Layers = m.cfg.Capabilities[GMCPPlusCapability], m.cfg.Layers
 	return c, nil
 }
 
@@ -333,6 +338,12 @@ func (m *Manager) addTo(ctx context.Context, s *session, cfg SourceConfig) (*Sou
 	src, err := s.c.AddRepo(cfg.Name, files, AddOptions{Fingerprint: cfg.Fingerprint, TrustCode: cfg.TrustCode, Unverified: cfg.Unverified})
 	if err != nil {
 		return nil, err
+	}
+	if src.RotatedFrom != "" {
+		if s.rotated == nil {
+			s.rotated = map[string]*Source{}
+		}
+		s.rotated[cfg.Name] = src
 	}
 	if len(cfg.Only) > 0 {
 		for id := range src.items {
@@ -397,11 +408,31 @@ func (m *Manager) fetchRevocations(ctx context.Context, c *Client) error {
 func (m *Manager) keep(s *session) error {
 	return m.update(func(d *disk) error {
 		mergeState(&d.Client, s.before, s.c.State)
+		for name, src := range s.rotated {
+			if i := d.source(name); i >= 0 && d.Sources[i].Fingerprint == src.RotatedFrom {
+				d.Sources[i].Fingerprint = src.KeyID
+				for _, r := range d.Installed {
+					for _, rec := range append([]*Installed{r, r.Previous}, pointers(r.Kept)...) {
+						if rec != nil && rec.Origin == src.RotatedFrom {
+							rec.Origin = src.KeyID
+						}
+					}
+				}
+			}
+		}
 		if len(s.roots) > len(d.Roots) {
 			d.Roots = s.roots
 		}
 		return nil
 	})
+}
+
+func pointers[T any](list []T) []*T {
+	out := make([]*T, len(list))
+	for i := range list {
+		out[i] = &list[i]
+	}
+	return out
 }
 
 func info(cfg SourceConfig, src *Source) SourceInfo {
@@ -461,6 +492,9 @@ func (m *Manager) AddSource(ctx context.Context, cfg SourceConfig) (SourceInfo, 
 	if err != nil {
 		// What was learned on the way (a revocation) is kept even when the source is refused.
 		return SourceInfo{}, errors.Join(err, m.keep(s))
+	}
+	if src.RotatedFrom != "" {
+		cfg.Fingerprint = src.KeyID
 	}
 	if err := m.keep(s); err != nil {
 		return SourceInfo{}, err

@@ -1,9 +1,6 @@
 package gmcpkg
 
 import (
-	"archive/zip"
-	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +9,8 @@ import (
 )
 
 func TestCheckSourceReportsByField(t *testing.T) {
-	long := strings.Repeat("é", 121)
-	dir := source(t, `{"format":1,"id":"a/b","kind":"package","version":"1.0.0","title":"`+long+`","extra":1,
+	long := strings.Repeat("é", rules.Limits.Title+1)
+	dir := source(t, `{"format":1,"id":"a/b","kind":"world","version":"1.0.0","title":"`+long+`","extra":1,
 		"targets":[{"platform":"mudlet","versions":">=4","sandbox":"maybe","oops":true}],
 		"permissions":[{"name":"notify","reason":""}],
 		"entries":[{"lang":"lua","file":"gone.lua","priority":0,"libraries":[{"id":"a/lib","version":"^1"}]}]}`,
@@ -32,11 +29,11 @@ func TestCheckSourceReportsByField(t *testing.T) {
 	if _, err := Build(dir, BuildOptions{}); err == nil {
 		t.Fatal("built an invalid source")
 	}
-	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"help","version":"1.0.0","title":"ok"}`)); len(e) != 0 {
+	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"doc","version":"1.0.0","title":"ok"}`)); len(e) != 0 {
 		t.Fatal(e)
 	}
-	// 120 characters is allowed however many bytes they take.
-	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"help","version":"1.0.0","title":"` + long[:240] + `"}`)); len(e) != 0 {
+	// The limit is in characters, however many bytes they take.
+	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"doc","version":"1.0.0","title":"` + long[:2*rules.Limits.Title] + `"}`)); len(e) != 0 {
 		t.Fatal(e)
 	}
 }
@@ -45,7 +42,7 @@ func TestWhatShips(t *testing.T) {
 	files := map[string]string{"main.lua": "x", "README.md": "r", "tools/build.py": "p", "source/a.ts": "t",
 		"node_modules/x/index.js": "n", "docs/README.md": "kept", "data/table.py": "kept", "secret.key": "k",
 		"notes.txt": "n", ".gmcpkgignore": "# mine\nnotes.txt\n!/README.md\n"}
-	manifest := `{"format":1,"id":"a/b","kind":"package","version":"1.0.0","title":"t",
+	manifest := `{"format":1,"id":"a/b","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"any","versions":"*"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`
 	dir := source(t, manifest, files)
 	paths := func(o BuildOptions) string {
@@ -90,50 +87,46 @@ func TestSpecSourceFixtures(t *testing.T) {
 	}
 }
 
-func TestMudletFormats(t *testing.T) {
-	manifest := `{"format":1,"id":"a/healer","kind":"package","version":"1.2.0","title":"Healer \"x\"",
-		"publisher":{"name":"Me"},"description":"two\nlines",
-		"targets":[{"platform":"mudlet","versions":">=4.17"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`
-	dir := source(t, manifest, map[string]string{"main.lua": "return {}"})
-	_, _, err := ExportMudlet(dir, MudletOptions{})
-	refused(t, err, "no Mudlet XML")
-	name, b, err := ExportMudlet(dir, MudletOptions{Loader: true})
-	if err != nil || name != "healer" {
-		t.Fatal(name, err)
+// A Mudlet package file is carried like any other file, under an entry of lang "mpackage".
+func TestCarriedMpackage(t *testing.T) {
+	manifest := `{"format":1,"id":"a/healer","kind":"world","version":"1.2.0","title":"Healer",
+		"targets":[{"platform":"mudlet","versions":">=4.17","sandbox":"none"}],
+		"entries":[{"lang":"mpackage","file":"healer.mpackage","priority":1}]}`
+	big := strings.Repeat("x", rules.Limits.Script+1) // not a script module: no script limit
+	for i := range 2 {
+		m := manifest
+		if i == 1 {
+			m = strings.Replace(manifest, `"platform":"mudlet"`, `"platform":"qmud"`, 1)
+		}
+		files := map[string]string{"healer.mpackage": "PK anything"}
+		if i == 0 {
+			files["extra.mpackage"] = big
+		}
+		r := must(CheckSource(source(t, m, files), BuildOptions{}))
+		if i == 0 && slices.ContainsFunc(r.Errors, func(e FieldError) bool { return strings.Contains(e.Message, "script") }) {
+			t.Fatalf("%+v", r.Errors)
+		}
+		if i == 1 && !slices.ContainsFunc(r.Errors, func(e FieldError) bool { return strings.Contains(e.Message, "needs a mudlet target") }) {
+			t.Fatalf("%+v", r.Errors)
+		}
 	}
-	z := must(zip.NewReader(bytes.NewReader(b), int64(len(b))))
-	got := map[string]string{}
-	for _, f := range z.File {
-		r := must(f.Open())
-		got[f.Name] = string(must(io.ReadAll(r)))
-	}
-	if !strings.Contains(got["config.lua"], `title = "Healer \"x\""`) || !strings.Contains(got["config.lua"], `description = "two\010lines"`) ||
-		!strings.Contains(got["healer.xml"], "<MudletPackage") || got["main.lua"] == "" || got["manifest.json"] != "" {
-		t.Fatal(got)
-	}
-	_, _, err = ExportMudlet(source(t, strings.Replace(manifest, `"platform":"mudlet"`, `"platform":"qmud"`, 1),
-		map[string]string{"main.lua": "x"}), MudletOptions{Loader: true})
-	refused(t, err, "does not target mudlet")
-
-	s := newSolo(t)
-	man := Manifest{ID: "waypointmu/healer", Version: "1.2.0", Title: "Healer"}
-	packed := must(WrapMpackage(b, "My Healer (1).mpackage", man, &s.everyday, s.cert, t0))
-	p := must(Open(packed))
-	if p.Manifest.Kind != "mpackage" || len(p.Files) != 1 || p.Files["My-Healer-1.mpackage"] == nil {
+	p := must(Open(must(Build(source(t, manifest, map[string]string{"healer.mpackage": "PK anything"}), BuildOptions{}))))
+	if p.Manifest.Entries[0].Lang != LangMpackage || string(p.Files["healer.mpackage"]) != "PK anything" {
 		t.Fatalf("%+v", p.Manifest)
 	}
-	if got := must(s.client(t0).Verify(p, nil)); got != Sole {
-		t.Fatal(got)
+	for _, kind := range []string{`"world","scope":"global"`, `"extension","scope":"world"`} {
+		e := CheckManifest([]byte(`{"format":1,"id":"a/b","version":"1.0.0","title":"t","targets":[{"platform":"mudlet","versions":"*"}],"kind":` + kind + `}`))
+		if len(e) == 0 {
+			t.Fatal("accepted", kind)
+		}
 	}
-	_, err = WrapMpackage([]byte("junk"), "x.mpackage", man, nil, nil, t0)
-	refused(t, err, "not a .mpackage")
 }
 
 func TestDocumentPacksAndAttributes(t *testing.T) {
 	b := newBench(t)
 	b.cfg.Accepts = []string{"*"}
 	b.reopen()
-	dir := source(t, `{"format":1,"id":"waypointmu/help","kind":"help","version":"1.0.0","title":"Help",
+	dir := source(t, `{"format":1,"id":"waypointmu/help","kind":"doc","version":"1.0.0","title":"Help",
 		"attributes":{"role":"manual","audience":["player"],"categories":["start"],"icon":"art/i.png","waypointmu-client":{"menu":"Help"}}}`,
 		map[string]string{"art/i.png": "p", "docs/packages.md": "---\ntitle: Packages\ntopics: [package manager, wpk]\nsection: Lua\norder: 70\n---\ntext\n",
 			"docs/other.md": "# Other things\n"})
@@ -145,7 +138,7 @@ func TestDocumentPacksAndAttributes(t *testing.T) {
 		}
 	}
 	b.add("main", b.repo("", 1, nil, false, packed), SourceConfig{})
-	for f, n := range map[Filter]int{{Role: "client-help"}: 1, {Role: "manual"}: 0, {Audience: "player", Category: "start"}: 1, {Role: "theme"}: 0, {Audience: "staff"}: 0, {Kind: "help"}: 1} {
+	for f, n := range map[Filter]int{{Role: "client-help"}: 1, {Role: "manual"}: 0, {Audience: "player", Category: "start"}: 1, {Role: "theme"}: 0, {Audience: "staff"}: 0, {Kind: "doc"}: 1} {
 		got, _, err := b.m.Find(ctx, f)
 		if err != nil || len(got) != n {
 			t.Errorf("%+v found %d, %v", f, len(got), err)
@@ -164,7 +157,7 @@ func TestOpenAsProject(t *testing.T) {
 	b := newBench(t)
 	files := map[string]string{"main.lua": "x", "README.md": "shipped on purpose", "src/helper.lua": "y",
 		".gmcpkgignore": "!/README*\n!/src/\n"}
-	orig := b.pack(t, source(t, `{"format":1,"id":"waypointmu/tool","kind":"package","version":"1.0.0","title":"t",
+	orig := b.pack(t, source(t, `{"format":1,"id":"waypointmu/tool","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"qmud","versions":"*"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`, files))
 	dir := filepath.Join(t.TempDir(), "project")
 	b.add("main", b.repo("", 1, nil, false, orig), SourceConfig{})

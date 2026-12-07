@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/waypointmu/gmcpkg"
@@ -24,14 +23,12 @@ const usage = `usage:
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
   gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] SRC     check a source folder, list what ships
   gmcpkg build   -dir SRC -out NAME.mudcpk                                  unsigned, for developer mode
-  gmcpkg mpackage -dir SRC [-out NAME.mpackage] [-loader]                  Mudlet's own format, from a source targeting mudlet
-  gmcpkg wrap    -id ns/name -pkg-version V [-title T] [-mudlet RANGE] [-key K [-cert C]] -out NAME.mudcpk FILE.mpackage
   gmcpkg --version
   gmcpkg open    -out DIR [-root R] FILE.mudcpk|FILE.wpkz        write it out as a source folder (installs nothing)
   gmcpkg open    -out DIR -data DATA -from SOURCE [-pkg-version RANGE] ID   the same, from a source or repository
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
-  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] FILE.mudcpk...
+  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] [-rotation rotation.json] FILE.mudcpk...
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
 
@@ -126,10 +123,7 @@ func run(args []string) error {
 		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
 		asJSON   = f.Bool("json", false, "machine-readable output")
-		loader   = f.Bool("loader", false, "write a loader script when there is no Mudlet XML")
 		pkgVer   = f.String("pkg-version", "", "package version")
-		title    = f.String("title", "", "package title")
-		mudlet   = f.String("mudlet", "*", "Mudlet versions")
 		data     = f.String("data", os.Getenv("GMCPKG_DATA"), "data folder, for opening from a source")
 		fromSrc  = f.String("from", "", "source name or repository location")
 	)
@@ -152,7 +146,7 @@ func run(args []string) error {
 		}
 		return objs, nil
 	}
-	if *out == "" && cmd != "verify" && cmd != "check" && cmd != "mpackage" {
+	if *out == "" && cmd != "verify" && cmd != "check" {
 		return errors.New("-out is required")
 	}
 	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore}
@@ -264,47 +258,6 @@ func run(args []string) error {
 			return fmt.Errorf("%d problem(s)", len(r.Errors))
 		}
 		return nil
-	case "mpackage":
-		name, b, err := gmcpkg.ExportMudlet(*dir, gmcpkg.MudletOptions{BuildOptions: opts, Loader: *loader})
-		if err != nil {
-			return err
-		}
-		if *out == "" {
-			*out = name + ".mpackage"
-		}
-		return os.WriteFile(*out, b, 0o644)
-	case "wrap":
-		if f.NArg() != 1 {
-			return errors.New(usage)
-		}
-		b, err := os.ReadFile(f.Arg(0))
-		if err != nil {
-			return err
-		}
-		if *title == "" {
-			*title = strings.TrimSuffix(filepath.Base(f.Arg(0)), filepath.Ext(f.Arg(0)))
-		}
-		man := gmcpkg.Manifest{ID: *id, Version: *pkgVer, Title: *title,
-			Targets: []gmcpkg.Target{{Platform: "mudlet", Versions: *mudlet, Sandbox: "none"}}}
-		var signer *gmcpkg.Key
-		var cert gmcpkg.Object
-		if *keyPath != "" {
-			k, err := key()
-			if err != nil {
-				return err
-			}
-			signer = &k
-		}
-		if *certPath != "" {
-			if cert, err = readObject(*certPath); err != nil {
-				return err
-			}
-		}
-		packed, err := gmcpkg.WrapMpackage(b, f.Arg(0), man, signer, cert, now)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(*out, packed, 0o644)
 	case "open":
 		if f.NArg() != 1 {
 			return errors.New(usage)
@@ -402,6 +355,11 @@ func run(args []string) error {
 				return err
 			}
 			o.Revocations = append(o.Revocations, r)
+		}
+		if *rotation != "" {
+			if o.Rotation, err = readObject(*rotation); err != nil {
+				return err
+			}
 		}
 		var archives [][]byte
 		for _, p := range f.Args() {

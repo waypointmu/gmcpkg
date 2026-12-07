@@ -223,8 +223,13 @@ func (r *resolver) library(n Need, lang string, from *Source, trail []string) (L
 			if s.items[id].Kind != "library" {
 				continue
 			}
-			// A listing does not say what a library provides, so releases are read newest
-			// first, stopping at an item that does not provide the name at all.
+			// The index says what the latest release provides, so a library that does not
+			// provide the name is not downloaded. A repository that does not say has its
+			// releases read newest first, stopping at an item that does not provide the name.
+			if p := s.items[id].Provides; len(p) > 0 &&
+				!slices.ContainsFunc(p, func(p Provide) bool { return p.ID == n.ID && p.Lang == lang }) {
+				continue
+			}
 			for _, rel := range r.releases(s, id, "") {
 				step, err := r.c.fetch(s, id, rel)
 				if err != nil {

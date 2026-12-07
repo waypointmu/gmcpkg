@@ -39,6 +39,11 @@ func rotated(p *Package, revs Revocations, oldID, newID string, now time.Time) (
 	if !ok {
 		return false, nil
 	}
+	return handOver(rec, revs, oldID, newID, now)
+}
+
+// handOver checks one rotation record, from a package or a repository.
+func handOver(rec Object, revs Revocations, oldID, newID string, now time.Time) (bool, error) {
 	public, _ := rec["public_key"].(string)
 	_, id, err := ParsePublic(public)
 	if err != nil {

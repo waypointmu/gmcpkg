@@ -3,7 +3,7 @@
 Go library and command-line tool for the Generic Mud Client Package Standard (spec: `gmcpkg-std`).
 
 - **Publishing:** keys, root and sole-signer certificates, revocations, key rotation, checking a source folder, building
-  and signing `.mudcpk` (and `.wpkz`), static repositories, Mudlet `.mpackage` export.
+  and signing `.mudcpk` (and `.wpkz`), static repositories.
 - **Host side:** a `Manager` that installs, updates, rolls back and removes packages under one data folder, with
   repositories over HTTPS or a folder, game-offered packages, opened files, settings, permissions and storage. A host
   supplies policy (`Config`) and the interface.
@@ -11,8 +11,10 @@ Go library and command-line tool for the Generic Mud Client Package Standard (sp
 
 A host's package manager offers only what fits that installation (`Config.Accepts`, targets, features, capabilities,
 languages). An authoring tool can also open any package as a project (`Manager.OpenProject`, `gmcpkg open`), which
-installs nothing. For Mudlet, `gmcpkg mpackage` exports a source folder as `.mpackage` and `gmcpkg wrap` carries an
-existing one in a `.mudcpk`.
+installs nothing.
+
+A Mudlet package file travels in a `.mudcpk` like any other file, under an entry of `lang` `mpackage` with a `mudlet`
+target; the host decides what to do with it. This module neither makes nor edits `.mpackage` files.
 
 Parity with WaypointMU's current package system is tracked in [docs/parity.md](docs/parity.md).
 

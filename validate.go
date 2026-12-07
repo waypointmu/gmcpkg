@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,14 +39,8 @@ func (e *FieldErrors) add(field, format string, args ...any) {
 	*e = append(*e, FieldError{field, fmt.Sprintf(format, args...)})
 }
 
-// Lengths the schemas set and rules.json does not carry, in characters.
-const (
-	maxTitle       = 120
-	maxReason      = 300
-	maxDescription = 2000
-)
-
 var (
+	sha256Re     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	publicKeyRe  = regexp.MustCompile(`^ed25519:[A-Za-z0-9+/_-]+={0,2}$`)
 	libNameRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	platformIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -92,11 +87,11 @@ func (m Manifest) problems() FieldErrors {
 	if !known {
 		e.add("kind", "unknown kind %q", m.Kind)
 	}
-	if n := chars(m.Title); n < 1 || n > maxTitle {
-		e.add("title", "a title of 1 to %d characters is required", maxTitle)
+	if n := chars(m.Title); n < 1 || n > rules.Limits.Title {
+		e.add("title", "a title of 1 to %d characters is required", rules.Limits.Title)
 	}
-	if chars(m.Description) > maxDescription {
-		e.add("description", "over %d characters", maxDescription)
+	if chars(m.Description) > rules.Limits.Description {
+		e.add("description", "over %d characters", rules.Limits.Description)
 	}
 	if slices.ContainsFunc(m.Scopes, func(s string) bool { return s != "world" && s != "global" }) || !unique(m.Scopes) ||
 		m.Scope != "" && m.Scope != "world" && m.Scope != "global" {
@@ -115,7 +110,9 @@ func (m Manifest) problems() FieldErrors {
 		if kind.Provides != (len(m.Provides) > 0) {
 			e.add("provides", "provides is for libraries, and every library has it")
 		}
-		if kind.Scope != "" && !m.Allows(kind.Scope) {
+		if want := rules.KindScope[m.Kind]; want != "" && !m.Allows(want) {
+			e.add("scope", "a %s has scope %s", m.Kind, want)
+		} else if want == "" && kind.Scope != "" && !m.Allows(kind.Scope) {
 			e.add("scope", "a %s has scope %s", m.Kind, kind.Scope)
 		}
 	}
@@ -154,8 +151,8 @@ func (m Manifest) problems() FieldErrors {
 		if !ok {
 			e.add(at+".name", "bad permission %q", p.Name)
 		}
-		if n := chars(p.Reason); n < 1 || n > maxReason {
-			e.add(at+".reason", "bad permission %q: a reason of 1 to %d characters is required", p.Name, maxReason)
+		if n := chars(p.Reason); n < 1 || n > rules.Limits.Reason {
+			e.add(at+".reason", "bad permission %q: a reason of 1 to %d characters is required", p.Name, rules.Limits.Reason)
 		}
 		if rule.GlobalOnly && !m.Allows("global") {
 			e.add(at+".name", "a world package may not ask for %s", p.Name)
@@ -178,6 +175,9 @@ func (m Manifest) problems() FieldErrors {
 		// A language that cannot be confined to a world is for client extensions only.
 		if slices.Contains(rules.ClientOnly, n.Lang) && (kind.Scope != "global" || m.Allows("world")) {
 			e.add(at+".lang", "a %s entry is only for a client extension with global scope", n.Lang)
+		}
+		if want := rules.LangTarget[n.Lang]; want != "" && !slices.ContainsFunc(m.Targets, func(t Target) bool { return t.Platform == want }) {
+			e.add(at+".lang", "a %s entry needs a %s target", n.Lang, want)
 		}
 		if !has(n.File) {
 			e.add(at+".file", "entry %s is not a file of the package", n.File)
@@ -258,6 +258,14 @@ func (m Manifest) problems() FieldErrors {
 	for name, p := range m.Profiles {
 		if !platformIDRe.MatchString(name) || !goodName(p.File) {
 			e.add("profiles."+name, "bad profile name or file")
+		}
+	}
+	for i, f := range m.Files {
+		if !goodName(f.Path) || !fs.ValidPath(f.Path) {
+			e.add(fmt.Sprintf("files[%d].path", i), "bad file name %q", f.Path)
+		}
+		if !sha256Re.MatchString(f.SHA) {
+			e.add(fmt.Sprintf("files[%d].sha256", i), "is 64 lower-case hexadecimal digits")
 		}
 	}
 	m.checkAttributes(&e, has)

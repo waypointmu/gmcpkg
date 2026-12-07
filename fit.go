@@ -32,6 +32,20 @@ func defaultAccepts(platform string) []string {
 	return out
 }
 
+// self is the host as targets see it.
+func (m *Manager) self() *Client {
+	return &Client{Platform: m.cfg.Platform, Version: m.cfg.Version, GMCPPlus: m.cfg.Capabilities[GMCPPlusCapability], Layers: m.cfg.Layers}
+}
+
+// cannotRun says why none of a listed item's code forms runs here (document 08, section 3B,
+// rule 2). Such a package is left out of lists; asked for by id or file, its data installs.
+func (m *Manager) cannotRun(languages []string) string {
+	if len(languages) == 0 || slices.ContainsFunc(languages, func(l string) bool { return slices.Contains(m.cfg.Languages, l) }) {
+		return ""
+	}
+	return "not_implemented: written in " + strings.Join(languages, ", ") + ", which this client does not run"
+}
+
 // accepts reports whether the host takes a kind, or that role of it.
 func (m *Manager) accepts(kind string, attributes map[string]any) bool {
 	role := RoleOf(kind, attributes)
@@ -79,8 +93,8 @@ func (m *Manager) listingFit(r *resolver, s *Source, it indexItem) (version, why
 	if why := m.notAccepted(it.Kind, it.Attributes); why != "" {
 		return "", why
 	}
-	if len(it.Languages) > 0 && !slices.ContainsFunc(it.Languages, func(l string) bool { return slices.Contains(m.cfg.Languages, l) }) {
-		return "", "written in " + strings.Join(it.Languages, ", ") + ", which this client does not run"
+	if why := m.cannotRun(it.Languages); why != "" {
+		return "", why
 	}
 	why = "no release is for this platform, version and features"
 	for _, rel := range r.releases(s, it.ID, "") {
@@ -96,7 +110,7 @@ func (m *Manager) listingFit(r *resolver, s *Source, it indexItem) (version, why
 // markUnfit sets Unfit on records this client has no use for: something installed by another
 // program sharing the folder, or before the host changed. A dependency follows what needs it.
 func (m *Manager) markUnfit(d *disk) {
-	r := &resolver{c: &Client{Platform: m.cfg.Platform, Version: m.cfg.Version, GMCPPlus: m.cfg.Capabilities[GMCPPlusCapability]}, features: m.cfg.Features}
+	r := &resolver{c: m.self(), features: m.cfg.Features}
 	own := map[string]string{}
 	for key, rec := range d.Installed {
 		switch {

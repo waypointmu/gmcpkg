@@ -59,7 +59,7 @@ func library(t *testing.T, id, version string) string {
 }
 
 func app(t *testing.T, id string) string {
-	return source(t, `{"format":1,"id":"`+id+`","kind":"package","version":"1.0.0","title":"Vitals",
+	return source(t, `{"format":1,"id":"`+id+`","kind":"world","version":"1.0.0","title":"Vitals",
 		"targets":[{"platform":"mudlet","versions":">=4.17"}],
 		"entries":[{"lang":"lua","file":"main.lua","priority":1,"libraries":[{"id":"cairn","version":"^1.0"}]}]}`,
 		map[string]string{"main.lua": "local c = require('cairn')\n"})

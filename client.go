@@ -53,7 +53,10 @@ type Client struct {
 	// GMCPPlus is the GMCP+ edition the host speaks, "" for none: "gnext" targets fit only
 	// then.
 	GMCPPlus string
-	sources  []*Source
+	// Layers are other platforms the host also runs, through a compatibility layer of its
+	// own: platform id to the version it stands in for (part III, section 7.6).
+	Layers  map[string]string
+	sources []*Source
 }
 
 // NewClient makes a client. chain is the verified root chain built into the host.
@@ -75,6 +78,9 @@ type Source struct {
 	repoID     string
 	items      map[string]indexItem
 	releases   map[string][]Release
+	// RotatedFrom is the key id the player had accepted, when the repository's own
+	// rotation record handed over from it to KeyID.
+	RotatedFrom string
 }
 
 // AddOptions is the player's choice for a repository.
@@ -143,7 +149,10 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			}
 			s.certified = true
 		} else if opt.Fingerprint != id {
-			return nil, fmt.Errorf("repository key %s is not the one you accepted", id)
+			if err := c.repoRotated(files, rm, opt.Fingerprint, id); err != nil {
+				return nil, err
+			}
+			s.RotatedFrom = opt.Fingerprint
 		}
 		expires, err := parseTime(rm.Expires)
 		if err != nil || c.Now().After(expires) {
@@ -156,6 +165,9 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			s.pin = "repo:" + rm.Repo.ID
 		}
 		sequence = s.pin + "|" + rm.Repo.ID
+		if s.RotatedFrom != "" {
+			c.repin(s.RotatedFrom, s.pin)
+		}
 		if rm.Sequence < c.State.Sequences[sequence] {
 			return nil, errors.New("repository is older than one already seen (rollback)")
 		}
@@ -217,6 +229,52 @@ func (c *Client) readRevocations(files fs.FS, rm repoManifest) error {
 		_ = c.State.Revocations.Add(c.Chain, o)
 	}
 	return nil
+}
+
+// repoRotated accepts a changed repository key only when the one the player accepted signed
+// the change (document 12, section 7).
+func (c *Client) repoRotated(files fs.FS, rm repoManifest, accepted, now string) error {
+	refused := fmt.Errorf("repository key %s is not the one you accepted", now)
+	if accepted == "" {
+		return refused
+	}
+	b, err := readBounded(files, "rotation.json", rules.Limits.Manifest)
+	if err != nil {
+		return refused
+	}
+	rec, err := Parse(b)
+	if err != nil {
+		return fmt.Errorf("rotation record: %w", err)
+	}
+	// A compromised old key cannot hand over; the revocations this repository carries are
+	// read first.
+	if err := c.readRevocations(files, rm); err != nil {
+		return err
+	}
+	handed, err := handOver(rec, c.State.Revocations, accepted, now, c.Now())
+	if err != nil {
+		return err
+	}
+	if !handed {
+		return refused
+	}
+	return nil
+}
+
+// repin moves what was remembered about a repository from its old key to its new one.
+func (c *Client) repin(from, to string) {
+	for k, v := range c.State.Sequences {
+		if rest, ok := strings.CutPrefix(k, from+"|"); ok {
+			c.State.Sequences[to+"|"+rest] = max(v, c.State.Sequences[to+"|"+rest])
+		}
+	}
+	for _, m := range []map[string]string{c.State.Releases, c.State.AuthorKeys} {
+		for k, v := range m {
+			if rest, ok := strings.CutPrefix(k, from+"|"); ok {
+				m[to+"|"+rest] = v
+			}
+		}
+	}
 }
 
 func paths(sig Object) []Object {
@@ -308,6 +366,9 @@ func (c *Client) isTarget(t Target) bool {
 		return true
 	case t.Platform == "gnext":
 		return c.Platform == "gnext" || c.GMCPPlus != "" && InRange(c.GMCPPlus, t.Versions)
+	}
+	if v, ok := c.Layers[t.Platform]; ok && InRange(v, t.Versions) {
+		return true
 	}
 	return t.Platform == c.Platform && InRange(c.Version, t.Versions)
 }

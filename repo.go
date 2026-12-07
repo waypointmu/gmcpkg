@@ -13,8 +13,8 @@ import (
 )
 
 // kindFolders is part VI, section 3.
-var kindFolders = map[string]string{"library": "libraries", "extension": "extensions", "package": "packages",
-	"mpackage": "mpackages", "skin": "skins", "help": "help", "reference": "reference", "guide": "guides"}
+var kindFolders = map[string]string{"world": "worlds", "extension": "extensions", "library": "libraries",
+	"doc": "docs", "skin": "skins"}
 
 // Release is one line of releases.json.
 type Release struct {
@@ -62,10 +62,12 @@ type indexItem struct {
 	Targets     []Target `json:"targets,omitempty"`
 
 	Attributes map[string]any `json:"attributes,omitempty"`
+	Provides   []Provide      `json:"provides,omitempty"` // a library's, so it is found by name
 }
 
 func header(m Manifest) indexItem {
-	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets, Attributes: m.Attributes}
+	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets, Attributes: m.Attributes,
+		Provides: m.Provides}
 	for _, e := range m.Entries {
 		h.Languages = append(h.Languages, e.Lang)
 	}
@@ -118,6 +120,9 @@ type RepoOptions struct {
 	Cert           Object   // nil for a self-hosted repository without a certificate
 	Roots          []Object // root chain, written to root/<n>.json
 	Revocations    []Object
+	// Rotation, from Rotate, hands a self-hosted repository over from its previous key to
+	// Signer. It is served as rotation.json beside repo.json (document 12, section 7).
+	Rotation Object
 	// TarZstd also posts a tar+zstd rendition (.wpkz) of each release that stays within the
 	// limits in that form.
 	TarZstd bool
@@ -240,6 +245,13 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 	rm.Scope.Namespaces, rm.Scope.Platforms = o.Namespaces, []string{}
 	mh, err := writeJSON(dir, "repo.json", rm)
 	if err != nil {
+		return err
+	}
+	if o.Rotation != nil {
+		if _, err := writeJSON(dir, "rotation.json", o.Rotation); err != nil {
+			return err
+		}
+	} else if err := os.Remove(filepath.Join(dir, "rotation.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	sig := Object{"scheme": "ed25519", "key_id": o.Signer.ID(), "public_key": o.Signer.Public(), "signed_at": stamp(o.Now), "repo_sha256": mh}

@@ -724,11 +724,11 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 	return gone, m.collect()
 }
 
-// Revert puts the previous version back after a new one failed, with the stored values the
-// package had before the update unless keepStorage. The failed release is not offered again.
+// Revert puts the previous version back after a new one failed, with the storage and data
+// files the package had before the update unless keepStorage. The failed release is not offered again.
 func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) {
 	var out Installed
-	var reverted []string
+	var reverted []Installed
 	err := m.update(func(d *disk) error {
 		r, err := d.find(world, id)
 		if err != nil {
@@ -793,7 +793,7 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 			rec.Failed = append(slices.Clone(cur.Failed), cur.Manifest)
 			rec.Previous = nil
 			d.Installed[key] = &rec
-			reverted = append(reverted, rec.ID)
+			reverted = append(reverted, rec)
 		}
 		for _, o := range d.Installed {
 			for i, l := range o.Requires {
@@ -810,8 +810,8 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 		return Installed{}, err
 	}
 	if !keepStorage {
-		for _, id := range reverted {
-			if err := m.restoreStorage(id); err != nil {
+		for _, r := range reverted {
+			if err := m.restoreData(r.World, r.ID); err != nil {
 				return out, err
 			}
 		}
@@ -888,6 +888,13 @@ func (m *Manager) RenameWorld(from, to string) error {
 				}
 			}
 		}
+		snapshots, _ := filepath.Glob(m.path("previous", "*", "*", worldDir(from)))
+		deeper, _ := filepath.Glob(m.path("previous", "*", "*", "*", worldDir(from)))
+		for _, dir := range append(deeper, snapshots...) {
+			if err := os.Rename(dir, filepath.Join(filepath.Dir(dir), worldDir(to))); err != nil {
+				return err
+			}
+		}
 		old := m.path("data", worldDir(from))
 		if _, err := os.Stat(old); err == nil {
 			return os.Rename(old, m.path("data", worldDir(to)))
@@ -925,6 +932,13 @@ func covers(have, want string) bool {
 	return ok && ok2 && strings.HasPrefix(suffix, ".") && len(host) > len(suffix) && strings.HasSuffix(host, suffix) && !strings.ContainsAny(host, ":/")
 }
 
+// impliedByGame reports whether a package a game delivered for itself needs no such
+// permission: the game already has the text and decides what a command does (part II,
+// section 3; rules.json game_package_implied_permissions).
+func impliedByGame(origin, kind, name string) bool {
+	return strings.HasPrefix(origin, "game:") && kind == "world" && slices.Contains(rules.GameImplied, name)
+}
+
 // Allowed reports whether a package may use a permission in a world: declared, in scope and
 // granted. A choice for the world wins over one for every world.
 func (m *Manager) Allowed(world, id, name string) (bool, error) {
@@ -935,6 +949,14 @@ func (m *Manager) Allowed(world, id, name string) (bool, error) {
 	r, err := d.find(world, id)
 	if err != nil {
 		return false, err
+	}
+	if r.World == world && impliedByGame(r.Origin, r.Kind, name) {
+		for _, where := range []string{world, everyWorld} {
+			if allow, ok := d.Grants[grantKey(where, id, r.Signer)][name]; ok {
+				return allow, nil // the player's own refusal still counts
+			}
+		}
+		return true, nil
 	}
 	for _, p := range r.Permissions {
 		if !covers(p.Name, name) {
@@ -1234,45 +1256,96 @@ func (s *Storage) Set(key string, value json.RawMessage) error {
 		if err != nil {
 			return err
 		}
-		if len(b) > maxMetadata {
+		if len(b) > rules.Limits.Storage {
 			return errors.New("the package's storage is full")
 		}
 		return writeFileAtomic(s.file(), b, 0o600)
 	})
 }
 
-func (m *Manager) storageFiles(id, name string) []string {
-	out, _ := filepath.Glob(m.path("data", "*", idDir(id), name))
+// dataDirs are the folders holding an id's data, one for each world that has some.
+func (m *Manager) dataDirs(id string) []string {
+	out, _ := filepath.Glob(m.path("data", "*", idDir(id)))
 	return out
 }
 
-// snapshotStorage remembers the stored values before an update. Callers hold the lock.
-func (m *Manager) snapshotStorage(id string) error {
-	for _, old := range m.storageFiles(id, "storage.previous.json") {
-		if err := os.Remove(old); err != nil {
-			return err
+// snapshotDir holds a record's data as it was before its last update, one folder per world.
+func (m *Manager) snapshotDir(world, id string) string {
+	return m.path("previous", idDir(id), worldDir(world))
+}
+
+// covered are the data folders a record's package writes: its world's, or for a shared
+// record every world's that has no record of its own.
+func (m *Manager) covered(d *disk, world, id string) []string {
+	if world != "" {
+		return []string{m.path("data", worldDir(world), idDir(id))}
+	}
+	own := map[string]bool{}
+	for _, r := range d.Installed {
+		if r.ID == id && r.World != "" {
+			own[worldDir(r.World)] = true
 		}
 	}
-	for _, f := range m.storageFiles(id, "storage.json") {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return err
-		}
-		if err := writeFileAtomic(filepath.Join(filepath.Dir(f), "storage.previous.json"), b, 0o600); err != nil {
+	return slices.DeleteFunc(m.dataDirs(id), func(dir string) bool {
+		return own[filepath.Base(filepath.Dir(filepath.Dir(dir)))]
+	})
+}
+
+// worldOf is the world folder of a data folder "data/<world>/<ns>/<name>".
+func worldOf(dir string) string { return filepath.Base(filepath.Dir(filepath.Dir(dir))) }
+
+// snapshotData remembers the data before an update. Callers hold the lock.
+func (m *Manager) snapshotData(d *disk, world, id string) error {
+	at := m.snapshotDir(world, id)
+	if err := os.RemoveAll(at); err != nil {
+		return err
+	}
+	// The folder exists even when there is no data yet: going back then removes what the new
+	// version made.
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		return err
+	}
+	for _, dir := range m.covered(d, world, id) {
+		if err := copyTree(dir, filepath.Join(at, worldOf(dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
 	return nil
 }
 
-func (m *Manager) restoreStorage(id string) error {
+// restoreData puts the data back as snapshotData found it.
+func (m *Manager) restoreData(world, id string) error {
 	return m.locked(func() error {
-		for _, f := range m.storageFiles(id, "storage.previous.json") {
-			if err := os.Rename(f, filepath.Join(filepath.Dir(f), "storage.json")); err != nil {
+		d, err := m.load()
+		if err != nil {
+			return err
+		}
+		at := m.snapshotDir(world, id)
+		kept, err := os.ReadDir(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, dir := range m.covered(d, world, id) {
+			if err := os.RemoveAll(dir); err != nil {
 				return err
 			}
 		}
-		return nil
+		for _, w := range kept {
+			dir := m.path("data", w.Name(), idDir(id))
+			if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			if err := os.Rename(filepath.Join(at, w.Name()), dir); err != nil {
+				return err
+			}
+		}
+		return os.RemoveAll(at)
 	})
 }
 
@@ -1292,7 +1365,7 @@ func (m *Manager) removeData(d *disk, gone Installed) error {
 		others = others || r.ID == gone.ID
 	}
 	if !others {
-		for _, dir := range m.storageFiles(gone.ID, "") {
+		for _, dir := range append(m.dataDirs(gone.ID), m.path("previous", idDir(gone.ID))) {
 			if err := os.RemoveAll(dir); err != nil {
 				return err
 			}

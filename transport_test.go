@@ -33,7 +33,7 @@ func TestRepositoryOverHTTPS(t *testing.T) {
 		case strings.HasPrefix(r.URL.Path, "/away/"):
 			http.Redirect(w, r, "https://elsewhere.invalid/", http.StatusFound)
 		case strings.HasPrefix(r.URL.Path, "/huge/"):
-			io.CopyN(w, zeros{}, maxMetadata+1)
+			io.CopyN(w, zeros{}, int64(maxMetadata)+1)
 		default:
 			http.StripPrefix("/repo", files).ServeHTTP(w, r)
 		}

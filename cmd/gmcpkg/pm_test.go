@@ -24,7 +24,7 @@ func TestCommandLine(t *testing.T) {
 	}
 	os.MkdirAll(at("src"), 0o755)
 	os.WriteFile(at("src/main.lua"), []byte("return {}\n"), 0o644)
-	os.WriteFile(at("src/manifest.json"), []byte(`{"format":1,"id":"me/hud","kind":"package","version":"1.0.0","title":"HUD",
+	os.WriteFile(at("src/manifest.json"), []byte(`{"format":1,"id":"me/hud","kind":"world","version":"1.0.0","title":"HUD",
 		"targets":[{"platform":"waypointmu-engine","versions":"*"}],"permissions":[{"name":"notify","reason":"Alerts"}],
 		"entries":[{"lang":"lua","file":"main.lua","priority":1}],"settings":[{"key":"size","type":"int","max":9}]}`), 0o644)
 	ok("keygen", "-out", at("root.key"))

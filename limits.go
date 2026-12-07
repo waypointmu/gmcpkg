@@ -12,9 +12,8 @@ type Limits struct {
 	Script   int `json:"script,omitempty"`
 }
 
-// maxMetadata bounds repository files and a package's key-value store. The standard sets no
-// limit for either.
-const maxMetadata = 16 << 20
+// maxMetadata bounds a repository file (rules.json limits.repository_metadata).
+var maxMetadata = rules.Limits.RepositoryMetadata
 
 // check applies the limits to a manifest. archive is the container's size, 0 if unknown.
 func (l Limits) check(archive int, m Manifest) error {

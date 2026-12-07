@@ -297,7 +297,7 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 			r.skip[h] = true
 		}
 		// Only an update this client would take is offered.
-		if !rec.Explicit || m.accepts(rec.Kind, rec.Attributes) {
+		if it := src.items[rec.ID]; (!rec.Explicit || m.accepts(rec.Kind, rec.Attributes)) && m.cannotRun(it.Languages) == "" {
 			for _, rel := range r.releases(src, rec.ID, "") {
 				if newer(rel.Version, rec.Version) && m.unobtainable(r, rel.Requires) == "" {
 					u.To = rel.Version
@@ -632,7 +632,10 @@ func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
 		return false
 	}
 	enforced := false
-	host := &Client{Platform: m.cfg.Platform, Version: m.cfg.Version, GMCPPlus: m.cfg.Capabilities[GMCPPlusCapability]}
+	if lang == LangMpackage {
+		return false // another client's own installer runs it
+	}
+	host := m.self()
 	for _, t := range man.Targets {
 		if host.isTarget(t) {
 			if t.Sandbox == "none" {
@@ -722,9 +725,8 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 			p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%s moves away from source %s", man.ID, rec.Source))
 		}
 	}
-	rule := rules.Kinds[man.Kind]
-	// Code is a chosen entry, a library's modules, or another host's package.
-	c.HasCode = it.entry != nil || len(man.Provides) > 0 || rule.Permissions && !rule.Entries
+	// Code is a chosen entry or a library's modules.
+	c.HasCode = it.entry != nil || len(man.Provides) > 0
 	switch {
 	case it.entry != nil:
 		c.Language = it.entry.Lang
@@ -747,7 +749,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", man.ID, err)
 		}
-		if !mine || globalOnly && !clientWide {
+		if !mine || globalOnly && !clientWide || impliedByGame(it.origin, man.Kind, perm.Name) {
 			continue
 		}
 		c.Permissions = append(c.Permissions, PermissionAsk{perm.Name, perm.Reason, d.Grants[grantKey(grantWhere(world), man.ID, c.Signer)][perm.Name]})
@@ -1048,7 +1050,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 					prev := *old
 					prev.Previous = nil
 					rec.Previous = &prev
-					if err := m.snapshotStorage(c.ID); err != nil {
+					if err := m.snapshotData(d, c.World, c.ID); err != nil {
 						return err
 					}
 				}

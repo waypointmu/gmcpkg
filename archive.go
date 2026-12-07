@@ -56,6 +56,12 @@ var rules = func() (r struct {
 		SettingChoices int `json:"setting_choices"`
 		SettingString  int `json:"setting_string"`
 		Attributes     int `json:"attributes"`
+
+		Title              int `json:"title"`
+		Reason             int `json:"reason"`
+		Description        int `json:"description"`
+		RepositoryMetadata int `json:"repository_metadata"`
+		Storage            int `json:"storage"`
 	} `json:"limits"`
 	KnownLanguages []string            `json:"known_languages"`
 	ClientOnly     []string            `json:"client_only_languages"`
@@ -69,6 +75,9 @@ var rules = func() (r struct {
 	Members      []string            `json:"manifest_members"`
 	Kinds        map[string]kindRule `json:"kinds"`
 	Permissions  []permissionRule    `json:"permissions"`
+	GameImplied  []string            `json:"game_package_implied_permissions"`
+	KindScope    map[string]string   `json:"kind_scope_includes"`      // kind -> a scope it must have
+	LangTarget   map[string]string   `json:"language_requires_target"` // entry lang -> platform
 }) {
 	if err := json.Unmarshal(rulesJSON, &r); err != nil {
 		panic("rules.json: " + err.Error())
@@ -77,7 +86,6 @@ var rules = func() (r struct {
 }()
 
 var (
-	regexpUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 	nameRe       = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	langRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,31}$`)
 	idRe         = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -287,10 +295,15 @@ func (m Manifest) Allows(scope string) bool {
 	return scope == "world"
 }
 
-// isScript goes by the extension of the languages the standard names.
+// LangMpackage is the code form of a Mudlet package file, which Mudlet's own installer runs
+// (part III, section 5).
+const LangMpackage = "mpackage"
+
+// isScript goes by the extension of the languages the standard names. A Mudlet package file
+// is a container, not a script module, so the script limit does not apply to it.
 func isScript(p string) bool {
 	p = strings.ToLower(p)
-	return slices.ContainsFunc(rules.KnownLanguages, func(l string) bool { return strings.HasSuffix(p, "."+l) })
+	return slices.ContainsFunc(rules.KnownLanguages, func(l string) bool { return l != LangMpackage && strings.HasSuffix(p, "."+l) })
 }
 
 func goodName(n string) bool {

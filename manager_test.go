@@ -40,7 +40,7 @@ func (p pkgSpec) app(t *testing.T) string {
 	for k, v := range p.files {
 		files[k] = v
 	}
-	return source(t, `{"format":1,"id":"`+p.id+`","kind":"package","version":"`+p.version+`","title":"Vitals",
+	return source(t, `{"format":1,"id":"`+p.id+`","kind":"world","version":"`+p.version+`","title":"Vitals",
 		"targets":[{"platform":"mudlet","versions":">=4.17","sandbox":"enforced"}],
 		"entries":[{"lang":"lua","file":"main.lua","priority":1`+libs+`}]`+p.extra+`}`, files)
 }
@@ -596,7 +596,7 @@ func TestLinkedFolderNeedsDeveloperMode(t *testing.T) {
 
 func TestKindRules(t *testing.T) {
 	s := newSolo(t)
-	tf := `{"format":1,"id":"waypointmu/t","kind":"package","version":"1.0.0","title":"t",
+	tf := `{"format":1,"id":"waypointmu/t","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"any","versions":"*"}],"entries":[{"lang":"tf","file":"a.tf","priority":1}]}`
 	_, err := Pack(source(t, tf, map[string]string{"a.tf": "/echo\n"}), s.everyday, s.cert, t0)
 	refused(t, err, "client extension")
@@ -623,10 +623,6 @@ func TestSpecManifestFixtures(t *testing.T) {
 		t.Skip("spec checkout not beside this repository")
 	}
 	for _, f := range files {
-		// This fixture gives an mpackage entries, which rules.json and part III forbid.
-		if filepath.Base(f) == "manifest.mudlet-only.json" {
-			continue
-		}
 		o := must(Parse(must(os.ReadFile(f))))
 		var m Manifest
 		if err := decode(o, &m); err != nil {
@@ -638,12 +634,10 @@ func TestSpecManifestFixtures(t *testing.T) {
 			t.Errorf("%s: %v", filepath.Base(f), err)
 		}
 	}
-	bad, _ := filepath.Glob("../gmcpkg-std/tests/invalid/manifest.setting*.json")
+	bad, _ := filepath.Glob("../gmcpkg-std/tests/invalid/manifest.*.json")
 	for _, f := range bad {
 		o := must(Parse(must(os.ReadFile(f))))
-		var m Manifest
-		_, cerr := Canonical(o)
-		if err := decode(o, &m); err == nil && m.validate() == nil && cerr == nil {
+		if _, e := checkObject(o); len(e) == 0 {
 			t.Errorf("%s accepted", filepath.Base(f))
 		}
 	}
@@ -726,7 +720,7 @@ func TestReferencePacksSideBySide(t *testing.T) {
 	b.cfg.Platform, b.cfg.Languages = "studio", nil
 	b.reopen()
 	pack := func(version string) []byte {
-		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/mudlet-api","kind":"reference","version":"`+version+`","title":"API"}`,
+		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/mudlet-api","kind":"doc","version":"`+version+`","title":"API","attributes":{"role":"api-reference"}}`,
 			map[string]string{"reference.json": `{"format":1,"v":"` + version + `"}`}))
 	}
 	const id = "waypointmu/mudlet-api"
@@ -792,7 +786,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 	b := newBench(t)
 	build := func(id, kind, targets, extra string) []byte {
 		entries := `,"entries":[{"lang":"lua","file":"main.lua","priority":1}]`
-		if kind != "package" {
+		if kind != "world" {
 			entries = ""
 		}
 		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/`+id+`","kind":"`+kind+`","version":"1.0.0","title":"`+id+`"`+targets+entries+extra+`}`,
@@ -801,11 +795,11 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 	here := `,"targets":[{"platform":"mudlet","versions":">=4.17"}]`
 	gmcp := `,"targets":[{"platform":"gnext","versions":"1"}]`
 	all := [][]byte{
-		build("plain", "package", here, ""),
-		build("gmcp", "package", gmcp, ""),
-		build("elsewhere", "package", `,"targets":[{"platform":"qmud","versions":"*"}]`, ""),
+		build("plain", "world", here, ""),
+		build("gmcp", "world", gmcp, ""),
+		build("elsewhere", "world", `,"targets":[{"platform":"qmud","versions":"*"}]`, ""),
 		build("skin", "skin", "", ""),
-		build("newer", "package", here, `,"requires":[{"capability":"api:future","version":"*"}]`),
+		build("newer", "world", here, `,"requires":[{"capability":"api:future","version":"*"}]`),
 	}
 	b.add("main", b.repo("", 1, nil, false, all...), SourceConfig{})
 	found := func(f Filter) string {
@@ -856,7 +850,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 	}
 	b.cfg.Platform, b.cfg.Accepts = "unheard-of", nil
 	b.reopen()
-	if got := strings.Join(b.m.cfg.Accepts, " "); got != "guide help reference skin" {
+	if got := strings.Join(b.m.cfg.Accepts, " "); got != "doc skin" {
 		t.Fatal(got)
 	}
 }

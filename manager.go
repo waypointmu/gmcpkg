@@ -1,0 +1,641 @@
+package gmcpkg
+
+// The host-side manager. A host supplies its policy (Config) and its interface; the manager
+// keeps everything else under one data folder:
+//
+//	state.json                    sources, trust choices, pins, revocations, installed records
+//	store/<ns>/<name>/<release>/  each installed release: package archive and files/
+//	data/<world>/<ns>/<name>/     the package's own storage
+//	settings/<ns>/<name>.json     the player's setting values
+//	cache/                        downloads, by origin and hash
+//
+// Every change is made under a file lock and state.json is replaced atomically, so several
+// processes may share a folder. Methods that read sources may block on the network.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config is what a host is and allows.
+type Config struct {
+	Dir          string   // the data folder
+	Roots        []Object // the root chain built into the host, oldest first; may be empty
+	Platform     string   // for example "waypointmu-engine"
+	Version      string
+	Languages    []string          // the script languages the host runs
+	Features     []string          // feature tokens the host has
+	Capabilities map[string]string // capability -> version, for example "api:mudlet": "4.17"
+	ABI          map[string]int    // host interfaces libraries may bind to
+	Contained    []string          // languages the host runs in a sandbox
+	// Permissions are the host's own "<platform>/<name>" permissions, with whether each needs
+	// client-wide use. A name ending in ":" takes a value.
+	Permissions map[string]bool
+	HTTP        HTTPOptions
+	Limits      Limits // lower than the standard's, for a host that cannot take large packages
+	CacheLimit  int64  // bytes; 0 is 256 MiB
+	Now         func() time.Time
+}
+
+// Manager installs and runs the bookkeeping of packages under one data folder.
+type Manager struct {
+	cfg   Config
+	cache *Cache
+}
+
+// OpenManager prepares a data folder.
+func OpenManager(cfg Config) (*Manager, error) {
+	if cfg.Dir == "" || cfg.Platform == "" || cfg.Version == "" {
+		return nil, errors.New("a data folder, platform and version are required")
+	}
+	dir, err := filepath.Abs(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Dir = dir
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.CacheLimit == 0 {
+		cfg.CacheLimit = 256 << 20
+	}
+	if cfg.Features == nil {
+		cfg.Features = []string{}
+	}
+	if cfg.Capabilities == nil {
+		cfg.Capabilities = map[string]string{}
+	}
+	if cfg.ABI == nil {
+		cfg.ABI = map[string]int{}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	m := &Manager{cfg: cfg, cache: &Cache{filepath.Join(dir, "cache")}}
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.chain(d); err != nil {
+		return nil, fmt.Errorf("root chain: %w", err)
+	}
+	return m, nil
+}
+
+// SourceConfig is a repository the player (or the host) added. Order is priority.
+type SourceConfig struct {
+	Name        string   `json:"name"`
+	Location    string   `json:"location"` // an https address or an absolute folder
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	TrustCode   bool     `json:"trust_code,omitempty"`
+	Unverified  bool     `json:"unverified,omitempty"` // developer mode
+	Disabled    bool     `json:"disabled,omitempty"`
+	Only        []string `json:"only,omitempty"` // restrict to these ids or ns/*
+}
+
+// SourceInfo is what a host shows about a repository.
+type SourceInfo struct {
+	SourceConfig
+	RepoID     string   `json:"repo_id,omitempty"`
+	Namespaces []string `json:"namespaces,omitempty"`
+	KeyID      string   `json:"key_id,omitempty"`
+	Certified  bool     `json:"certified"`
+	Items      int      `json:"items"`
+	Error      string   `json:"error,omitempty"`
+}
+
+type disk struct {
+	Format    int                        `json:"format"`
+	Client    State                      `json:"client"`
+	Roots     []Object                   `json:"roots,omitempty"` // later versions accepted from sources
+	Sources   []SourceConfig             `json:"sources,omitempty"`
+	Games     map[string]bool            `json:"games,omitempty"` // origin -> trusted
+	Files     map[string]string          `json:"files,omitempty"` // id -> author key trusted for opened files
+	Developer bool                       `json:"developer,omitempty"`
+	Installed map[string]*Installed      `json:"installed,omitempty"`
+	Grants    map[string]map[string]bool `json:"grants,omitempty"` // where|id|key -> permission -> allowed
+	Host      map[string]json.RawMessage `json:"host,omitempty"`
+}
+
+func (d *disk) init() {
+	d.Format = 1
+	if d.Client.Sequences == nil {
+		d.Client.Sequences = map[string]int{}
+	}
+	if d.Client.Releases == nil {
+		d.Client.Releases = map[string]string{}
+	}
+	if d.Client.AuthorKeys == nil {
+		d.Client.AuthorKeys = map[string]string{}
+	}
+	if d.Client.Revocations == nil {
+		d.Client.Revocations = Revocations{}
+	}
+	if d.Games == nil {
+		d.Games = map[string]bool{}
+	}
+	if d.Files == nil {
+		d.Files = map[string]string{}
+	}
+	if d.Installed == nil {
+		d.Installed = map[string]*Installed{}
+	}
+	if d.Grants == nil {
+		d.Grants = map[string]map[string]bool{}
+	}
+	if d.Host == nil {
+		d.Host = map[string]json.RawMessage{}
+	}
+}
+
+func (m *Manager) path(parts ...string) string {
+	return filepath.Join(append([]string{m.cfg.Dir}, parts...)...)
+}
+
+func (m *Manager) load() (*disk, error) {
+	d := &disk{}
+	b, err := os.ReadFile(m.path("state.json"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		// Damaged state is never replaced with an empty one: pins and revocations would go.
+		if err := json.Unmarshal(b, d); err != nil {
+			return nil, fmt.Errorf("state.json is damaged: %w", err)
+		}
+		if d.Format != 1 {
+			return nil, fmt.Errorf("state.json has unknown format %d", d.Format)
+		}
+	}
+	d.init()
+	return d, nil
+}
+
+func (m *Manager) locked(fn func() error) error {
+	f, err := os.OpenFile(m.path("lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := lockFile(f); err != nil {
+		return fmt.Errorf("lock: %w", err)
+	}
+	defer unlockFile(f)
+	return fn()
+}
+
+// update changes the state. If fn fails nothing is written.
+func (m *Manager) update(fn func(*disk) error) error {
+	return m.locked(func() error {
+		d, err := m.load()
+		if err != nil {
+			return err
+		}
+		if err := fn(d); err != nil {
+			return err
+		}
+		return m.save(d)
+	})
+}
+
+func (m *Manager) save(d *disk) error {
+	b, err := json.MarshalIndent(d, "", " ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(m.path("state.json"), b, 0o600)
+}
+
+func (m *Manager) chain(d *disk) (*Chain, error) {
+	if len(m.cfg.Roots) == 0 {
+		return nil, nil
+	}
+	c, err := VerifyChain(m.cfg.Roots[0], m.cfg.Roots[1:]...)
+	if err != nil {
+		return nil, err
+	}
+	// Accepted versions the host has not yet built in; those it has are skipped.
+	all := slices.Clone(m.cfg.Roots)
+	for _, o := range d.Roots {
+		var r Root
+		if err := decode(o, &r); err != nil {
+			return nil, err
+		}
+		if r.Version == c.latest.Version+1 {
+			all = append(all, o)
+			if c, err = VerifyChain(all[0], all[1:]...); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return c, nil
+}
+
+func cloneState(s State) State {
+	return State{maps.Clone(s.Sequences), maps.Clone(s.Releases), maps.Clone(s.AuthorKeys), maps.Clone(s.Revocations)}
+}
+
+// mergeState folds what an operation learned into the state as it is now.
+func mergeState(now *State, before, after State) {
+	for k, v := range after.Sequences {
+		now.Sequences[k] = max(now.Sequences[k], v)
+	}
+	for _, m := range []struct{ now, before, after map[string]string }{
+		{now.Releases, before.Releases, after.Releases}, {now.AuthorKeys, before.AuthorKeys, after.AuthorKeys}} {
+		for k, v := range m.after {
+			if v != m.before[k] && m.now[k] == m.before[k] {
+				m.now[k] = v
+			}
+		}
+	}
+	for k, v := range after.Revocations {
+		if old, ok := now.Revocations[k]; !ok || v.Reason == "compromised" || v.Effective < old.Effective {
+			now.Revocations[k] = v
+		}
+	}
+}
+
+// session is one operation's view: a client with the sources added, working on a copy of the
+// state.
+type session struct {
+	d        *disk
+	c        *Client
+	before   State
+	roots    []Object
+	sources  map[string]*Source // by configured name
+	warnings []string
+}
+
+func (m *Manager) files(ctx context.Context, location string) (fs.FS, error) {
+	if strings.Contains(location, "://") {
+		return HTTPRepo(ctx, location, m.cfg.HTTP)
+	}
+	if !filepath.IsAbs(location) {
+		return nil, errors.New("a source is an https address or an absolute folder")
+	}
+	return os.DirFS(location), nil
+}
+
+func (m *Manager) newClient(d *disk) (*Client, error) {
+	chain, err := m.chain(d)
+	if err != nil {
+		return nil, err
+	}
+	c := NewClient(chain, m.cfg.Platform, m.cfg.Version)
+	c.State, c.Developer, c.Now = cloneState(d.Client), d.Developer, m.cfg.Now
+	c.Cache, c.Alternates, c.Limits = m.cache, true, m.cfg.Limits
+	return c, nil
+}
+
+func (m *Manager) addTo(ctx context.Context, s *session, cfg SourceConfig) (*Source, error) {
+	files, err := m.files(ctx, cfg.Location)
+	if err != nil {
+		return nil, err
+	}
+	// Newer root versions travel with a repository and are walked one at a time.
+	for s.c.Chain != nil {
+		b, err := readBounded(files, "root/"+strconv.Itoa(s.c.Chain.latest.Version+1)+".json", rules.Limits.Manifest)
+		if err != nil {
+			break
+		}
+		o, err := Parse(b)
+		if err != nil {
+			break
+		}
+		next, err := m.chain(&disk{Roots: append(slices.Clone(s.roots), o)})
+		if err != nil || next.latest.Version != s.c.Chain.latest.Version+1 {
+			break
+		}
+		s.c.Chain, s.roots = next, append(s.roots, o)
+	}
+	src, err := s.c.AddRepo(cfg.Name, files, AddOptions{Fingerprint: cfg.Fingerprint, TrustCode: cfg.TrustCode, Unverified: cfg.Unverified})
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.Only) > 0 {
+		for id := range src.items {
+			if !inScope(cfg.Only, id) {
+				delete(src.items, id)
+				delete(src.releases, id)
+			}
+		}
+	}
+	return src, nil
+}
+
+// session reads the enabled sources. One that fails is a warning and takes no part.
+func (m *Manager) session(ctx context.Context) (*session, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	c, err := m.newClient(d)
+	if err != nil {
+		return nil, err
+	}
+	s := &session{d: d, c: c, before: cloneState(d.Client), roots: slices.Clone(d.Roots), sources: map[string]*Source{}}
+	if c.Chain != nil && c.Chain.latest.RevURL != "" {
+		if err := m.fetchRevocations(ctx, c); err != nil {
+			s.warnings = append(s.warnings, "revocation list: "+err.Error())
+		}
+	}
+	for _, cfg := range d.Sources {
+		if cfg.Disabled {
+			continue
+		}
+		src, err := m.addTo(ctx, s, cfg)
+		if err != nil {
+			s.warnings = append(s.warnings, "source "+cfg.Name+": "+err.Error())
+			continue
+		}
+		s.sources[cfg.Name] = src
+	}
+	return s, ctx.Err()
+}
+
+func (m *Manager) fetchRevocations(ctx context.Context, c *Client) error {
+	b, err := fetchURL(ctx, m.cfg.HTTP, c.Chain.latest.RevURL, maxMetadata)
+	if err != nil {
+		return err
+	}
+	o, err := Parse(b)
+	if err != nil {
+		return err
+	}
+	list, _ := o["entries"].([]any)
+	for _, e := range list {
+		if entry, ok := e.(Object); ok {
+			_ = c.State.Revocations.Add(c.Chain, entry) // unverifiable entries are ignored
+		}
+	}
+	return nil
+}
+
+// keep records what a session learned: sequences, pins, revocations and root versions.
+func (m *Manager) keep(s *session) error {
+	return m.update(func(d *disk) error {
+		mergeState(&d.Client, s.before, s.c.State)
+		if len(s.roots) > len(d.Roots) {
+			d.Roots = s.roots
+		}
+		return nil
+	})
+}
+
+func info(cfg SourceConfig, src *Source) SourceInfo {
+	return SourceInfo{SourceConfig: cfg, RepoID: src.repoID, Namespaces: src.scope, KeyID: src.KeyID,
+		Certified: src.certified, Items: len(src.items)}
+}
+
+// InspectSource reads a repository without adding it, so the host can show its address, id,
+// namespaces and key fingerprint and ask (part V, section 4B).
+func (m *Manager) InspectSource(ctx context.Context, location string) (SourceInfo, error) {
+	cfg := SourceConfig{Name: "inspect", Location: location}
+	files, err := m.files(ctx, location)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	sig, err := readPinned(files, "repo.sig.json", "")
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	public, _ := sig["public_key"].(string)
+	if _, cfg.Fingerprint, err = ParsePublic(public); err != nil {
+		return SourceInfo{}, err
+	}
+	d, err := m.load()
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	c, err := m.newClient(d)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	src, err := m.addTo(ctx, &session{d: d, c: c, roots: d.Roots}, cfg)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	out := info(cfg, src)
+	out.Name = src.repoID
+	return out, nil
+}
+
+// AddSource verifies a repository and remembers it, after those already added. Only the
+// player may cause this (part V, section 4B, rule 6).
+func (m *Manager) AddSource(ctx context.Context, cfg SourceConfig) (SourceInfo, error) {
+	if !plainDirRe.MatchString(cfg.Name) {
+		return SourceInfo{}, fmt.Errorf("bad source name %q", cfg.Name)
+	}
+	d, err := m.load()
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	c, err := m.newClient(d)
+	if err != nil {
+		return SourceInfo{}, err
+	}
+	s := &session{d: d, c: c, before: cloneState(d.Client), roots: slices.Clone(d.Roots)}
+	src, err := m.addTo(ctx, s, cfg)
+	if err != nil {
+		// What was learned on the way (a revocation) is kept even when the source is refused.
+		return SourceInfo{}, errors.Join(err, m.keep(s))
+	}
+	if err := m.keep(s); err != nil {
+		return SourceInfo{}, err
+	}
+	err = m.update(func(d *disk) error {
+		if slices.ContainsFunc(d.Sources, func(o SourceConfig) bool { return o.Name == cfg.Name }) {
+			return fmt.Errorf("there is already a source called %s", cfg.Name)
+		}
+		d.Sources = append(d.Sources, cfg)
+		return nil
+	})
+	return info(cfg, src), err
+}
+
+func (d *disk) source(name string) int {
+	return slices.IndexFunc(d.Sources, func(s SourceConfig) bool { return s.Name == name })
+}
+
+// RemoveSource forgets a repository. Code that ran because the player trusted it stops;
+// pins and sequences are kept.
+func (m *Manager) RemoveSource(name string) error {
+	return m.update(func(d *disk) error {
+		i := d.source(name)
+		if i < 0 {
+			return fmt.Errorf("no source %s", name)
+		}
+		d.Sources = slices.Delete(d.Sources, i, i+1)
+		return nil
+	})
+}
+
+// SourceChange alters an added repository; nil members stay as they are.
+type SourceChange struct {
+	TrustCode *bool     `json:"trust_code,omitempty"`
+	Disabled  *bool     `json:"disabled,omitempty"`
+	Only      *[]string `json:"only,omitempty"`
+	Priority  *int      `json:"priority,omitempty"` // 0 is searched first
+}
+
+// SetSource changes the player's choices for a repository.
+func (m *Manager) SetSource(name string, ch SourceChange) error {
+	return m.update(func(d *disk) error {
+		i := d.source(name)
+		if i < 0 {
+			return fmt.Errorf("no source %s", name)
+		}
+		s := d.Sources[i]
+		if ch.TrustCode != nil {
+			s.TrustCode = *ch.TrustCode
+		}
+		if ch.Disabled != nil {
+			s.Disabled = *ch.Disabled
+		}
+		if ch.Only != nil {
+			s.Only = *ch.Only
+		}
+		d.Sources[i] = s
+		if ch.Priority != nil {
+			d.Sources = slices.Delete(d.Sources, i, i+1)
+			d.Sources = slices.Insert(d.Sources, min(max(*ch.Priority, 0), len(d.Sources)), s)
+		}
+		return nil
+	})
+}
+
+// Sources lists the added repositories without reading them.
+func (m *Manager) Sources() ([]SourceConfig, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	return d.Sources, nil
+}
+
+// Listing is one item a source offers.
+type Listing struct {
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	Latest      string   `json:"latest"`
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Languages   []string `json:"languages,omitempty"`
+	Scope       any      `json:"scope,omitempty"`
+	License     string   `json:"license,omitempty"`
+	Targets     []Target `json:"targets,omitempty"`
+	Source      string   `json:"source"`
+	Certified   bool     `json:"certified"`
+	Fits        bool     `json:"fits"` // some release targets this host
+}
+
+// Search lists what the sources offer; query matches id, title or description.
+func (m *Manager) Search(ctx context.Context, query string) ([]Listing, []string, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := s.c.resolver(m.cfg.Languages)
+	r.features = m.cfg.Features
+	q := strings.ToLower(query)
+	out := []Listing{}
+	for _, cfg := range s.d.Sources {
+		src := s.sources[cfg.Name]
+		if src == nil {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(src.items)) {
+			it := src.items[id]
+			if !strings.Contains(strings.ToLower(id+"\n"+it.Title+"\n"+it.Description), q) {
+				continue
+			}
+			out = append(out, Listing{ID: id, Kind: it.Kind, Latest: it.Latest, Title: it.Title, Description: it.Description,
+				Languages: it.Languages, Scope: it.Scope, License: it.License, Targets: it.Targets, Source: cfg.Name,
+				Certified: src.certified, Fits: len(r.releases(src, id, "")) > 0})
+		}
+	}
+	return out, s.warnings, m.keep(s)
+}
+
+// SetDeveloper turns developer mode on or off. Only the player may, after a warning.
+func (m *Manager) SetDeveloper(on bool) error {
+	return m.update(func(d *disk) error { d.Developer = on; return nil })
+}
+
+// GameOrigin is the form trust in a game is kept under: host and port.
+func GameOrigin(host string, port int) (string, error) {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "" || strings.ContainsAny(h, "/\\|@ \t\r\n") || port < 1 || port > 65535 {
+		return "", fmt.Errorf("bad game address %q port %d", host, port)
+	}
+	if strings.Contains(h, ":") {
+		h = "[" + strings.Trim(h, "[]") + "]"
+	}
+	return h + ":" + strconv.Itoa(port), nil
+}
+
+// TrustGame records the player's answer for one origin (see GameOrigin). The default is no.
+func (m *Manager) TrustGame(origin string, trusted bool) error {
+	return m.update(func(d *disk) error { d.Games[origin] = trusted; return nil })
+}
+
+// AcceptKey is the player agreeing to a changed author key (see KeyChangedError).
+func (m *Manager) AcceptKey(origin, id, keyID string) error {
+	return m.update(func(d *disk) error { d.Client.AuthorKeys[origin+"|"+id] = keyID; return nil })
+}
+
+// ForgetFileTrust withdraws trust in files from an author for an id.
+func (m *Manager) ForgetFileTrust(id string) error {
+	return m.update(func(d *disk) error { delete(d.Files, id); return nil })
+}
+
+// Overview is the player's trust choices, for a settings view.
+type Overview struct {
+	Platform  string            `json:"platform"`
+	Version   string            `json:"version"`
+	Developer bool              `json:"developer"`
+	Sources   []SourceConfig    `json:"sources"`
+	Games     map[string]bool   `json:"games"`
+	Files     map[string]string `json:"trusted_files"`
+}
+
+// Overview returns the trust choices.
+func (m *Manager) Overview() (Overview, error) {
+	d, err := m.load()
+	if err != nil {
+		return Overview{}, err
+	}
+	return Overview{m.cfg.Platform, m.cfg.Version, d.Developer, append([]SourceConfig{}, d.Sources...), d.Games, d.Files}, nil
+}
+
+// SetHostData keeps a host's own value (auto-add rules, declined offers) with the state.
+func (m *Manager) SetHostData(key string, value json.RawMessage) error {
+	return m.update(func(d *disk) error {
+		if value == nil {
+			delete(d.Host, key)
+		} else {
+			d.Host[key] = value
+		}
+		return nil
+	})
+}
+
+// HostData returns a value kept by SetHostData, or nil.
+func (m *Manager) HostData(key string) (json.RawMessage, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	return d.Host[key], nil
+}

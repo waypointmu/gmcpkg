@@ -1,5 +1,6 @@
 // Package gmcpkg implements the Generic Mud Client Package Standard: packing, signing, repositories
-// and the checks a host runs before it installs or runs a package. It uses only the standard library.
+// and the checks a host runs before it installs or runs a package, and a Manager that installs
+// them under a data folder. A host supplies policy and the user interface.
 package gmcpkg
 
 import (

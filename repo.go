@@ -21,15 +21,24 @@ type Release struct {
 	Version  string `json:"version"`
 	Manifest string `json:"manifest_sha256"`
 	Archive  struct {
-		SHA  string `json:"sha256"`
-		Size int    `json:"size"`
-		Path string `json:"path"`
+		SHA        string      `json:"sha256"`
+		Size       int         `json:"size"`
+		Path       string      `json:"path"`
+		Alternates []Alternate `json:"alternates,omitempty"`
 	} `json:"archive"`
 	Targets   []Target `json:"targets,omitempty"`
 	Requires  []Need   `json:"requires,omitempty"`
 	Published string   `json:"published_at"`
 	Yanked    bool     `json:"yanked"`
 	Reason    string   `json:"yank_reason,omitempty"`
+}
+
+// Alternate is the same release in another container (part I, section 10).
+type Alternate struct {
+	Container string `json:"container"`
+	SHA       string `json:"sha256"`
+	Size      int    `json:"size"`
+	Path      string `json:"path"`
 }
 
 type releaseList struct {
@@ -44,6 +53,33 @@ type indexItem struct {
 	Latest   string `json:"latest"`
 	Path     string `json:"path"`
 	Releases string `json:"releases_sha256"`
+	// Header information of the latest release, for browsing only (part VI, section 5).
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Languages   []string `json:"languages,omitempty"`
+	Scope       any      `json:"scope,omitempty"`
+	License     string   `json:"license,omitempty"`
+	Targets     []Target `json:"targets,omitempty"`
+}
+
+func header(m Manifest) indexItem {
+	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets}
+	for _, e := range m.Entries {
+		h.Languages = append(h.Languages, e.Lang)
+	}
+	for _, p := range m.Provides {
+		if p.Lang != "" {
+			h.Languages = append(h.Languages, p.Lang)
+		}
+	}
+	slices.Sort(h.Languages)
+	h.Languages = slices.Compact(h.Languages)
+	if len(m.Scopes) > 1 {
+		h.Scope = m.Scopes
+	} else if m.Scope != "" {
+		h.Scope = m.Scope
+	}
+	return h
 }
 
 type pin struct {
@@ -80,6 +116,9 @@ type RepoOptions struct {
 	Cert           Object   // nil for a self-hosted repository without a certificate
 	Roots          []Object // root chain, written to root/<n>.json
 	Revocations    []Object
+	// TarZstd also posts a tar+zstd rendition (.wpkz) of each release that stays within the
+	// limits in that form.
+	TarZstd bool
 }
 
 func writeJSON(dir, name string, v any) (string, error) {
@@ -98,11 +137,20 @@ func writeJSON(dir, name string, v any) (string, error) {
 	return Hash(b), os.WriteFile(p, b, 0o644)
 }
 
+func writeBlob(dir, name string, data []byte) error {
+	f := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(f, data, 0o644)
+}
+
 // BuildRepo writes a static repository holding the given archives into dir.
 func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 	type built struct {
 		kind, title string
 		releases    []Release
+		latest      Manifest
 	}
 	items := map[string]*built{}
 	for _, b := range archives {
@@ -124,13 +172,21 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		}
 		r := Release{Version: m.Version, Manifest: p.SHA, Targets: m.Targets, Requires: m.Requires, Published: stamp(o.Now)}
 		r.Archive.SHA, r.Archive.Size, r.Archive.Path = Hash(b), len(b), "blob/"+Hash(b)+".mudcpk"
-		it.releases = append(it.releases, r)
-		f := filepath.Join(dir, filepath.FromSlash(r.Archive.Path))
-		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
-			return err
+		blobs := map[string][]byte{r.Archive.Path: b}
+		if o.TarZstd {
+			if z, err := ToTarZstd(b); err == nil {
+				a := Alternate{ContainerTarZstd, Hash(z), len(z), "blob/" + Hash(z) + ".wpkz"}
+				r.Archive.Alternates, blobs[a.Path] = []Alternate{a}, z
+			}
 		}
-		if err := os.WriteFile(f, b, 0o644); err != nil {
-			return err
+		it.releases = append(it.releases, r)
+		if it.latest.Version == "" || newer(m.Version, it.latest.Version) {
+			it.latest = m
+		}
+		for name, data := range blobs {
+			if err := writeBlob(dir, name, data); err != nil {
+				return err
+			}
 		}
 	}
 	index := []indexItem{}
@@ -150,7 +206,9 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		if err != nil {
 			return err
 		}
-		index = append(index, indexItem{id, it.kind, it.releases[len(it.releases)-1].Version, folder, h})
+		entry := header(it.latest)
+		entry.ID, entry.Kind, entry.Latest, entry.Path, entry.Releases = id, it.kind, it.releases[len(it.releases)-1].Version, folder, h
+		index = append(index, entry)
 	}
 	slices.SortFunc(index, func(p, q indexItem) int { return strings.Compare(p.ID, q.ID) })
 	for _, r := range o.Roots {

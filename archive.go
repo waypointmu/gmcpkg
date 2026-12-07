@@ -51,10 +51,20 @@ var rules = func() (r struct {
 		Manifest int `json:"manifest"`
 		Path     int `json:"path"`
 		Depth    int `json:"dependency_depth"`
+
+		Settings       int `json:"settings"`
+		SettingKey     int `json:"setting_key"`
+		SettingLabel   int `json:"setting_label"`
+		SettingHelp    int `json:"setting_help"`
+		SettingChoices int `json:"setting_choices"`
+		SettingString  int `json:"setting_string"`
 	} `json:"limits"`
-	Members     []string            `json:"manifest_members"`
-	Kinds       map[string]kindRule `json:"kinds"`
-	Permissions []permissionRule    `json:"permissions"`
+	KnownLanguages []string            `json:"known_languages"`
+	ClientOnly     []string            `json:"client_only_languages"`
+	SettingTypes   []string            `json:"setting_types"`
+	Members        []string            `json:"manifest_members"`
+	Kinds          map[string]kindRule `json:"kinds"`
+	Permissions    []permissionRule    `json:"permissions"`
 }) {
 	if err := json.Unmarshal(rulesJSON, &r); err != nil {
 		panic("rules.json: " + err.Error())
@@ -64,9 +74,21 @@ var rules = func() (r struct {
 
 var (
 	nameRe   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	langRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,31}$`)
 	idRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
 	semverRe = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 )
+
+var platformRe = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31})/[^\s]+$`)
+
+// platformOf reports the platform of a "<platform>/<name>" permission (part II, section 3.1).
+func platformOf(name string) (string, bool) {
+	m := platformRe.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
 
 // permission finds the rule for a declared name such as "notify" or "net:example.org".
 func permission(name string) (permissionRule, bool) {
@@ -107,27 +129,56 @@ type Target struct {
 
 // Need is a dependency: a package id or capability in "requires", or a library name in an entry.
 type Need struct {
-	ID         string `json:"id,omitempty"`
-	Capability string `json:"capability,omitempty"`
-	Version    string `json:"version,omitempty"`
-	Optional   bool   `json:"optional,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Capability string    `json:"capability,omitempty"`
+	Version    string    `json:"version,omitempty"`
+	Optional   bool      `json:"optional,omitempty"`
+	Features   []Feature `json:"features,omitempty"`
+	Accepts    []string  `json:"accepts,omitempty"`
+}
+
+// Feature is a feature set a library provides or a requirement names (part III, section 4.1).
+type Feature struct {
+	Name     string `json:"name"`
+	Version  int    `json:"version"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// Publisher is the manifest's own statement of who published it. It proves nothing.
+type Publisher struct {
+	Name string `json:"name"`
+	Key  string `json:"key,omitempty"`
+}
+
+// ABI is the host interface a library binds to.
+type ABI struct {
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+}
+
+// Profile names the file that carries a profile's entry document (part II, section 6).
+type Profile struct {
+	File string `json:"file"`
 }
 
 // Entry is a script entry point.
 type Entry struct {
-	Lang      string `json:"lang"`
-	File      string `json:"file"`
-	Priority  int    `json:"priority"`
-	Libraries []Need `json:"libraries,omitempty"`
+	Lang      string   `json:"lang"`
+	File      string   `json:"file"`
+	Priority  int      `json:"priority"`
+	Requires  []string `json:"requires,omitempty"`
+	For       []string `json:"for,omitempty"`
+	Libraries []Need   `json:"libraries,omitempty"`
 }
 
 // Provide is what a library supplies.
 type Provide struct {
-	ID         string `json:"id,omitempty"`
-	Lang       string `json:"lang,omitempty"`
-	Capability string `json:"capability,omitempty"`
-	Version    string `json:"version"`
-	Module     string `json:"module,omitempty"`
+	ID         string    `json:"id,omitempty"`
+	Lang       string    `json:"lang,omitempty"`
+	Capability string    `json:"capability,omitempty"`
+	Version    string    `json:"version"`
+	Module     string    `json:"module,omitempty"`
+	Features   []Feature `json:"features,omitempty"`
 }
 
 // Manifest is the part of manifest.json this implementation reads.
@@ -137,6 +188,7 @@ type Manifest struct {
 	Kind        string       `json:"kind"`
 	Version     string       `json:"version"`
 	Title       string       `json:"title"`
+	Description string       `json:"description,omitempty"`
 	Scope       string       `json:"scope,omitempty"`
 	Targets     []Target     `json:"targets,omitempty"`
 	Permissions []Permission `json:"permissions,omitempty"`
@@ -144,6 +196,87 @@ type Manifest struct {
 	Requires    []Need       `json:"requires,omitempty"`
 	Provides    []Provide    `json:"provides,omitempty"`
 	Files       []File       `json:"files"`
+
+	Publisher *Publisher         `json:"publisher,omitempty"`
+	License   string             `json:"license,omitempty"`
+	Conflicts []string           `json:"conflicts,omitempty"`
+	ABI       *ABI               `json:"abi,omitempty"`
+	Profiles  map[string]Profile `json:"profiles,omitempty"`
+	Settings  []Setting          `json:"settings,omitempty"`
+	Autorun   *bool              `json:"autorun,omitempty"` // nil means true
+	Origin    *SourceRef         `json:"source,omitempty"`
+
+	// Scopes is every scope the manifest names. Scope holds the value when there is one and
+	// is empty for a package that may be used either way.
+	Scopes []string `json:"-"`
+}
+
+// SourceRef says where a release was built from (the manifest's "source").
+type SourceRef struct {
+	Repo   string `json:"repo,omitempty"`
+	Commit string `json:"commit,omitempty"`
+}
+
+// UnmarshalJSON accepts "scope" as a string or a list.
+func (m *Manifest) UnmarshalJSON(b []byte) error {
+	type plain Manifest
+	var in struct {
+		plain
+		Scope json.RawMessage `json:"scope"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*m = Manifest(in.plain)
+	m.Scope, m.Scopes = "", nil
+	if len(in.Scope) == 0 || string(in.Scope) == "null" {
+		return nil
+	}
+	if in.Scope[0] == '[' {
+		if err := json.Unmarshal(in.Scope, &m.Scopes); err != nil {
+			return err
+		}
+		if len(m.Scopes) == 0 {
+			return errors.New("scope: empty list")
+		}
+	} else {
+		var one string
+		if err := json.Unmarshal(in.Scope, &one); err != nil {
+			return err
+		}
+		m.Scopes = []string{one}
+	}
+	if len(m.Scopes) == 1 {
+		m.Scope = m.Scopes[0]
+	}
+	return nil
+}
+
+// MarshalJSON writes "scope" the way it was read.
+func (m Manifest) MarshalJSON() ([]byte, error) {
+	type plain Manifest
+	out := struct {
+		plain
+		Scope any `json:"scope,omitempty"`
+	}{plain: plain(m)}
+	if len(m.Scopes) > 1 {
+		out.Scope = m.Scopes
+	} else if m.Scope != "" {
+		out.Scope = m.Scope
+	}
+	return json.Marshal(out)
+}
+
+// Allows reports whether the package may be used in a scope, "world" or "global". With no
+// scope stated it is a world package.
+func (m Manifest) Allows(scope string) bool {
+	switch {
+	case len(m.Scopes) > 0:
+		return slices.Contains(m.Scopes, scope)
+	case m.Scope != "":
+		return m.Scope == scope
+	}
+	return scope == "world"
 }
 
 func (m Manifest) validate() error {
@@ -159,7 +292,8 @@ func (m Manifest) validate() error {
 		return fmt.Errorf("unknown kind %q", m.Kind)
 	case m.Title == "":
 		return errors.New("no title")
-	case m.Scope != "" && m.Scope != "world" && m.Scope != "global":
+	case slices.ContainsFunc(m.Scopes, func(s string) bool { return s != "world" && s != "global" }) ||
+		len(m.Scopes) > len(slices.Compact(slices.Sorted(slices.Values(m.Scopes)))):
 		return errors.New("bad scope")
 	case kind.Targets && len(m.Targets) == 0:
 		return errors.New("targets are required")
@@ -169,16 +303,50 @@ func (m Manifest) validate() error {
 		return fmt.Errorf("a %s declares no permissions", m.Kind)
 	case kind.Provides != (len(m.Provides) > 0):
 		return errors.New("provides is for libraries, and every library has it")
-	case kind.Scope != "" && m.Scope != kind.Scope:
+	case kind.Scope != "" && !m.Allows(kind.Scope):
 		return fmt.Errorf("a %s has scope %s", m.Kind, kind.Scope)
 	}
 	for _, p := range m.Permissions {
 		rule, ok := permission(p.Name)
+		if _, platform := platformOf(p.Name); platform {
+			ok = true // the platform defines it; a host checks its own
+		}
 		if !ok || p.Reason == "" {
 			return fmt.Errorf("bad permission %q", p.Name)
 		}
-		if rule.GlobalOnly && m.Scope != "global" {
+		if rule.GlobalOnly && !m.Allows("global") {
 			return fmt.Errorf("a world package may not ask for %s", p.Name)
+		}
+	}
+	// Any language may be named; a host runs the ones it knows (part III, section 2).
+	for _, e := range m.Entries {
+		if !langRe.MatchString(e.Lang) {
+			return fmt.Errorf("bad language name %q", e.Lang)
+		}
+	}
+	// A language that cannot be confined to a world is for client extensions only.
+	for _, e := range m.Entries {
+		if slices.Contains(rules.ClientOnly, e.Lang) && (kind.Scope != "global" || m.Allows("world")) {
+			return fmt.Errorf("a %s entry is only for a client extension with global scope", e.Lang)
+		}
+	}
+	for _, p := range m.Provides {
+		if p.Lang != "" && !langRe.MatchString(p.Lang) {
+			return fmt.Errorf("bad language name %q", p.Lang)
+		}
+	}
+	if len(m.Description) > maxDescription {
+		return errors.New("description is too long")
+	}
+	if err := checkSettings(m.Settings); err != nil {
+		return err
+	}
+	// A kind that may declare nothing at all is content: it carries no script (part III, section 1).
+	if kind == (kindRule{Scope: kind.Scope}) {
+		for _, f := range m.Files {
+			if isScript(f.Path) {
+				return fmt.Errorf("a %s carries no script file: %s", m.Kind, f.Path)
+			}
 		}
 	}
 	has := func(p string) bool { return slices.ContainsFunc(m.Files, func(f File) bool { return f.Path == p }) }
@@ -193,6 +361,15 @@ func (m Manifest) validate() error {
 		}
 	}
 	return nil
+}
+
+// maxDescription is part II, section 1; rules.json does not carry it.
+const maxDescription = 2000
+
+// isScript goes by the extension of the languages the standard names.
+func isScript(p string) bool {
+	p = strings.ToLower(p)
+	return slices.ContainsFunc(rules.KnownLanguages, func(l string) bool { return strings.HasSuffix(p, "."+l) })
 }
 
 func goodName(n string) bool {
@@ -338,6 +515,12 @@ func Open(b []byte) (*Package, error) {
 		files[name] = data
 	}
 
+	return assemble(files)
+}
+
+// assemble applies the manifest and file-list rules to the contents of any container.
+func assemble(files map[string][]byte) (*Package, error) {
+	var err error
 	mb, ok := files["manifest.json"]
 	if !ok || len(mb) > rules.Limits.Manifest || bytes.HasPrefix(mb, []byte("\xef\xbb\xbf")) {
 		return nil, errors.New("manifest.json missing, too large or has a BOM")
@@ -373,7 +556,7 @@ func Open(b []byte) (*Package, error) {
 		if !ok || f.Path <= prev || int64(len(data)) != f.Size || Hash(data) != f.SHA {
 			return nil, errors.New("file list mismatch or not sorted: " + f.Path)
 		}
-		if (strings.HasSuffix(f.Path, ".lua") || strings.HasSuffix(f.Path, ".js")) && len(data) > rules.Limits.Script {
+		if isScript(f.Path) && len(data) > rules.Limits.Script {
 			return nil, errors.New("script too large: " + f.Path)
 		}
 		prev = f.Path
@@ -384,18 +567,49 @@ func Open(b []byte) (*Package, error) {
 // Pack builds a signed .mudcpk from a folder holding manifest.json without its "files".
 // cert is the signer's certificate, or nil for a key with none.
 func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
-	mb, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	return PackWith(dir, signer, cert, now, nil)
+}
+
+// PackWith is Pack with further signature records, such as "rotation", stored as
+// signatures/<name>.json.
+func PackWith(dir string, signer Key, cert Object, now time.Time, records map[string]Object) ([]byte, error) {
+	_, mb, payload, err := readSource(dir)
 	if err != nil {
 		return nil, err
+	}
+	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
+		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
+	if cert != nil {
+		rec["path"] = []any{cert}
+	}
+	if err := signer.signOne("author", rec); err != nil {
+		return nil, err
+	}
+	all := map[string]Object{"author": rec}
+	for name, r := range records {
+		if name == "author" || !goodName(name) || strings.Contains(name, "/") {
+			return nil, fmt.Errorf("bad record name %q", name)
+		}
+		all[name] = r
+	}
+	return writeArchive(mb, payload, all)
+}
+
+// readSource reads a source folder and returns the manifest with its file list added, the
+// manifest's canonical bytes and the payload.
+func readSource(dir string) (Object, []byte, map[string][]byte, error) {
+	mb, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	man, err := Parse(mb)
 	if err != nil {
-		return nil, fmt.Errorf("manifest.json: %w", err)
+		return nil, nil, nil, fmt.Errorf("manifest.json: %w", err)
 	}
 	if err := CheckAuthoring(man); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	payload := map[string][]byte{}
+	payload, total := map[string][]byte{}, int64(0)
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -418,44 +632,70 @@ func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
 		if !d.Type().IsRegular() {
 			return errors.New("not a regular file: " + rel)
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if total += info.Size(); total > int64(rules.Limits.Unpacked) || len(payload) >= rules.Limits.Files {
+			return fmt.Errorf("too much for one package: over %d bytes or %d files", rules.Limits.Unpacked, rules.Limits.Files)
+		}
 		payload[rel], err = os.ReadFile(path)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	lb, err := json.Marshal(Object{"files": fileList(payload)})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	lo, err := Parse(lb)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	man["files"] = lo["files"]
+	mb, err = Canonical(man)
+	return man, mb, payload, err
+}
+
+func fileList(payload map[string][]byte) []File {
 	list := []File{}
 	for name, data := range payload {
 		list = append(list, File{name, int64(len(data)), Hash(data)})
 	}
 	slices.SortFunc(list, func(p, q File) int { return strings.Compare(p.Path, q.Path) })
-	lb, err := json.Marshal(Object{"files": list})
-	if err != nil {
-		return nil, err
-	}
-	lo, err := Parse(lb)
-	if err != nil {
-		return nil, err
-	}
-	man["files"] = lo["files"]
-	mb, err = Canonical(man)
-	if err != nil {
-		return nil, err
-	}
+	return list
+}
 
-	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
-		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
-	if cert != nil {
-		rec["path"] = []any{cert}
+// entryNames is the order files are written in: manifest, records, payload.
+func entryNames(man []byte, payload map[string][]byte, records map[string]Object) ([]string, map[string][]byte, error) {
+	names := []string{"manifest.json"}
+	all := map[string][]byte{"manifest.json": man}
+	recs := make([]string, 0, len(records))
+	for name := range records {
+		recs = append(recs, name)
 	}
-	if err := signer.signOne("author", rec); err != nil {
-		return nil, err
+	slices.Sort(recs)
+	for _, name := range recs {
+		b, err := Canonical(records[name])
+		if err != nil {
+			return nil, nil, err
+		}
+		n := "signatures/" + name + ".json"
+		names, all[n] = append(names, n), b
 	}
-	sb, err := Canonical(rec)
+	for _, f := range fileList(payload) {
+		names = append(names, f.Path)
+		all[f.Path] = payload[f.Path]
+	}
+	return names, all, nil
+}
+
+func writeArchive(man []byte, payload map[string][]byte, records map[string]Object) ([]byte, error) {
+	names, all, err := entryNames(man, payload, records)
 	if err != nil {
 		return nil, err
 	}
-
 	var out bytes.Buffer
 	w := zip.NewWriter(&out)
 	add := func(name string, data []byte) error {
@@ -481,12 +721,6 @@ func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
 		}
 		_, err = zw.Write(body)
 		return err
-	}
-	names := []string{"manifest.json", "signatures/author.json"}
-	all := map[string][]byte{names[0]: mb, names[1]: sb}
-	for _, f := range list {
-		names = append(names, f.Path)
-		all[f.Path] = payload[f.Path]
 	}
 	for _, n := range names {
 		if err := add(n, all[n]); err != nil {

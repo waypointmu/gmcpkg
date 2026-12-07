@@ -1,0 +1,1206 @@
+package gmcpkg
+
+// What is installed: listing, loading with every check made again, activation, removal,
+// rollback, permission grants, settings and storage.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Installed is the record of one package in one place: the shared library (World "") or a
+// world.
+type Installed struct {
+	World       string `json:"world,omitempty"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Manifest    string `json:"manifest_sha256"`
+	Archive     string `json:"archive_sha256"`
+	Dir         string `json:"dir"` // under the data folder
+	Linked      string `json:"linked,omitempty"`
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+
+	Source string `json:"source,omitempty"`
+	Origin string `json:"origin"`
+	Path   Path   `json:"trust"` // why its code may run
+	Signer string `json:"signer,omitempty"`
+	Listed bool   `json:"listed_by_certified,omitempty"`
+
+	Entry       *Entry       `json:"entry,omitempty"`
+	Requires    []Lock       `json:"requires,omitempty"`
+	Provides    []Provide    `json:"provides,omitempty"`
+	ABI         *ABI         `json:"abi,omitempty"`
+	Conflicts   []string     `json:"conflicts,omitempty"`
+	Permissions []Permission `json:"permissions,omitempty"`
+	ClientWide  bool         `json:"client_wide,omitempty"`
+	RunApproved bool         `json:"run_approved,omitempty"`
+	Autorun     bool         `json:"autorun"` // what the manifest says
+
+	// The player's choices, kept across versions.
+	Explicit   bool                       `json:"explicit"` // asked for, not only a dependency
+	Disabled   bool                       `json:"disabled,omitempty"`
+	DisabledBy string                     `json:"disabled_by,omitempty"`
+	Default    bool                       `json:"active_by_default"` // in worlds with no choice of their own
+	Order      int                        `json:"order,omitempty"`
+	Worlds     map[string]Activation      `json:"worlds,omitempty"`
+	Pinned     bool                       `json:"pinned,omitempty"`
+	AutoStart  *bool                      `json:"auto_start,omitempty"` // the player's choice; wins
+	Options    map[string]json.RawMessage `json:"options,omitempty"`    // the host's own
+
+	Yanked      string     `json:"yanked,omitempty"`
+	Failed      []string   `json:"failed,omitempty"` // releases that were rolled back
+	Previous    *Installed `json:"previous,omitempty"`
+	InstalledAt string     `json:"installed_at"`
+	UpdatedAt   string     `json:"updated_at"`
+}
+
+// Activation is the player's choice for one world.
+type Activation struct {
+	Active    *bool  `json:"active,omitempty"`     // nil follows the record's default
+	AutoStart *bool  `json:"auto_start,omitempty"` // nil follows the record
+	Reason    string `json:"reason,omitempty"`     // why it was switched off, for example "breached"
+	Order     int    `json:"order,omitempty"`
+}
+
+// ActiveIn reports whether the package is switched on in a world. A world's own record is
+// active only there.
+func (r Installed) ActiveIn(world string) bool {
+	if r.Disabled || r.World != "" && r.World != world {
+		return false
+	}
+	if a, ok := r.Worlds[world]; ok && a.Active != nil {
+		return *a.Active
+	}
+	return r.Default
+}
+
+// StartsIn reports whether the package starts by itself in a world (part IV, section 1.2).
+// An active package that does not is run only when the player asks.
+func (r Installed) StartsIn(world string) bool {
+	if !r.ActiveIn(world) {
+		return false
+	}
+	if a, ok := r.Worlds[world]; ok && a.AutoStart != nil {
+		return *a.AutoStart
+	}
+	if r.AutoStart != nil {
+		return *r.AutoStart
+	}
+	return r.Autorun
+}
+
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+// InUseError says other installed packages need this one.
+type InUseError struct {
+	ID string
+	By []string
+}
+
+func (e *InUseError) Error() string {
+	return fmt.Sprintf("%s is needed by %s", e.ID, strings.Join(e.By, ", "))
+}
+
+// dependents are the records that cannot do without key.
+func (d *disk) dependents(key string) []*Installed {
+	var out []*Installed
+	for _, k := range sortedKeys(d.Installed) {
+		r := d.Installed[k]
+		if k != key && slices.ContainsFunc(r.Requires, func(l Lock) bool { return !l.Optional && recordKey(l.World, l.ID) == key }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// dropOrphans removes dependencies nothing refers to any more, counting what a rollback
+// would need. It returns their ids.
+func (d *disk) dropOrphans() []Installed {
+	var gone []Installed
+	for {
+		used := map[string]bool{}
+		for _, r := range d.Installed {
+			locks := r.Requires
+			if r.Previous != nil {
+				locks = append(slices.Clone(locks), r.Previous.Requires...)
+			}
+			for _, l := range locks {
+				used[recordKey(l.World, l.ID)] = true
+			}
+		}
+		n := len(gone)
+		for _, k := range sortedKeys(d.Installed) {
+			if r := d.Installed[k]; !r.Explicit && !used[k] {
+				gone = append(gone, *r)
+				delete(d.Installed, k)
+			}
+		}
+		if len(gone) == n {
+			return gone
+		}
+	}
+}
+
+// collect deletes stored releases that no record, current or previous, refers to.
+func (m *Manager) collect() error {
+	return m.locked(func() error {
+		d, err := m.load()
+		if err != nil {
+			return err
+		}
+		used := map[string]bool{}
+		for _, r := range d.Installed {
+			used[r.Dir] = true
+			if r.Previous != nil {
+				used[r.Previous.Dir] = true
+			}
+		}
+		dirs, err := filepath.Glob(m.path("store", "*", "*", "*"))
+		if err != nil {
+			return err
+		}
+		for _, dir := range dirs {
+			rel, err := filepath.Rel(m.cfg.Dir, dir)
+			if err != nil {
+				return err
+			}
+			if !used[filepath.ToSlash(rel)] {
+				if err := os.RemoveAll(dir); err != nil {
+					return err
+				}
+				_ = os.Remove(filepath.Dir(dir)) // only when empty
+				_ = os.Remove(filepath.Dir(filepath.Dir(dir)))
+			}
+		}
+		return os.RemoveAll(m.path("tmp"))
+	})
+}
+
+// List returns every installed record, by world then id.
+func (m *Manager) List() ([]Installed, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	out := []Installed{}
+	for _, k := range sortedKeys(d.Installed) {
+		out = append(out, *d.Installed[k])
+	}
+	return out, nil
+}
+
+// find is the record a world sees for an id: its own, else the shared one.
+func (d *disk) find(world, id string) (*Installed, error) {
+	if r := d.Installed[recordKey(world, id)]; r != nil {
+		return r, nil
+	}
+	if r := d.Installed[recordKey("", id)]; r != nil {
+		return r, nil
+	}
+	return nil, fmt.Errorf("%s is not installed", id)
+}
+
+// Get returns the record a world sees for an id.
+func (m *Manager) Get(world, id string) (Installed, error) {
+	d, err := m.load()
+	if err != nil {
+		return Installed{}, err
+	}
+	r, err := d.find(world, id)
+	if err != nil {
+		return Installed{}, err
+	}
+	return *r, nil
+}
+
+// Active returns the packages switched on in a world, dependencies first and otherwise in the
+// player's order. A world's own record hides a shared one with the same id.
+func (m *Manager) Active(world string) ([]Installed, error) {
+	return m.active(world, func(r *Installed) bool { return r.ActiveIn(world) })
+}
+
+func (m *Manager) active(world string, want func(*Installed) bool) ([]Installed, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	var on []*Installed
+	for _, k := range sortedKeys(d.Installed) {
+		r := d.Installed[k]
+		if r.World == "" && world != "" && d.Installed[recordKey(world, r.ID)] != nil {
+			continue
+		}
+		if want(r) && r.Explicit {
+			on = append(on, r)
+		}
+	}
+	order := func(r *Installed) int {
+		if a, ok := r.Worlds[world]; ok && a.Order != 0 {
+			return a.Order
+		}
+		return r.Order
+	}
+	slices.SortStableFunc(on, func(a, b *Installed) int { return order(a) - order(b) })
+	out, seen := []Installed{}, map[string]bool{}
+	var add func(r *Installed)
+	add = func(r *Installed) {
+		key := recordKey(r.World, r.ID)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		for _, l := range r.Requires {
+			if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
+				add(dep)
+			}
+		}
+		out = append(out, *r)
+	}
+	for _, r := range on {
+		add(r)
+	}
+	return out, nil
+}
+
+// Library is a module a loaded package may require by name.
+type Library struct {
+	Name    string `json:"name"`
+	Lang    string `json:"lang"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Dir     string `json:"dir"`
+	Module  string `json:"module"` // relative to Dir
+}
+
+// Loaded is an installed package with every check made again, ready for a runtime.
+type Loaded struct {
+	Record    Installed `json:"record"`
+	Manifest  Manifest  `json:"manifest"`
+	Dir       string    `json:"dir"` // its files
+	RunsCode  bool      `json:"runs_code"`
+	Why       string    `json:"why_not,omitempty"` // why code does not run
+	FromGame  bool      `json:"from_game"`
+	Libraries []Library `json:"libraries,omitempty"`
+}
+
+// stored reads and verifies a record's release as it is on disk.
+func (m *Manager) stored(r *Installed) (*Package, string, error) {
+	if r.Linked != "" {
+		_, pkg, err := buildFolder(r.Linked)
+		if err != nil {
+			return nil, "", err
+		}
+		if pkg.Manifest.ID != r.ID {
+			return nil, "", fmt.Errorf("the linked folder now holds %s, not %s", pkg.Manifest.ID, r.ID)
+		}
+		return pkg, r.Linked, nil
+	}
+	pkg, err := m.header(filepath.FromSlash(r.Dir))
+	if err != nil {
+		return nil, "", fmt.Errorf("%s is broken: %w", r.ID, err)
+	}
+	if pkg.SHA != r.Manifest {
+		return nil, "", fmt.Errorf("%s is broken: its manifest changed", r.ID)
+	}
+	if err := m.intact(filepath.FromSlash(r.Dir), pkg); err != nil {
+		return nil, "", fmt.Errorf("%s is broken: %w", r.ID, err)
+	}
+	return pkg, m.path(filepath.FromSlash(r.Dir), "files"), nil
+}
+
+// rights re-checks the path a record runs under, against today's revocations and choices.
+func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
+	if !r.Path.RunsCode() {
+		return errors.New("nothing vouches for its code")
+	}
+	c, err := m.newClient(d)
+	if err != nil {
+		return err
+	}
+	c.State.AuthorKeys = map[string]string{} // the key was judged when it was installed
+	var src *Source
+	switch r.Path {
+	case Developer:
+		if !d.Developer {
+			return errors.New("developer mode is off")
+		}
+		return nil
+	case Sole:
+		src = &Source{certified: r.Listed}
+	case Trusted:
+		i := d.source(r.Source)
+		if i < 0 || !d.Sources[i].TrustCode || d.Sources[i].Disabled {
+			return fmt.Errorf("source %s is no longer trusted to run code", r.Source)
+		}
+		src = &Source{pin: r.Origin, trusted: true}
+	case Game:
+		if !d.Games[strings.TrimPrefix(r.Origin, "game:")] {
+			return errors.New("the game is no longer trusted")
+		}
+		src = &Source{pin: r.Origin, trusted: true}
+	case FileAuthor:
+		if d.Files[r.ID] != r.Signer && (r.Previous != nil || d.Files[r.ID] == "") {
+			return errors.New("the file's author is no longer trusted")
+		}
+	}
+	path, err := c.Verify(pkg, src)
+	if err != nil {
+		return err
+	}
+	want := r.Path
+	switch r.Path {
+	case Game:
+		want = Trusted
+	case FileAuthor:
+		want = DataOnly // the signature holds; the trust is the player's, checked above
+	}
+	if path != want {
+		return fmt.Errorf("no longer %s", r.Path)
+	}
+	return nil
+}
+
+// Load verifies a package and everything it needs again, and says whether its code may run.
+// An error means the files cannot be used at all.
+func (m *Manager) Load(world, id string) (Loaded, error) {
+	d, err := m.load()
+	if err != nil {
+		return Loaded{}, err
+	}
+	rec, err := d.find(world, id)
+	if err != nil {
+		return Loaded{}, err
+	}
+	out := Loaded{Record: *rec, RunsCode: true, FromGame: strings.HasPrefix(rec.Origin, "game:")}
+	deny := func(err error) {
+		if out.RunsCode {
+			out.RunsCode, out.Why = false, err.Error()
+		}
+	}
+	if rec.Disabled {
+		deny(errors.New("disabled"))
+	}
+	seen := map[string]bool{}
+	var walk func(r *Installed) (*Package, string, error)
+	walk = func(r *Installed) (*Package, string, error) {
+		pkg, dir, err := m.stored(r)
+		if err != nil {
+			return nil, "", err
+		}
+		// The set is only as trusted as its least trusted code (part III, section 7.2).
+		if r.Entry != nil || len(r.Provides) > 0 || r == rec {
+			if err := m.rights(d, r, pkg); err != nil {
+				if r != rec {
+					err = fmt.Errorf("dependency %s: %w", r.ID, err)
+				}
+				deny(err)
+			}
+		}
+		for _, l := range r.Requires {
+			key := recordKey(l.World, l.ID)
+			dep := d.Installed[key]
+			if dep == nil {
+				if l.Optional {
+					continue
+				}
+				return nil, "", fmt.Errorf("missing dependency %s", l.ID)
+			}
+			if dep.Disabled {
+				deny(fmt.Errorf("dependency %s is disabled", dep.ID))
+			}
+			var depPkg *Package
+			var depDir string
+			if !seen[key] {
+				seen[key] = true
+				if depPkg, depDir, err = walk(dep); err != nil {
+					return nil, "", err
+				}
+			} else if depPkg, depDir, err = m.stored(dep); err != nil {
+				return nil, "", err
+			}
+			if l.Library == "" {
+				continue
+			}
+			for _, p := range depPkg.Manifest.Provides {
+				if p.ID == l.Library && p.Lang == l.Lang && InRange(p.Version, l.Range) {
+					out.Libraries = append(out.Libraries, Library{p.ID, p.Lang, dep.ID, p.Version, depDir, p.Module})
+					break
+				}
+			}
+		}
+		return pkg, dir, nil
+	}
+	pkg, dir, err := walk(rec)
+	if err != nil {
+		return Loaded{}, err
+	}
+	out.Manifest, out.Dir = pkg.Manifest, dir
+	return out, nil
+}
+
+// change applies fn to the record a world sees.
+func (m *Manager) change(world, id string, fn func(*disk, *Installed) error) error {
+	return m.update(func(d *disk) error {
+		r, err := d.find(world, id)
+		if err != nil {
+			return err
+		}
+		return fn(d, r)
+	})
+}
+
+// Disable switches a package off everywhere it is installed from this record. by says who
+// ("user", "registry", "revoked", "breached"). It refuses while enabled packages need it.
+func (m *Manager) Disable(world, id, by string) error {
+	return m.change(world, id, func(d *disk, r *Installed) error {
+		var users []string
+		for _, o := range d.dependents(recordKey(r.World, r.ID)) {
+			if !o.Disabled {
+				users = append(users, o.ID)
+			}
+		}
+		if len(users) > 0 {
+			return &InUseError{r.ID, users}
+		}
+		r.Disabled, r.DisabledBy = true, by
+		return nil
+	})
+}
+
+// Enable switches a package, and what it needs, back on.
+func (m *Manager) Enable(world, id string) error {
+	return m.change(world, id, func(d *disk, r *Installed) error {
+		var on func(r *Installed)
+		on = func(r *Installed) {
+			r.Disabled, r.DisabledBy = false, ""
+			for _, l := range r.Requires {
+				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
+					on(dep)
+				}
+			}
+		}
+		on(r)
+		return nil
+	})
+}
+
+// Activate sets the player's choices for one world: on, off, and the load order there.
+func (m *Manager) Activate(world, id, in string, a Activation) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error {
+		if r.World != "" && r.World != in {
+			return fmt.Errorf("%s is installed for world %s only", id, r.World)
+		}
+		if r.Worlds == nil {
+			r.Worlds = map[string]Activation{}
+		}
+		r.Worlds[in] = a
+		return nil
+	})
+}
+
+// SetDefault chooses whether a shared package is active in worlds that made no choice, and
+// its default load order.
+func (m *Manager) SetDefault(id string, active bool, order int) error {
+	return m.change("", id, func(_ *disk, r *Installed) error {
+		r.Default, r.Order = active, order
+		return nil
+	})
+}
+
+// SetClientWide moves a shared package between client-wide use and per-world use. Turning it
+// on needs the player's consent; the package then asks for its client-wide permissions.
+func (m *Manager) SetClientWide(id string, on bool) error {
+	return m.change("", id, func(d *disk, r *Installed) error {
+		if r.World != "" {
+			return fmt.Errorf("%s belongs to one world", id)
+		}
+		if on {
+			pkg, _, err := m.stored(r)
+			if err != nil {
+				return err
+			}
+			if !pkg.Manifest.Allows("global") {
+				return fmt.Errorf("%s is not written for client-wide use", id)
+			}
+		}
+		r.ClientWide = on
+		return nil
+	})
+}
+
+// SetAutoStart records whether the player wants a package to start by itself; nil goes back
+// to the manifest's choice. Running and stopping are the host's.
+func (m *Manager) SetAutoStart(world, id string, on *bool) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error { r.AutoStart = on; return nil })
+}
+
+// Autostart returns what to run when a world opens: the active packages that start by
+// themselves, after what they need.
+func (m *Manager) Autostart(world string) ([]Installed, error) {
+	all, err := m.active(world, func(r *Installed) bool { return r.StartsIn(world) })
+	return all, err
+}
+
+// Pin keeps a package at its version; updates skip it.
+func (m *Manager) Pin(world, id string, pinned bool) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error { r.Pinned = pinned; return nil })
+}
+
+// SetOption keeps a host's own per-package value with the record.
+func (m *Manager) SetOption(world, id, key string, value json.RawMessage) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error {
+		if value == nil {
+			delete(r.Options, key)
+			return nil
+		}
+		if r.Options == nil {
+			r.Options = map[string]json.RawMessage{}
+		}
+		r.Options[key] = value
+		return nil
+	})
+}
+
+// RemoveOptions says what to keep when removing.
+type RemoveOptions struct {
+	KeepData bool `json:"keep_data,omitempty"` // storage and setting values
+}
+
+// Uninstall removes a record and the dependencies only it used, and returns what went. Run
+// the "remove" event first. world and id name the record exactly.
+func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, error) {
+	var gone []Installed
+	err := m.update(func(d *disk) error {
+		key := recordKey(world, id)
+		r := d.Installed[key]
+		if r == nil {
+			return fmt.Errorf("%s is not installed there", id)
+		}
+		if users := d.dependents(key); len(users) > 0 {
+			var ids []string
+			for _, u := range users {
+				ids = append(ids, u.ID)
+			}
+			return &InUseError{id, ids}
+		}
+		delete(d.Installed, key)
+		for _, other := range d.Installed {
+			other.Requires = slices.DeleteFunc(other.Requires, func(l Lock) bool { return recordKey(l.World, l.ID) == key })
+		}
+		gone = append([]Installed{*r}, d.dropOrphans()...)
+		if o.KeepData {
+			return nil
+		}
+		for _, g := range gone {
+			if err := m.removeData(d, g); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gone, m.collect()
+}
+
+// Revert puts the previous version back after a new one failed, with the stored values the
+// package had before the update unless keepStorage. The failed release is not offered again.
+func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) {
+	var out Installed
+	var reverted []string
+	err := m.update(func(d *disk) error {
+		r, err := d.find(world, id)
+		if err != nil {
+			return err
+		}
+		back := map[string]*Installed{}
+		var plan func(r *Installed) error
+		plan = func(r *Installed) error {
+			key := recordKey(r.World, r.ID)
+			if back[key] != nil {
+				return nil
+			}
+			if r.Previous == nil {
+				return fmt.Errorf("%s has no previous version", r.ID)
+			}
+			pkg, _, err := m.stored(r.Previous)
+			if err != nil {
+				return err
+			}
+			if r.Previous.Path.RunsCode() {
+				if err := m.rights(d, r.Previous, pkg); err != nil {
+					return fmt.Errorf("%s %s may no longer run: %w", r.ID, r.Previous.Version, err)
+				}
+			}
+			back[key] = r.Previous
+			for _, l := range r.Previous.Requires {
+				dep := d.Installed[recordKey(l.World, l.ID)]
+				switch {
+				case dep == nil && l.Optional:
+				case dep == nil:
+					return fmt.Errorf("%s needs %s, which is gone", r.ID, l.ID)
+				case !satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}):
+					// The update moved a dependency; it goes back too.
+					if err := plan(dep); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		if err := plan(r); err != nil {
+			return err
+		}
+		for key, prev := range back {
+			for _, user := range d.dependents(key) {
+				if back[recordKey(user.World, user.ID)] != nil {
+					continue
+				}
+				for _, l := range user.Requires {
+					if recordKey(l.World, l.ID) == key && !satisfies(l, Manifest{Version: prev.Version, Provides: prev.Provides}) {
+						return fmt.Errorf("going back would break %s, which needs %s %s", user.ID, l.name(), l.Range)
+					}
+				}
+			}
+		}
+		for key, prev := range back {
+			cur := d.Installed[key]
+			rec := *prev
+			rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = cur.Disabled, cur.DisabledBy, cur.Default, cur.Order, cur.Worlds
+			rec.Pinned, rec.Options, rec.Explicit, rec.UpdatedAt = cur.Pinned, cur.Options, cur.Explicit, stamp(m.cfg.Now())
+			rec.AutoStart = cur.AutoStart
+			rec.Failed = append(slices.Clone(cur.Failed), cur.Manifest)
+			rec.Previous = nil
+			d.Installed[key] = &rec
+			reverted = append(reverted, rec.ID)
+		}
+		for _, o := range d.Installed {
+			for i, l := range o.Requires {
+				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
+					o.Requires[i].Version, o.Requires[i].Manifest = dep.Version, dep.Manifest
+				}
+			}
+		}
+		d.dropOrphans()
+		out = *d.Installed[recordKey(r.World, r.ID)]
+		return nil
+	})
+	if err != nil {
+		return Installed{}, err
+	}
+	if !keepStorage {
+		for _, id := range reverted {
+			if err := m.restoreStorage(id); err != nil {
+				return out, err
+			}
+		}
+	}
+	return out, m.collect()
+}
+
+// Repair unpacks a record's files again from its stored, verified package.
+func (m *Manager) Repair(world, id string) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error {
+		b, err := readLocal(m.path(filepath.FromSlash(r.Dir), "package"), rules.Limits.Archive)
+		if err != nil {
+			return err
+		}
+		if Hash(b) != r.Archive {
+			return errors.New("the stored package is damaged; reinstall it")
+		}
+		return m.extract(filepath.FromSlash(r.Dir), b)
+	})
+}
+
+// RenameWorld moves everything kept under a world's name.
+func (m *Manager) RenameWorld(from, to string) error {
+	if from == "" || to == "" || from == to {
+		return errors.New("bad world names")
+	}
+	return m.update(func(d *disk) error {
+		for _, k := range sortedKeys(d.Installed) {
+			if d.Installed[k].World == to {
+				return fmt.Errorf("world %s already has packages", to)
+			}
+		}
+		for _, k := range sortedKeys(d.Installed) {
+			r := d.Installed[k]
+			for _, rec := range []*Installed{r, r.Previous} {
+				if rec == nil {
+					continue
+				}
+				for i := range rec.Requires {
+					if rec.Requires[i].World == from {
+						rec.Requires[i].World = to
+					}
+				}
+				if rec.World == from {
+					rec.World = to
+				}
+			}
+			if a, ok := r.Worlds[from]; ok {
+				delete(r.Worlds, from)
+				r.Worlds[to] = a
+			}
+			if r.World == to {
+				delete(d.Installed, k)
+				d.Installed[recordKey(to, r.ID)] = r
+			}
+		}
+		for _, k := range sortedKeys(d.Grants) {
+			if rest, ok := strings.CutPrefix(k, from+"\x00"); ok {
+				d.Grants[to+"\x00"+rest] = d.Grants[k]
+				delete(d.Grants, k)
+			}
+		}
+		files, _ := filepath.Glob(m.path("settings", "*", "*.json"))
+		for _, f := range files {
+			v, err := readValues(f)
+			if err != nil {
+				return err
+			}
+			if w, ok := v.Worlds[from]; ok {
+				delete(v.Worlds, from)
+				v.Worlds[to] = w
+				if err := writeValues(f, v); err != nil {
+					return err
+				}
+			}
+		}
+		old := m.path("data", worldDir(from))
+		if _, err := os.Stat(old); err == nil {
+			return os.Rename(old, m.path("data", worldDir(to)))
+		}
+		return nil
+	})
+}
+
+// Permissions.
+
+// everyWorld is where a grant made for the shared library applies.
+const everyWorld = "*"
+
+func grantWhere(world string) string {
+	if world == "" {
+		return everyWorld
+	}
+	return world
+}
+
+func grantKey(where, id, signer string) string { return where + "\x00" + id + "\x00" + signer }
+
+// covers reports whether a granted or declared name includes the wanted one: itself, or a
+// host under a "*." network name (part II, section 3, rule 5).
+func covers(have, want string) bool {
+	if have == want {
+		return true
+	}
+	rule, ok := permission(have)
+	if !ok || rule.Value != "host" {
+		return false
+	}
+	suffix, ok := strings.CutPrefix(have, rule.Name+":*")
+	host, ok2 := strings.CutPrefix(want, rule.Name+":")
+	return ok && ok2 && strings.HasPrefix(suffix, ".") && len(host) > len(suffix) && strings.HasSuffix(host, suffix) && !strings.ContainsAny(host, ":/")
+}
+
+// Allowed reports whether a package may use a permission in a world: declared, in scope and
+// granted. A choice for the world wins over one for every world.
+func (m *Manager) Allowed(world, id, name string) (bool, error) {
+	d, err := m.load()
+	if err != nil {
+		return false, err
+	}
+	r, err := d.find(world, id)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range r.Permissions {
+		if !covers(p.Name, name) {
+			continue
+		}
+		globalOnly, mine, err := m.permissionInfo(p.Name)
+		if err != nil || !mine || globalOnly && !r.ClientWide {
+			continue
+		}
+		for _, where := range []string{world, everyWorld} {
+			if allow, ok := d.Grants[grantKey(where, id, r.Signer)][p.Name]; ok {
+				return allow, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// Grant is one remembered answer.
+type Grant struct {
+	Where      string `json:"where"` // a world, or "*" for every world
+	ID         string `json:"id"`
+	Signer     string `json:"signer,omitempty"`
+	Permission string `json:"permission"`
+	Allowed    bool   `json:"allowed"`
+}
+
+// Grants lists the remembered answers.
+func (m *Manager) Grants() ([]Grant, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	out := []Grant{}
+	for _, k := range sortedKeys(d.Grants) {
+		parts := strings.SplitN(k, "\x00", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		for _, name := range sortedKeys(d.Grants[k]) {
+			out = append(out, Grant{parts[0], parts[1], parts[2], name, d.Grants[k][name]})
+		}
+	}
+	return out, nil
+}
+
+// SetGrant records the player's answer for a declared permission, in a world or everywhere
+// ("*"). allow nil forgets the answer.
+func (m *Manager) SetGrant(world, id, where, name string, allow *bool) error {
+	return m.change(world, id, func(d *disk, r *Installed) error {
+		if !slices.ContainsFunc(r.Permissions, func(p Permission) bool { return p.Name == name }) {
+			return fmt.Errorf("%s does not ask for %s", id, name)
+		}
+		if where == "" {
+			where = everyWorld
+		}
+		k := grantKey(where, r.ID, r.Signer)
+		if allow == nil {
+			delete(d.Grants[k], name)
+			if len(d.Grants[k]) == 0 {
+				delete(d.Grants, k)
+			}
+			return nil
+		}
+		if d.Grants[k] == nil {
+			d.Grants[k] = map[string]bool{}
+		}
+		d.Grants[k][name] = *allow
+		return nil
+	})
+}
+
+// Setting values (part II, section 3A). They are kept apart from the installed files.
+
+type values struct {
+	Global map[string]any            `json:"global,omitempty"`
+	Worlds map[string]map[string]any `json:"worlds,omitempty"`
+}
+
+func (m *Manager) valuesPath(id string) string { return m.path("settings", idDir(id)+".json") }
+
+func readValues(path string) (values, error) {
+	v := values{}
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return v, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(b, &v); err != nil {
+			return v, fmt.Errorf("%s is damaged: %w", path, err)
+		}
+	}
+	if v.Global == nil {
+		v.Global = map[string]any{}
+	}
+	if v.Worlds == nil {
+		v.Worlds = map[string]map[string]any{}
+	}
+	return v, nil
+}
+
+func writeValues(path string, v values) error {
+	b, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, b, 0o600)
+}
+
+// SettingValue is a declared setting and its value in one place. A secret's value is never
+// included; Set says whether one was given.
+type SettingValue struct {
+	Setting
+	Value any  `json:"value,omitempty"`
+	Set   bool `json:"set"`
+}
+
+// slot is where a setting's value lives: one for the client, or one per world.
+func slot(v values, r *Installed, s Setting, world string, create bool) (map[string]any, error) {
+	if r.ClientWide && !s.PerWorld {
+		return v.Global, nil
+	}
+	if world == "" {
+		if create {
+			return nil, fmt.Errorf("setting %s is kept per world; name one", s.Key)
+		}
+		return nil, nil
+	}
+	if v.Worlds[world] == nil && create {
+		v.Worlds[world] = map[string]any{}
+	}
+	return v.Worlds[world], nil
+}
+
+func (m *Manager) schema(world, id string) (*Installed, []Setting, values, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, nil, values{}, err
+	}
+	r, err := d.find(world, id)
+	if err != nil {
+		return nil, nil, values{}, err
+	}
+	pkg, _, err := m.stored(r)
+	if err != nil {
+		return nil, nil, values{}, err
+	}
+	v, err := readValues(m.valuesPath(id))
+	return r, pkg.Manifest.Settings, v, err
+}
+
+// value is what the package reads: the stored value if this version accepts it, else the
+// default.
+func value(v values, r *Installed, s Setting, world string) (any, bool) {
+	where, _ := slot(v, r, s, world, false)
+	if stored, ok := where[s.Key]; ok {
+		if x, err := s.Coerce(stored); err == nil {
+			return x, true
+		}
+	}
+	return s.Default, false
+}
+
+// Settings lists a package's settings as the player sees them in a world.
+func (m *Manager) Settings(world, id string) ([]SettingValue, error) {
+	r, specs, v, err := m.schema(world, id)
+	if err != nil {
+		return nil, err
+	}
+	out := []SettingValue{}
+	for _, s := range specs {
+		x, set := value(v, r, s, world)
+		if s.Secret {
+			x, s.Default = nil, nil
+		}
+		out = append(out, SettingValue{s, x, set})
+	}
+	return out, nil
+}
+
+// SettingFor is the value the package itself reads, secrets included.
+func (m *Manager) SettingFor(world, id, key string) (any, error) {
+	r, specs, v, err := m.schema(world, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range specs {
+		if s.Key == key {
+			x, _ := value(v, r, s, world)
+			return x, nil
+		}
+	}
+	return nil, fmt.Errorf("%s has no setting %s", id, key)
+}
+
+// SetSetting stores a value; nil returns the setting to its default.
+func (m *Manager) SetSetting(world, id, key string, x any) error {
+	r, specs, _, err := m.schema(world, id)
+	if err != nil {
+		return err
+	}
+	for _, s := range specs {
+		if s.Key != key {
+			continue
+		}
+		if x != nil {
+			if x, err = s.Coerce(x); err != nil {
+				return err
+			}
+		}
+		return m.locked(func() error {
+			v, err := readValues(m.valuesPath(id))
+			if err != nil {
+				return err
+			}
+			where, err := slot(v, r, s, world, true)
+			if err != nil {
+				return err
+			}
+			if x == nil {
+				delete(where, key)
+			} else {
+				where[key] = x
+			}
+			return writeValues(m.valuesPath(id), v)
+		})
+	}
+	return fmt.Errorf("%s has no setting %s", id, key)
+}
+
+// Storage.
+
+func worldDir(world string) string {
+	if world == "" {
+		return "_global"
+	}
+	return dirName(world)
+}
+
+// Storage is a package's own key-value store in one world (part IV, section 2.1), with a
+// folder for anything else it keeps.
+type Storage struct {
+	m   *Manager
+	Dir string
+}
+
+// Storage opens the store of an installed package as it runs in a world. A client-wide
+// package has one for the client.
+func (m *Manager) Storage(world, id string) (*Storage, error) {
+	r, err := m.Get(world, id)
+	if err != nil {
+		return nil, err
+	}
+	if r.ClientWide {
+		world = ""
+	}
+	dir := m.path("data", worldDir(world), idDir(r.ID))
+	return &Storage{m, dir}, os.MkdirAll(dir, 0o700)
+}
+
+func (s *Storage) file() string { return filepath.Join(s.Dir, "storage.json") }
+
+func (s *Storage) read() (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	b, err := os.ReadFile(s.file())
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+// Get returns a stored value, or nil.
+func (s *Storage) Get(key string) (json.RawMessage, error) {
+	all, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	return all[key], nil
+}
+
+// Set stores a value; nil deletes it.
+func (s *Storage) Set(key string, value json.RawMessage) error {
+	return s.m.locked(func() error {
+		all, err := s.read()
+		if err != nil {
+			return err
+		}
+		if value == nil {
+			delete(all, key)
+		} else {
+			all[key] = value
+		}
+		b, err := json.Marshal(all)
+		if err != nil {
+			return err
+		}
+		if len(b) > maxMetadata {
+			return errors.New("the package's storage is full")
+		}
+		return writeFileAtomic(s.file(), b, 0o600)
+	})
+}
+
+func (m *Manager) storageFiles(id, name string) []string {
+	out, _ := filepath.Glob(m.path("data", "*", idDir(id), name))
+	return out
+}
+
+// snapshotStorage remembers the stored values before an update. Callers hold the lock.
+func (m *Manager) snapshotStorage(id string) error {
+	for _, old := range m.storageFiles(id, "storage.previous.json") {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+	}
+	for _, f := range m.storageFiles(id, "storage.json") {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(filepath.Join(filepath.Dir(f), "storage.previous.json"), b, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Manager) restoreStorage(id string) error {
+	return m.locked(func() error {
+		for _, f := range m.storageFiles(id, "storage.previous.json") {
+			if err := os.Rename(f, filepath.Join(filepath.Dir(f), "storage.json")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ResetData empties a package's storage in one world.
+func (m *Manager) ResetData(world, id string) error {
+	s, err := m.Storage(world, id)
+	if err != nil {
+		return err
+	}
+	return m.locked(func() error { return os.RemoveAll(s.Dir) })
+}
+
+// removeData deletes what a removed record kept. Other records of the same id keep theirs.
+func (m *Manager) removeData(d *disk, gone Installed) error {
+	others := false
+	for _, r := range d.Installed {
+		others = others || r.ID == gone.ID
+	}
+	if !others {
+		for _, dir := range m.storageFiles(gone.ID, "") {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+		if err := os.Remove(m.valuesPath(gone.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if gone.World == "" {
+		return nil // worlds with their own copy may still share these
+	}
+	if err := os.RemoveAll(m.path("data", worldDir(gone.World), idDir(gone.ID))); err != nil {
+		return err
+	}
+	v, err := readValues(m.valuesPath(gone.ID))
+	if err != nil {
+		return err
+	}
+	delete(v.Worlds, gone.World)
+	return writeValues(m.valuesPath(gone.ID), v)
+}

@@ -1,0 +1,1046 @@
+package gmcpkg
+
+// Installing and updating: a Prepare call fetches and verifies everything and returns what
+// the player must be shown; Commit, given the player's answers, puts it in place. The
+// library never asks anything itself.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Actions of a Change.
+const (
+	ActionNew       = "new"
+	ActionUpdate    = "update"
+	ActionReinstall = "reinstall"
+	ActionOlder     = "older"
+	ActionRefused   = "refused"
+)
+
+// PermissionAsk is a permission a package declares, with whether it is already granted.
+type PermissionAsk struct {
+	Name    string `json:"name"`
+	Reason  string `json:"reason"`
+	Granted bool   `json:"granted,omitempty"`
+}
+
+// Change is one package a plan would put in place, with everything consent needs.
+type Change struct {
+	World       string `json:"world,omitempty"`
+	ID          string `json:"id,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Version     string `json:"version,omitempty"`
+	From        string `json:"from,omitempty"` // the installed version
+	Action      string `json:"action"`
+	Error       string `json:"error,omitempty"` // why it cannot be installed
+
+	Source     string `json:"source,omitempty"`
+	File       string `json:"file,omitempty"`
+	Dependency bool   `json:"dependency,omitempty"`
+
+	Trust     Path   `json:"trust,omitempty"` // why its code may run, or "data only"
+	Signer    string `json:"signer,omitempty"`
+	OldSigner string `json:"old_signer,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	License   string `json:"license,omitempty"`
+
+	Autorun    bool   `json:"autorun"`            // starts by itself unless the player says otherwise
+	Language   string `json:"language,omitempty"` // of the code that would run
+	HasCode    bool   `json:"has_code,omitempty"`
+	Contained  bool   `json:"contained,omitempty"`
+	FullAccess bool   `json:"full_access,omitempty"`
+	NeedsRun   bool   `json:"needs_run_approval,omitempty"`
+
+	CanTrustFile bool   `json:"can_trust_file,omitempty"` // the player may choose to run it
+	CanTrustGame string `json:"can_trust_game,omitempty"` // the origin the player may trust
+
+	Permissions []PermissionAsk `json:"permissions,omitempty"`
+	Settings    []Setting       `json:"settings,omitempty"`
+	Files       []File          `json:"files,omitempty"`
+	Download    int             `json:"download_bytes,omitempty"`
+}
+
+// Plan is what a Prepare call found.
+type Plan struct {
+	Changes  []Change `json:"changes"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// Installable reports whether committing would change anything.
+func (p Plan) Installable() bool {
+	return slices.ContainsFunc(p.Changes, func(c Change) bool { return c.Action != ActionRefused })
+}
+
+// Approval is the player's answers to a plan. Everything defaults to no.
+type Approval struct {
+	Run       []string            `json:"run,omitempty"`        // ids allowed to run code
+	Grant     map[string][]string `json:"grant,omitempty"`      // id -> permissions allowed
+	TrustFile []string            `json:"trust_file,omitempty"` // ids whose opened file the player trusts
+}
+
+// ErrNotApproved means the plan needs an approval that was not given; nothing was changed.
+var ErrNotApproved = errors.New("the player has not approved this")
+
+// ErrStale means the installed packages changed after the plan was made.
+var ErrStale = errors.New("installed packages changed; plan again")
+
+type item struct {
+	*planned
+	change   Change
+	explicit bool
+	origin   string
+	listed   bool
+	newKey   string // an opened file's trusted key moves to this one by rotation
+	linked   string // a developer folder run in place
+}
+
+// Pending is a prepared plan.
+type Pending struct {
+	Plan       Plan
+	m          *Manager
+	items      []*item
+	before     map[string]string // record key -> manifest hash seen when planning
+	noActivate bool
+	pin        bool
+}
+
+// Request says what to install from the sources.
+type Request struct {
+	ID         string `json:"id"`
+	Version    string `json:"version,omitempty"` // a range
+	Source     string `json:"source,omitempty"`  // only this source; moves an installed package to it
+	World      string `json:"world,omitempty"`   // "" installs into the shared library
+	NoActivate bool   `json:"no_activate,omitempty"`
+	Pin        bool   `json:"pin,omitempty"`
+}
+
+func recordKey(world, id string) string { return world + "\x00" + id }
+
+// visible is what a package installed into world may use: that world's, then the shared ones.
+func visible(d *disk, world string) []have {
+	var out []have
+	scopes := []string{world, ""}
+	if world == "" {
+		scopes = scopes[1:]
+	}
+	for _, w := range scopes {
+		for _, key := range sortedKeys(d.Installed) {
+			if r := d.Installed[key]; r.World == w {
+				out = append(out, have{w, r, Manifest{ID: r.ID, Provides: r.Provides, ABI: r.ABI}, r.Origin})
+			}
+		}
+	}
+	return out
+}
+
+func (m *Manager) resolverFor(s *session, world string) *resolver {
+	r := s.c.resolver(m.cfg.Languages)
+	r.features, r.caps, r.abi, r.world = m.cfg.Features, m.cfg.Capabilities, m.cfg.ABI, world
+	r.installed = visible(s.d, world)
+	r.refresh, r.skip, r.only = map[string]bool{}, map[string]bool{}, map[string]*Source{}
+	return r
+}
+
+func (m *Manager) pending(s *session) *Pending {
+	p := &Pending{m: m, before: map[string]string{}, Plan: Plan{Changes: []Change{}, Warnings: s.warnings}}
+	for key, r := range s.d.Installed {
+		p.before[key] = r.Manifest + "|" + string(r.Path)
+	}
+	return p
+}
+
+// PrepareInstall plans installing an id and what it needs from the sources.
+func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := m.resolverFor(s, req.World)
+	r.refresh[req.ID] = true
+	rec := s.d.Installed[recordKey(req.World, req.ID)]
+	switch {
+	case req.Source != "":
+		src := s.sources[req.Source]
+		if src == nil {
+			return nil, errors.Join(fmt.Errorf("source %s is not available", req.Source), asError(s.warnings))
+		}
+		r.only[req.ID] = src
+	case rec != nil && rec.Source != "":
+		// An installed package stays with its repository unless the player moves it.
+		src := s.sources[rec.Source]
+		if src == nil {
+			return nil, errors.Join(fmt.Errorf("%s came from source %s, which is not available", req.ID, rec.Source), asError(s.warnings))
+		}
+		r.only[req.ID] = src
+	}
+	if rec != nil && req.Version == "" {
+		for _, h := range rec.Failed {
+			r.skip[h] = true
+		}
+	}
+	_, err = r.need(Need{ID: req.ID, Version: req.Version}, nil)
+	if kerr := m.keep(s); kerr != nil {
+		return nil, kerr
+	}
+	if err != nil {
+		return nil, errors.Join(err, asError(s.warnings))
+	}
+	p := m.pending(s)
+	p.noActivate, p.pin = req.NoActivate, req.Pin
+	for _, pl := range r.out {
+		it := &item{planned: pl, origin: pl.src.pin, listed: pl.src.certified, explicit: pl.Package.Manifest.ID == req.ID}
+		if err := m.describe(s.d, p, r, it); err != nil {
+			return nil, err
+		}
+	}
+	return p, m.checkSet(s.d, p, req.ID)
+}
+
+func asError(warnings []string) error {
+	if len(warnings) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(warnings, "; "))
+}
+
+// PrepareUpdate plans moving an installed package to the newest release of its source.
+func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending, error) {
+	d, err := m.load()
+	if err != nil {
+		return nil, err
+	}
+	rec := d.Installed[recordKey(world, id)]
+	switch {
+	case rec == nil:
+		return nil, fmt.Errorf("%s is not installed", id)
+	case rec.Pinned:
+		return nil, fmt.Errorf("%s is pinned at %s", id, rec.Version)
+	case rec.Source == "":
+		return nil, fmt.Errorf("%s did not come from a source", id)
+	}
+	p, err := m.PrepareInstall(ctx, Request{ID: id, World: world, Version: ">=" + core(rec.Version)})
+	if err != nil {
+		return nil, err
+	}
+	// An update keeps what the player chose, including whether it was asked for by name.
+	for _, it := range p.items {
+		if it.change.ID == id {
+			it.explicit = rec.Explicit
+		}
+	}
+	return p, nil
+}
+
+// core is a version without pre-release or build, for use in a range.
+func core(v string) string {
+	v, _, _ = strings.Cut(v, "+")
+	v, _, _ = strings.Cut(v, "-")
+	return v
+}
+
+// Update is a newer or withdrawn release of something installed.
+type Update struct {
+	World  string `json:"world,omitempty"`
+	ID     string `json:"id"`
+	From   string `json:"from"`
+	To     string `json:"to,omitempty"`
+	Source string `json:"source"`
+	Pinned bool   `json:"pinned,omitempty"`
+	Yanked string `json:"yanked,omitempty"` // the installed release was withdrawn
+}
+
+// Updates asks each installed package's source. Yanked releases are also marked on the record.
+func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := []Update{}
+	yanked := map[string]string{}
+	for _, key := range sortedKeys(s.d.Installed) {
+		rec := s.d.Installed[key]
+		src := s.sources[rec.Source]
+		if src == nil {
+			continue
+		}
+		u := Update{World: rec.World, ID: rec.ID, From: rec.Version, Source: rec.Source, Pinned: rec.Pinned}
+		for _, rel := range src.releases[rec.ID] {
+			if rel.Manifest == rec.Manifest && rel.Yanked {
+				u.Yanked = rel.Reason
+				if u.Yanked == "" {
+					u.Yanked = "withdrawn"
+				}
+			}
+		}
+		r := m.resolverFor(s, rec.World)
+		for _, h := range rec.Failed {
+			r.skip[h] = true
+		}
+		if list := r.releases(src, rec.ID, ""); len(list) > 0 && newer(list[0].Version, rec.Version) {
+			u.To = list[0].Version
+		}
+		yanked[key] = u.Yanked
+		if u.To != "" || u.Yanked != "" {
+			out = append(out, u)
+		}
+	}
+	if err := m.keep(s); err != nil {
+		return nil, nil, err
+	}
+	return out, s.warnings, m.update(func(d *disk) error {
+		for key, why := range yanked {
+			if r := d.Installed[key]; r != nil {
+				r.Yanked = why
+			}
+		}
+		return nil
+	})
+}
+
+// FileRequest opens package files the player dropped or chose (document 07, section 3A).
+type FileRequest struct {
+	Paths []string `json:"paths"`
+	World string   `json:"world,omitempty"`
+	// Unverified runs them with no signature check. Developer mode must be on.
+	Unverified bool `json:"unverified,omitempty"`
+	NoActivate bool `json:"no_activate,omitempty"`
+}
+
+// PrepareFiles plans installing package files, listed and confirmed together. A file that
+// cannot be installed appears as refused, with the reason. Nothing is run or installed.
+func (m *Manager) PrepareFiles(ctx context.Context, req FileRequest) (*Pending, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Unverified && !s.d.Developer {
+		return nil, errors.New("unverified files need developer mode")
+	}
+	var items []*item
+	var refused []Change
+	for _, path := range req.Paths {
+		it, err := m.openFile(ctx, s, path, req)
+		if err != nil {
+			refused = append(refused, Change{File: path, Action: ActionRefused, Error: err.Error()})
+			continue
+		}
+		items = append(items, it)
+	}
+	return m.planGiven(s, req.World, "", items, refused, req.NoActivate)
+}
+
+// openFile reads one file the player named, or fetches it from an https address.
+func (m *Manager) openFile(ctx context.Context, s *session, path string, req FileRequest) (*item, error) {
+	var b []byte
+	var err error
+	if strings.Contains(path, "://") {
+		if b, err = fetchURL(ctx, m.cfg.HTTP, path, m.cfg.Limits.archive()); err != nil {
+			return nil, err
+		}
+	} else if b, err = readLocal(path, m.cfg.Limits.archive()); err != nil {
+		return nil, err
+	}
+	pkg, err := openAny(b)
+	if err != nil {
+		return nil, err
+	}
+	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b}}, origin: "file", explicit: true}
+	it.change.File = path
+	id := pkg.Manifest.ID
+	if req.Unverified {
+		it.Path, it.origin = Developer, "unverified:file"
+		return it, nil
+	}
+	if it.Path, err = s.c.Verify(pkg, nil); err != nil {
+		return nil, err
+	}
+	key := "file|" + id + "|" + pkg.Manifest.Version
+	if old, ok := s.c.State.Releases[key]; ok && old != pkg.SHA {
+		return nil, fmt.Errorf("%s %s changed after it was first seen", id, pkg.Manifest.Version)
+	}
+	s.c.State.Releases[key] = pkg.SHA
+	// Path D2: signed by a key nobody else vouches for; the player may trust it for this id.
+	if signer := signerOf(pkg); it.Path == DataOnly && signer != "" {
+		switch old := s.d.Files[id]; {
+		case old == signer:
+			it.Path = FileAuthor
+		case old != "":
+			handed, err := rotated(pkg, s.c.State.Revocations, old, signer, s.c.Now())
+			if err != nil {
+				return nil, err
+			}
+			if handed {
+				it.Path, it.newKey = FileAuthor, signer
+			} else {
+				it.change.CanTrustFile, it.change.OldSigner = true, old
+			}
+		default:
+			it.change.CanTrustFile = true
+		}
+	}
+	return it, nil
+}
+
+// signerOf is the author key id of an already verified package, or "".
+func signerOf(p *Package) string {
+	public, _ := p.Records["author"]["public_key"].(string)
+	_, id, err := ParsePublic(public)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// PrepareFolder plans installing a developer's source folder, with no signature or hashes to
+// write first (part V, section 4C). With link, Load reads the folder itself every time, so a
+// reload picks up edits; without it the files are copied.
+func (m *Manager) PrepareFolder(ctx context.Context, dir, world string, link bool) (*Pending, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !s.d.Developer {
+		return nil, errors.New("installing a folder needs developer mode")
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, err
+	}
+	b, pkg, err := buildFolder(dir)
+	if err != nil {
+		return nil, err
+	}
+	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: Developer}}, origin: "unverified:folder", explicit: true}
+	it.change.File = dir
+	if link {
+		it.linked = dir
+	}
+	return m.planGiven(s, world, "", []*item{it}, nil, false)
+}
+
+// buildFolder reads a source folder as an unsigned release.
+func buildFolder(dir string) ([]byte, *Package, error) {
+	_, man, payload, err := readSource(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := writeArchive(man, payload, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	pkg, err := Open(b)
+	return b, pkg, err
+}
+
+// Offer is what a source states about a package it offers (document 07, section 1).
+type Offer struct {
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Manifest string `json:"manifest_sha256"`
+	Size     int    `json:"size"`
+	URL      string `json:"url,omitempty"`
+	Data     []byte `json:"data,omitempty"` // when the protocol delivered the bytes itself
+}
+
+// PrepareOffers plans the packages a connected game offers (part V, section 4B, "A game's
+// own packages"). origin comes from GameOrigin for the address actually connected to, never
+// from anything the game says.
+func (m *Manager) PrepareOffers(ctx context.Context, world, origin string, offers []Offer) (*Pending, error) {
+	s, err := m.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if origin == "" {
+		return nil, errors.New("no game origin")
+	}
+	if world == "" {
+		world = origin
+	}
+	var items []*item
+	var refused []Change
+	for _, o := range offers {
+		it, err := m.openOffer(ctx, s, origin, o)
+		if err != nil {
+			var changed *KeyChangedError
+			if errors.As(err, &changed) {
+				if kerr := m.keep(s); kerr != nil {
+					return nil, kerr
+				}
+				return nil, err
+			}
+			refused = append(refused, Change{World: world, ID: o.ID, Version: o.Version, Action: ActionRefused, Error: err.Error()})
+			continue
+		}
+		items = append(items, it)
+	}
+	return m.planGiven(s, world, "game:"+origin, items, refused, false)
+}
+
+func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Offer) (*item, error) {
+	from := "game:" + origin
+	b, cached := m.cache.get(from, o.Manifest)
+	var pkg *Package
+	var err error
+	if cached {
+		if pkg, err = openAny(b); err != nil || pkg.SHA != o.Manifest {
+			m.cache.drop(from, o.Manifest)
+			cached = false
+		}
+	}
+	if !cached {
+		switch {
+		case o.Size > m.cfg.Limits.archive():
+			return nil, errors.New("archive too large")
+		case o.Data != nil:
+			b = o.Data
+		case o.URL != "":
+			u, err := checkHTTPS(o.URL)
+			if err != nil {
+				return nil, err
+			}
+			host := origin[:strings.LastIndex(origin, ":")]
+			same := func(h string) bool { return strings.EqualFold(h, u.Hostname()) }
+			if !same(strings.Trim(host, "[]")) && !slices.ContainsFunc(m.cfg.HTTP.AllowHosts, same) {
+				return nil, fmt.Errorf("%s is not the game's own host", u.Hostname())
+			}
+			if b, err = fetchURL(ctx, m.cfg.HTTP, o.URL, m.cfg.Limits.archive()); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, errors.New("the offer has neither an address nor the bytes")
+		}
+		if o.Size != 0 && len(b) != o.Size {
+			return nil, errors.New("the size differs from the offer")
+		}
+		if pkg, err = openAny(b); err != nil {
+			return nil, err
+		}
+	}
+	man := pkg.Manifest
+	if man.ID != o.ID || man.Version != o.Version || pkg.SHA != o.Manifest {
+		return nil, errors.New("the archive is not the offered release")
+	}
+	if rules.Kinds[man.Kind].Scope == "global" || !man.Allows("world") {
+		return nil, errors.New("a game's package is world scope and never an extension")
+	}
+	key := from + "|" + man.ID + "|" + man.Version
+	if old, ok := s.c.State.Releases[key]; ok && old != pkg.SHA {
+		return nil, fmt.Errorf("%s %s changed after it was first seen", man.ID, man.Version)
+	}
+	trusted := s.d.Games[origin]
+	path, err := s.c.Verify(pkg, &Source{pin: from, trusted: trusted})
+	if err != nil {
+		return nil, err
+	}
+	s.c.State.Releases[key] = pkg.SHA
+	m.cache.put(from, o.Manifest, b)
+	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true}
+	if path == Trusted {
+		it.Path = Game
+	}
+	if path == DataOnly && !trusted && signerOf(pkg) != "" {
+		it.change.CanTrustGame = origin
+	}
+	return it, nil
+}
+
+// planGiven resolves packages already in hand (files, a folder, a game's offers).
+func (m *Manager) planGiven(s *session, world, game string, items []*item, refused []Change, noActivate bool) (*Pending, error) {
+	r := m.resolverFor(s, world)
+	r.game = game
+	byPackage := map[*planned]*item{}
+	for _, it := range items {
+		r.offered = append(r.offered, it.planned)
+		r.refresh[it.Package.Manifest.ID] = true
+		byPackage[it.planned] = it
+	}
+	refuse := func(it *item, err error) {
+		c := it.change
+		c.World, c.ID, c.Version, c.Title = world, it.Package.Manifest.ID, it.Package.Manifest.Version, it.Package.Manifest.Title
+		c.Action, c.Error, c.CanTrustFile, c.CanTrustGame = ActionRefused, err.Error(), false, ""
+		refused = append(refused, c)
+	}
+	for _, it := range items {
+		man := it.Package.Manifest
+		if !r.fits(man.Targets) {
+			refuse(it, errors.New("not for this platform"))
+			continue
+		}
+		outs := len(r.out)
+		if err := r.add(it.planned, nil); err != nil {
+			for _, q := range r.out[outs:] {
+				delete(r.chosen, q.Package.Manifest.ID)
+			}
+			r.out = r.out[:outs]
+			refuse(it, err)
+		} else if r.chosen[man.ID] != it.planned {
+			refuse(it, fmt.Errorf("another version of %s is in the same plan", man.ID))
+		}
+	}
+	if err := m.keep(s); err != nil {
+		return nil, err
+	}
+	p := m.pending(s)
+	p.noActivate = noActivate
+	for _, pl := range r.out {
+		it := byPackage[pl]
+		if it == nil { // a dependency from a source
+			it = &item{planned: pl, origin: pl.src.pin, listed: pl.src.certified}
+		}
+		if err := m.describe(s.d, p, r, it); err != nil {
+			refuse(it, err)
+		}
+	}
+	p.Plan.Changes = append(p.Plan.Changes, refused...)
+	if err := m.checkSet(s.d, p, ""); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// contained reports whether the host runs this package's code in a sandbox.
+func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
+	if !slices.Contains(m.cfg.Contained, lang) {
+		return false
+	}
+	enforced := false
+	for _, t := range man.Targets {
+		if t.Platform == m.cfg.Platform || t.Platform == "any" || t.Platform == "gnext" {
+			if t.Sandbox == "none" {
+				return false
+			}
+			enforced = enforced || t.Sandbox == "enforced"
+		}
+	}
+	// A sole-signed release runs unasked only when written for a sandbox (part V, 4A).
+	return trust != Sole || enforced
+}
+
+// permissionInfo says whether a permission means anything on this host and whether it needs
+// client-wide use. An undefined name of the host's own platform is an error (part II, 3.1).
+func (m *Manager) permissionInfo(name string) (globalOnly, mine bool, err error) {
+	platform, ok := platformOf(name)
+	if !ok {
+		rule, ok := permission(name)
+		if !ok {
+			return false, false, fmt.Errorf("unknown permission %q", name)
+		}
+		return rule.GlobalOnly, true, nil
+	}
+	for def, global := range m.cfg.Permissions {
+		if def == name || strings.HasSuffix(def, ":") && len(name) > len(def) && strings.HasPrefix(name, def) {
+			return global, true, nil
+		}
+	}
+	own := platform == m.cfg.Platform
+	for def := range m.cfg.Permissions {
+		p, _ := platformOf(def)
+		own = own || p == platform
+	}
+	if own {
+		return false, false, fmt.Errorf("this host does not define the permission %q", name)
+	}
+	return false, false, nil
+}
+
+// describe fills a Change and adds the item to the plan, unless nothing would change.
+func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
+	man := it.Package.Manifest
+	world := r.world
+	if err := m.cfg.Limits.check(len(it.Archive), man); err != nil {
+		return fmt.Errorf("%s: this host cannot take it: %w", man.ID, err)
+	}
+	if world != "" && !man.Allows("world") {
+		return fmt.Errorf("%s is a client-wide package and cannot be installed into one world", man.ID)
+	}
+	c := it.change
+	c.World, c.ID, c.Title, c.Description, c.Kind, c.Version = world, man.ID, man.Title, man.Description, man.Kind, man.Version
+	c.Source, c.Trust, c.License, c.Download = it.Source, it.Path, man.License, len(it.Archive)
+	c.Signer, c.Dependency = signerOf(it.Package), !it.explicit
+	c.Settings, c.Files = man.Settings, man.Files
+	c.Autorun = man.Autorun == nil || *man.Autorun
+	if man.Publisher != nil {
+		c.Publisher = man.Publisher.Name
+	}
+
+	rec := d.Installed[recordKey(world, man.ID)]
+	c.Action = ActionNew
+	if rec != nil {
+		c.From = rec.Version
+		switch {
+		case rec.Manifest == it.Package.SHA:
+			c.Action = ActionReinstall
+			if rec.Path == it.Path && rec.Archive == Hash(it.Archive) && rec.Linked == it.linked {
+				if it.explicit && !rec.Explicit {
+					break // it becomes something the player asked for
+				}
+				return nil
+			}
+		case newer(man.Version, rec.Version):
+			c.Action = ActionUpdate
+		case newer(rec.Version, man.Version):
+			c.Action = ActionOlder
+		default:
+			c.Action = ActionReinstall
+		}
+		if rec.Source != "" && rec.Source != it.Source {
+			p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%s moves away from source %s", man.ID, rec.Source))
+		}
+	}
+	rule := rules.Kinds[man.Kind]
+	// Code is a chosen entry, a library's modules, or another host's package.
+	c.HasCode = it.entry != nil || len(man.Provides) > 0 || rule.Permissions && !rule.Entries
+	switch {
+	case it.entry != nil:
+		c.Language = it.entry.Lang
+	case len(man.Provides) > 0:
+		c.Language = man.Provides[0].Lang
+	}
+	if len(man.Entries) > 0 && it.entry == nil {
+		p.Plan.Warnings = append(p.Plan.Warnings, man.ID+": not_implemented: no entry this host can run")
+	}
+	runs := c.HasCode && (it.Path.RunsCode() || c.CanTrustFile)
+	if runs {
+		c.Contained = m.contained(man, c.Language, it.Path)
+		c.FullAccess = !c.Contained
+		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin
+		c.NeedsRun = it.Path.RunsCode() && !c.Contained && !approved
+	}
+	clientWide := world == "" && man.Allows("global")
+	for _, perm := range man.Permissions {
+		globalOnly, mine, err := m.permissionInfo(perm.Name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", man.ID, err)
+		}
+		if !mine || globalOnly && !clientWide {
+			continue
+		}
+		c.Permissions = append(c.Permissions, PermissionAsk{perm.Name, perm.Reason, d.Grants[grantKey(grantWhere(world), man.ID, c.Signer)][perm.Name]})
+	}
+	// A pending plan holds the archive only; the files are unpacked again at Commit.
+	header := *it.Package
+	header.Files = nil
+	it.Package = &header
+	it.change = c
+	p.items = append(p.items, it)
+	p.Plan.Changes = append(p.Plan.Changes, c)
+	return nil
+}
+
+// checkSet refuses a plan that would leave installed packages broken: a version a dependent
+// cannot use, a pinned package moved, or a conflict. asked is the id the player named.
+func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
+	replacing := map[string]*item{}
+	for _, it := range p.items {
+		replacing[recordKey(it.change.World, it.change.ID)] = it
+	}
+	for _, it := range p.items {
+		man := it.Package.Manifest
+		key := recordKey(it.change.World, man.ID)
+		if rec := d.Installed[key]; rec != nil && rec.Pinned && rec.Manifest != it.Package.SHA && man.ID != asked {
+			return fmt.Errorf("%s is pinned at %s", man.ID, rec.Version)
+		}
+		for _, k := range sortedKeys(d.Installed) {
+			other := d.Installed[k]
+			if replacing[k] != nil {
+				continue
+			}
+			for _, l := range other.Requires {
+				if recordKey(l.World, l.ID) == key && !satisfies(l, man) {
+					return fmt.Errorf("%s %s would break %s, which needs %s %s", man.ID, man.Version, other.ID, l.name(), l.Range)
+				}
+			}
+			together := other.World == it.change.World || other.World == "" || it.change.World == ""
+			if together && (slices.Contains(man.Conflicts, other.ID) || slices.Contains(other.Conflicts, man.ID)) {
+				return fmt.Errorf("%s conflicts with installed %s", man.ID, other.ID)
+			}
+		}
+		for _, o := range p.items {
+			if slices.Contains(man.Conflicts, o.change.ID) {
+				return fmt.Errorf("%s conflicts with %s", man.ID, o.change.ID)
+			}
+		}
+	}
+	return nil
+}
+
+func (l Lock) name() string {
+	if l.Library != "" {
+		return "library " + l.Library
+	}
+	return l.ID
+}
+
+// satisfies reports whether a manifest still meets a recorded requirement.
+func satisfies(l Lock, man Manifest) bool {
+	if l.Library == "" {
+		return InRange(man.Version, l.Range)
+	}
+	return slices.ContainsFunc(man.Provides, func(p Provide) bool {
+		return p.ID == l.Library && p.Lang == l.Lang && InRange(p.Version, l.Range)
+	})
+}
+
+// releaseDir is where one installed archive lives.
+func releaseDir(man Manifest, archive []byte) string {
+	return filepath.Join("store", idDir(man.ID), man.Version+"-"+Hash(archive)[:16])
+}
+
+// extract puts a release in the store, complete or not at all: the archive, its manifest and
+// signature records apart (so loading need not unpack again), and the files.
+func (m *Manager) extract(dir string, archive []byte) error {
+	pkg, err := openAny(archive)
+	if err != nil {
+		return err
+	}
+	final := m.path(dir)
+	if h, err := m.header(dir); err == nil && h.SHA == pkg.SHA && m.intact(dir, h) == nil {
+		return nil
+	}
+	if err := os.MkdirAll(m.path("tmp"), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(m.path("tmp"), "x-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	write := func(name string, b []byte) error {
+		// Names passed goodName, which excludes "..", "." and absolute paths.
+		if !goodName(name) || !fs.ValidPath(name) {
+			return fmt.Errorf("bad file name %q", name)
+		}
+		f := filepath.Join(tmp, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(f, b, 0o600)
+	}
+	man, err := Canonical(pkg.Raw)
+	if err != nil {
+		return err
+	}
+	if err := write("package", archive); err != nil {
+		return err
+	}
+	if err := write("meta/manifest.json", man); err != nil {
+		return err
+	}
+	for name, rec := range pkg.Records {
+		b, err := Canonical(rec)
+		if err != nil {
+			return err
+		}
+		if err := write("meta/signatures/"+name+".json", b); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "files"), 0o700); err != nil {
+		return err
+	}
+	for name, b := range pkg.Files {
+		if err := write("files/"+name, b); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(final); err != nil {
+		return err
+	}
+	return os.Rename(tmp, final)
+}
+
+// header reads an installed release's manifest and records, without its files.
+func (m *Manager) header(dir string) (*Package, error) {
+	mb, err := readLocal(m.path(dir, "meta", "manifest.json"), rules.Limits.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	p := &Package{Records: map[string]Object{}}
+	if p.Raw, err = Parse(mb); err != nil {
+		return nil, err
+	}
+	if p.SHA, err = CanonicalHash(p.Raw); err != nil {
+		return nil, err
+	}
+	if err := decode(p.Raw, &p.Manifest); err != nil {
+		return nil, err
+	}
+	records, err := filepath.Glob(m.path(dir, "meta", "signatures", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range records {
+		b, err := readLocal(f, rules.Limits.Manifest)
+		if err != nil {
+			return nil, err
+		}
+		if p.Records[strings.TrimSuffix(filepath.Base(f), ".json")], err = Parse(b); err != nil {
+			return nil, err
+		}
+	}
+	return p, p.Manifest.validate()
+}
+
+// intact checks an installed release's files against its manifest: none missing, changed or
+// added. Files are hashed as they are read.
+func (m *Manager) intact(dir string, pkg *Package) error {
+	want := map[string]File{}
+	for _, f := range pkg.Manifest.Files {
+		want[f.Path] = f
+	}
+	root := m.path(dir, "files")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		f, ok := want[rel]
+		if !ok || !d.Type().IsRegular() {
+			return fmt.Errorf("installed folder holds an unlisted file: %s", rel)
+		}
+		sum, size, err := hashFile(path)
+		if err != nil || sum != f.SHA || size != f.Size {
+			return fmt.Errorf("installed file %s changed", rel)
+		}
+		delete(want, rel)
+		return nil
+	})
+	if err == nil && len(want) > 0 {
+		err = fmt.Errorf("%d installed files are missing", len(want))
+	}
+	return err
+}
+
+// Commit puts the plan in place as the player approved it: all of it, or nothing. Run the
+// "install" or "upgrade" event afterwards, and call Revert if it fails.
+func (p *Pending) Commit(a Approval) ([]Installed, error) {
+	if len(p.items) == 0 {
+		if p.Plan.Installable() || len(p.Plan.Changes) == 0 {
+			return []Installed{}, nil
+		}
+		return nil, errors.New("nothing in this plan can be installed")
+	}
+	for _, it := range p.items {
+		if it.change.NeedsRun && !slices.Contains(a.Run, it.change.ID) {
+			return nil, fmt.Errorf("%w: running %s with full access", ErrNotApproved, it.change.ID)
+		}
+		for _, name := range a.Grant[it.change.ID] {
+			if !slices.ContainsFunc(it.change.Permissions, func(q PermissionAsk) bool { return q.Name == name }) {
+				return nil, fmt.Errorf("%s does not ask for %s", it.change.ID, name)
+			}
+		}
+	}
+	m := p.m
+	now := stamp(m.cfg.Now())
+	var out []Installed
+	err := m.update(func(d *disk) error {
+		for _, it := range p.items {
+			key := recordKey(it.change.World, it.change.ID)
+			got := ""
+			if r := d.Installed[key]; r != nil {
+				got = r.Manifest + "|" + string(r.Path)
+			}
+			if got != p.before[key] {
+				return ErrStale
+			}
+			for _, l := range it.deps {
+				dep := recordKey(l.World, l.ID)
+				if !slices.ContainsFunc(p.items, func(o *item) bool { return recordKey(o.change.World, o.change.ID) == dep }) &&
+					(d.Installed[dep] == nil || d.Installed[dep].Manifest != l.Manifest) {
+					return ErrStale
+				}
+			}
+		}
+		for _, it := range p.items {
+			man, c := it.Package.Manifest, it.change
+			dir := releaseDir(man, it.Archive)
+			if err := m.extract(dir, it.Archive); err != nil {
+				return err
+			}
+			trust := it.Path
+			if c.CanTrustFile && slices.Contains(a.TrustFile, c.ID) {
+				trust, d.Files[c.ID] = FileAuthor, c.Signer
+			}
+			if it.newKey != "" {
+				d.Files[c.ID] = it.newKey
+			}
+			key := recordKey(c.World, c.ID)
+			old := d.Installed[key]
+			rec := &Installed{World: c.World, ID: c.ID, Version: man.Version, Manifest: it.Package.SHA, Archive: Hash(it.Archive),
+				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description,
+				Source: it.Source, Origin: it.origin, Path: trust, Signer: c.Signer, Listed: it.listed,
+				Entry: it.entry, Requires: it.deps, Provides: man.Provides, ABI: man.ABI, Conflicts: man.Conflicts,
+				Permissions: man.Permissions, ClientWide: c.World == "" && man.Allows("global"),
+				Explicit: it.explicit, Default: !p.noActivate, Pinned: p.pin && it.explicit,
+				Autorun:     man.Autorun == nil || *man.Autorun,
+				RunApproved: slices.Contains(a.Run, c.ID) || slices.Contains(a.TrustFile, c.ID), InstalledAt: now, UpdatedAt: now}
+			rec.Linked = it.linked
+			if old != nil {
+				// The player's choices outlive the version.
+				rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = old.Disabled, old.DisabledBy, old.Default, old.Order, old.Worlds
+				rec.Pinned, rec.Options, rec.Failed, rec.InstalledAt = old.Pinned || rec.Pinned, old.Options, old.Failed, old.InstalledAt
+				rec.Explicit, rec.AutoStart = old.Explicit || it.explicit, old.AutoStart
+				rec.RunApproved = rec.RunApproved || old.RunApproved && old.Signer == rec.Signer && old.Origin == rec.Origin
+				rec.Previous = old.Previous
+				if old.Manifest != rec.Manifest {
+					prev := *old
+					prev.Previous = nil
+					rec.Previous = &prev
+					if err := m.snapshotStorage(c.ID); err != nil {
+						return err
+					}
+				}
+			}
+			d.Installed[key] = rec
+			// Grants are kept per package and signing key.
+			if len(c.Permissions) > 0 {
+				k := grantKey(grantWhere(c.World), c.ID, c.Signer)
+				if d.Grants[k] == nil {
+					d.Grants[k] = map[string]bool{}
+				}
+				for _, ask := range c.Permissions {
+					if slices.Contains(a.Grant[c.ID], ask.Name) {
+						d.Grants[k][ask.Name] = true
+					}
+				}
+			}
+		}
+		// Whatever used a replaced release now uses the new one.
+		for _, r := range d.Installed {
+			for i, l := range r.Requires {
+				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
+					r.Requires[i].Version, r.Requires[i].Manifest = dep.Version, dep.Manifest
+				}
+			}
+		}
+		d.dropOrphans()
+		for _, it := range p.items {
+			if r := d.Installed[recordKey(it.change.World, it.change.ID)]; r != nil {
+				out = append(out, *r)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := m.collect(); err != nil {
+		return out, err
+	}
+	return out, m.cache.Prune(m.cfg.CacheLimit)
+}

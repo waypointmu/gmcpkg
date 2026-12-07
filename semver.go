@@ -76,8 +76,11 @@ func InRange(v, rng string) bool {
 		return v == rng
 	}
 	for _, c := range strings.Fields(rng) {
+		if c == "*" {
+			continue
+		}
 		op := ""
-		for _, o := range []string{">=", "<=", "^", ">", "<", "="} {
+		for _, o := range []string{">=", "<=", "^", "~", ">", "<", "="} {
 			if rest, ok := strings.CutPrefix(c, o); ok {
 				op, c = o, rest
 				break
@@ -107,6 +110,9 @@ func InRange(v, rng string) bool {
 			for i := 0; i <= lock; i++ {
 				ok = ok && ver.n[i] == want.n[i]
 			}
+		case "~":
+			// ~1.2 is below 1.3.0; ~1 is below 2.0.0.
+			ok = d >= 0 && ver.n[0] == want.n[0] && (want.parts < 2 || ver.n[1] == want.n[1])
 		default: // bare or "=": the stated parts match
 			for i := range want.parts {
 				ok = ok && ver.n[i] == want.n[i]

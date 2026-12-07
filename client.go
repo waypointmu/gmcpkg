@@ -1,6 +1,7 @@
 package gmcpkg
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,14 +14,19 @@ import (
 type Path string
 
 const (
-	Sole      Path = "sole-signed"
-	Trusted   Path = "trusted repository"
-	Developer Path = "developer mode"
-	DataOnly  Path = "data only"
+	// File is a file the player opened and chose to trust, for that author and id.
+	FileAuthor Path = "trusted file author"
+	Sole       Path = "sole-signed"
+	Trusted    Path = "trusted repository"
+	Developer  Path = "developer mode"
+	DataOnly   Path = "data only"
+	Game       Path = "trusted game"
 )
 
 // RunsCode reports whether the path permits code.
-func (p Path) RunsCode() bool { return p == Sole || p == Trusted || p == Developer }
+func (p Path) RunsCode() bool {
+	return p == Sole || p == Trusted || p == Developer || p == Game || p == FileAuthor
+}
 
 // State is what a host must keep between runs.
 type State struct {
@@ -38,7 +44,13 @@ type Client struct {
 	State     State
 	Now       func() time.Time
 	Developer bool // developer mode, off unless the player turns it on
-	sources   []*Source
+	// Cache, when set, keeps downloads by hash and reuses them.
+	Cache *Cache
+	// Alternates lets the client fetch a tar+zstd rendition when a release lists one.
+	Alternates bool
+	// Limits are the host's own, tighter than the standard's.
+	Limits  Limits
+	sources []*Source
 }
 
 // NewClient makes a client. chain is the verified root chain built into the host.
@@ -56,6 +68,8 @@ type Source struct {
 	unverified bool // developer mode
 	scope      []string
 	files      fs.FS
+	pin        string // what pins and the cache are kept under
+	repoID     string
 	items      map[string]indexItem
 	releases   map[string][]Release
 }
@@ -90,7 +104,8 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		return nil, errors.New("unknown repository format")
 	}
 	s := &Source{Name: name, files: files, scope: rm.Scope.Namespaces, trusted: opt.TrustCode, unverified: opt.Unverified,
-		items: map[string]indexItem{}, releases: map[string][]Release{}}
+		repoID: rm.Repo.ID, items: map[string]indexItem{}, releases: map[string][]Release{}}
+	sequence := ""
 
 	if !opt.Unverified {
 		sig, err := readPinned(files, "repo.sig.json", "")
@@ -131,7 +146,14 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		if err != nil || c.Now().After(expires) {
 			return nil, errors.New("repository manifest has expired")
 		}
-		if rm.Sequence < c.State.Sequences[id] {
+		// A certified repository keeps its identity when its key is renewed; any other is
+		// its key. One key may sign several repositories.
+		s.pin = id
+		if s.certified {
+			s.pin = "repo:" + rm.Repo.ID
+		}
+		sequence = s.pin + "|" + rm.Repo.ID
+		if rm.Sequence < c.State.Sequences[sequence] {
 			return nil, errors.New("repository is older than one already seen (rollback)")
 		}
 	}
@@ -143,7 +165,10 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			}
 		}
 	}
-	idx, err := readPinned(files, rm.Index.Path, rm.Index.SHA)
+	if s.unverified {
+		s.pin = "unverified:" + name
+	}
+	idx, err := c.pinned(s, rm.Index.Path, rm.Index.SHA)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +182,7 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		if !inScope(s.scope, it.ID) {
 			return nil, fmt.Errorf("%s is outside the repository's namespaces", it.ID)
 		}
-		lo, err := readPinned(files, it.Path+"/releases.json", it.Releases)
+		lo, err := c.pinned(s, it.Path+"/releases.json", it.Releases)
 		if err != nil {
 			return nil, err
 		}
@@ -167,8 +192,8 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		}
 		s.items[it.ID], s.releases[it.ID] = it, l.Releases
 	}
-	if s.KeyID != "" {
-		c.State.Sequences[s.KeyID] = rm.Sequence
+	if sequence != "" {
+		c.State.Sequences[sequence] = rm.Sequence
 	}
 	c.sources = append(c.sources, s)
 	return s, nil
@@ -244,9 +269,15 @@ func (c *Client) Verify(p *Package, src *Source) (Path, error) {
 	if src == nil || !src.trusted {
 		return DataOnly, nil
 	}
-	pinKey := src.KeyID + "|" + m.ID
+	pinKey := src.pinID() + "|" + m.ID
 	if old, ok := c.State.AuthorKeys[pinKey]; ok && old != keyID {
-		return "", fmt.Errorf("%s is signed by a new key; the player must accept it again", m.ID)
+		handed, err := rotated(p, c.State.Revocations, old, keyID, c.Now())
+		if err != nil {
+			return "", err
+		}
+		if !handed {
+			return "", &KeyChangedError{Origin: src.pinID(), ID: m.ID, Old: old, New: keyID}
+		}
 	}
 	c.State.AuthorKeys[pinKey] = keyID
 	return Trusted, nil
@@ -279,163 +310,131 @@ func (c *Client) newest(s *Source, id, rng string) (Release, bool) {
 	return best, best.Version != ""
 }
 
-func (c *Client) fetch(s *Source, id string, r Release) (Step, error) {
-	if !goodName(r.Archive.Path) {
-		return Step{}, fmt.Errorf("bad archive path for %s", id)
+// pinned reads a hash-pinned repository file, from the cache when it holds that hash.
+func (c *Client) pinned(s *Source, name, sha string) (Object, error) {
+	if b, ok := c.Cache.get(s.pin, sha); ok && Hash(b) == sha {
+		return Parse(b)
 	}
-	b, err := fs.ReadFile(s.files, r.Archive.Path)
+	if !goodName(name) {
+		return nil, fmt.Errorf("bad path %q", name)
+	}
+	b, err := readBounded(s.files, name, maxMetadata)
 	if err != nil {
-		return Step{}, err
+		return nil, err
 	}
-	if Hash(b) != r.Archive.SHA {
-		return Step{}, fmt.Errorf("%s %s: archive hash mismatch", id, r.Version)
+	if Hash(b) != sha {
+		return nil, errors.New(name + " does not match its pinned hash")
+	}
+	c.Cache.put(s.pin, sha, b)
+	return Parse(b)
+}
+
+func (s *Source) pinID() string {
+	if s.pin != "" {
+		return s.pin
+	}
+	return s.KeyID
+}
+
+// download returns a release's archive: the cached copy, an alternate, or the .mudcpk.
+func (c *Client) download(s *Source, id string, r Release) ([]byte, *Package, error) {
+	if b, ok := c.Cache.get(s.pin, r.Manifest); ok {
+		if p, err := openAny(b); err == nil && p.SHA == r.Manifest {
+			return b, p, nil
+		}
+		c.Cache.drop(s.pin, r.Manifest)
+	}
+	get := func(path, sha string) ([]byte, error) {
+		if !goodName(path) {
+			return nil, fmt.Errorf("bad archive path for %s", id)
+		}
+		b, err := readBounded(s.files, path, c.Limits.archive())
+		if err != nil {
+			return nil, err
+		}
+		if Hash(b) != sha {
+			return nil, fmt.Errorf("%s %s: archive hash mismatch", id, r.Version)
+		}
+		return b, nil
+	}
+	if c.Alternates {
+		for _, a := range r.Archive.Alternates {
+			if a.Container != ContainerTarZstd {
+				continue
+			}
+			// An alternate that fails in any way falls back to the .mudcpk.
+			if b, err := get(a.Path, a.SHA); err == nil {
+				if p, err := OpenTarZstd(b); err == nil && p.SHA == r.Manifest {
+					c.Cache.put(s.pin, r.Manifest, b)
+					return b, p, nil
+				}
+			}
+		}
+	}
+	b, err := get(r.Archive.Path, r.Archive.SHA)
+	if err != nil {
+		return nil, nil, err
 	}
 	p, err := Open(b)
 	if err != nil {
-		return Step{}, fmt.Errorf("%s %s: %w", id, r.Version, err)
+		return nil, nil, fmt.Errorf("%s %s: %w", id, r.Version, err)
 	}
-	if p.Manifest.ID != id || p.Manifest.Version != r.Version || p.SHA != r.Manifest {
+	if p.SHA == r.Manifest {
+		c.Cache.put(s.pin, r.Manifest, b)
+	}
+	return b, p, nil
+}
+
+// agrees reports whether a listing repeats the manifest's targets and requirements
+// (part VI, section 6, rule 2).
+func agrees(r Release, m Manifest) bool {
+	same := func(a, b any) bool {
+		x, err1 := json.Marshal(a)
+		y, err2 := json.Marshal(b)
+		return err1 == nil && err2 == nil && string(x) == string(y)
+	}
+	return (len(r.Targets) == 0 && len(m.Targets) == 0 || same(r.Targets, m.Targets)) &&
+		(len(r.Requires) == 0 && len(m.Requires) == 0 || same(r.Requires, m.Requires))
+}
+
+func (c *Client) fetch(s *Source, id string, r Release) (Step, error) {
+	b, p, err := c.download(s, id, r)
+	if err != nil {
+		return Step{}, err
+	}
+	if p.Manifest.ID != id || p.Manifest.Version != r.Version || p.SHA != r.Manifest || p.Manifest.Kind != s.items[id].Kind {
 		return Step{}, fmt.Errorf("%s %s: the archive is not the listed release", id, r.Version)
 	}
-	key := s.KeyID + "|" + id + "|" + r.Version
-	if old, ok := c.State.Releases[key]; ok && old != p.SHA {
+	if err := c.Limits.check(len(b), p.Manifest); err != nil {
+		return Step{}, fmt.Errorf("%s %s: %w", id, r.Version, err)
+	}
+	if !agrees(r, p.Manifest) {
+		return Step{}, fmt.Errorf("%s %s: the listing's targets or requirements differ from the manifest", id, r.Version)
+	}
+	// A release in a source marked unverified is being worked on, so it is not pinned.
+	key := s.pin + "|" + id + "|" + r.Version
+	if old, ok := c.State.Releases[key]; ok && old != p.SHA && !s.unverified {
 		return Step{}, fmt.Errorf("%s %s changed after it was first seen", id, r.Version)
 	}
 	path, err := c.Verify(p, s)
 	if err != nil {
 		return Step{}, fmt.Errorf("%s %s: %w", id, r.Version, err)
 	}
-	c.State.Releases[key] = p.SHA
-	return Step{p, b, s.Name, path}, nil
-}
-
-// provider finds a library for a name such as "cairn": sources certified by the root first,
-// then the others in the order added (part III, section 4.2).
-func (c *Client) provider(need Need, lang string) (Step, bool, error) {
-	for _, certified := range []bool{true, false} {
-		for _, s := range c.sources {
-			if s.certified != certified {
-				continue
-			}
-			var best Step
-			bestVersion := ""
-			ids := make([]string, 0, len(s.items))
-			for id := range s.items {
-				ids = append(ids, id)
-			}
-			slices.Sort(ids)
-			for _, id := range ids {
-				if s.items[id].Kind != "library" {
-					continue
-				}
-				r, ok := c.newest(s, id, "")
-				if !ok {
-					continue
-				}
-				step, err := c.fetch(s, id, r)
-				if err != nil {
-					return Step{}, false, err
-				}
-				for _, p := range step.Package.Manifest.Provides {
-					if p.ID == need.ID && p.Lang == lang && InRange(p.Version, need.Version) &&
-						(bestVersion == "" || newer(p.Version, bestVersion)) {
-						best, bestVersion = step, p.Version
-					}
-				}
-			}
-			if bestVersion != "" {
-				return best, true, nil
-			}
-		}
+	if !s.unverified {
+		c.State.Releases[key] = p.SHA
 	}
-	return Step{}, false, nil
+	return Step{p, b, s.Name, path}, nil
 }
 
 // Plan resolves an id and everything it needs. lang is the script language the host will run.
 func (c *Client) Plan(id, rng, lang string) ([]Step, error) {
-	var out []Step
-	chosen := map[string]string{} // id -> version
-	var add func(step Step, trail []string) error
-	var need func(id, rng string, trail []string) error
-	add = func(step Step, trail []string) error {
-		m := step.Package.Manifest
-		if slices.Contains(trail, m.ID) {
-			return fmt.Errorf("dependency cycle at %s", m.ID)
-		}
-		if _, ok := chosen[m.ID]; ok {
-			return nil
-		}
-		if len(trail) >= rules.Limits.Depth {
-			return errors.New("dependencies are too deep")
-		}
-		trail = append(slices.Clone(trail), m.ID)
-		for _, n := range m.Requires {
-			if n.ID == "" {
-				continue // capabilities are the host's to satisfy
-			}
-			if err := need(n.ID, n.Version, trail); err != nil {
-				if n.Optional && errors.Is(err, errMissing) {
-					continue
-				}
-				return err
-			}
-		}
-		// Exactly one entry runs: the first by priority in the host's language (part IV).
-		var entry *Entry
-		for i := range m.Entries {
-			if e := &m.Entries[i]; e.Lang == lang && (entry == nil || e.Priority < entry.Priority) {
-				entry = e
-			}
-		}
-		if entry != nil {
-			for _, n := range entry.Libraries {
-				lib, ok, err := c.provider(n, lang)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					if n.Optional {
-						continue
-					}
-					return fmt.Errorf("%w: library %s %s", errMissing, n.ID, n.Version)
-				}
-				if err := add(lib, trail); err != nil {
-					return err
-				}
-			}
-		}
-		chosen[m.ID] = m.Version
-		out = append(out, step)
-		return nil
-	}
-	need = func(id, rng string, trail []string) error {
-		if slices.Contains(trail, id) {
-			return fmt.Errorf("dependency cycle at %s", id)
-		}
-		if v, ok := chosen[id]; ok {
-			if InRange(v, rng) {
-				return nil
-			}
-			return fmt.Errorf("version conflict on %s: %s chosen, %s needed by %s", id, v, rng, strings.Join(trail, " > "))
-		}
-		for _, certified := range []bool{true, false} {
-			for _, s := range c.sources {
-				if s.certified != certified {
-					continue
-				}
-				if r, ok := c.newest(s, id, rng); ok {
-					step, err := c.fetch(s, id, r)
-					if err != nil {
-						return err
-					}
-					return add(step, trail)
-				}
-			}
-		}
-		return fmt.Errorf("%w: %s %s", errMissing, id, rng)
-	}
-	if err := need(id, rng, nil); err != nil {
+	r := c.resolver([]string{lang})
+	if _, err := r.need(Need{ID: id, Version: rng}, nil); err != nil {
 		return nil, err
+	}
+	out := make([]Step, 0, len(r.out))
+	for _, p := range r.out {
+		out = append(out, p.Step)
 	}
 	return out, nil
 }

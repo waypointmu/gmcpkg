@@ -208,11 +208,24 @@ type Revocations map[string]Revocation
 
 // Add verifies an entry against the current root and remembers it.
 func (rs Revocations) Add(c *Chain, o Object) error {
-	keys, err := c.latest.keyMap()
-	if err != nil {
-		return err
+	if c == nil {
+		return errors.New("no root is built in")
 	}
-	if err := verifyThreshold("revocation", o, keys, c.latest.Threshold); err != nil {
+	// An entry signed before a root rotation must still count on a new host, so any version of
+	// the chain may have signed it. A revocation only ever takes trust away.
+	err := errors.New("revocation is not signed by the root")
+	for v := c.latest.Version; v > 0 && err != nil; v-- {
+		root, ok := c.versions[v]
+		if !ok {
+			continue
+		}
+		keys, kerr := root.keyMap()
+		if kerr != nil {
+			return kerr
+		}
+		err = verifyThreshold("revocation", o, keys, root.Threshold)
+	}
+	if err != nil {
 		return err
 	}
 	var r Revocation

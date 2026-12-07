@@ -1,0 +1,355 @@
+package gmcpkg
+
+// Dependency resolution (part III, sections 4.2 and 7.2; part IV, section 1.1): installed
+// first, then what was offered with the request, then the sources, with no backtracking.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Lock records what a requirement resolved to (part III, section 7.2, rule 6).
+type Lock struct {
+	World    string `json:"world,omitempty"` // where the dependency is installed
+	ID       string `json:"id"`
+	Version  string `json:"version"`
+	Manifest string `json:"manifest_sha256"`
+	Range    string `json:"range,omitempty"`
+	Library  string `json:"library,omitempty"` // the provided name, when required by name
+	Lang     string `json:"lang,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+type planned struct {
+	Step
+	src   *Source // nil for a file or an offer
+	entry *Entry
+	deps  []Lock
+}
+
+// have is an installed package a new one may use.
+type have struct {
+	world  string
+	rec    *Installed
+	man    Manifest
+	origin string
+}
+
+type resolver struct {
+	c        *Client
+	langs    []string
+	features []string
+	// The rest is used by the Manager and empty for Client.Plan.
+	world     string
+	installed []have
+	offered   []*planned
+	caps      map[string]string // nil: capabilities are not checked
+	abi       map[string]int
+	game      string          // the requiring game's origin
+	refresh   map[string]bool // ids to take from the sources even if installed
+	skip      map[string]bool // manifest hashes not to choose (they failed before)
+	only      map[string]*Source
+	chosen    map[string]*planned
+	out       []*planned
+}
+
+func (c *Client) resolver(langs []string) *resolver {
+	return &resolver{c: c, langs: langs, chosen: map[string]*planned{}}
+}
+
+func (r *resolver) lockOf(p *planned, n Need, lib, lang string) Lock {
+	return Lock{World: r.world, ID: p.Package.Manifest.ID, Version: p.Package.Manifest.Version, Manifest: p.Package.SHA,
+		Range: n.Version, Library: lib, Lang: lang, Optional: n.Optional}
+}
+
+// usable says whether an installed package may serve this requirer: a game's library serves
+// only that game's packages (part III, section 4.2).
+func (r *resolver) usable(h have) bool {
+	return !strings.HasPrefix(h.origin, "game:") && !strings.HasPrefix(h.origin, "unverified:") || h.origin == r.game
+}
+
+// sourced returns the sources in the order they are searched.
+func (r *resolver) sourced(id string) []*Source {
+	if s, ok := r.only[id]; ok {
+		return []*Source{s}
+	}
+	var out []*Source
+	for _, certified := range []bool{true, false} {
+		for _, s := range r.c.sources {
+			if s.certified == certified {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// fits reports whether a target is this host and, for a host that states its features, needs
+// no feature it lacks.
+func (r *resolver) fits(targets []Target) bool {
+	if r.features != nil && len(targets) > 0 {
+		targets = slices.DeleteFunc(slices.Clone(targets), func(t Target) bool {
+			return slices.ContainsFunc(t.Features, func(f string) bool { return !slices.Contains(r.features, f) })
+		})
+		if len(targets) == 0 {
+			return false
+		}
+	}
+	return r.c.targets(Release{Targets: targets})
+}
+
+// releases returns the releases a source offers for an id, newest first.
+func (r *resolver) releases(s *Source, id, rng string) []Release {
+	var out []Release
+	for _, rel := range s.releases[id] {
+		if !rel.Yanked && !r.skip[rel.Manifest] && InRange(rel.Version, rng) && r.fits(rel.Targets) {
+			out = append(out, rel)
+		}
+	}
+	slices.SortStableFunc(out, func(p, q Release) int {
+		if newer(p.Version, q.Version) {
+			return -1
+		}
+		if newer(q.Version, p.Version) {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+func (r *resolver) need(n Need, trail []string) (Lock, error) {
+	id := n.ID
+	if slices.Contains(trail, id) {
+		return Lock{}, fmt.Errorf("dependency cycle at %s", id)
+	}
+	if p, ok := r.chosen[id]; ok {
+		if v := p.Package.Manifest.Version; !InRange(v, n.Version) {
+			return Lock{}, fmt.Errorf("version conflict on %s: %s chosen, %s needed by %s", id, v, n.Version, strings.Join(trail, " > "))
+		}
+		return r.lockOf(p, n, "", ""), nil
+	}
+	if !r.refresh[id] {
+		for _, h := range r.installed {
+			if h.rec.ID == id && r.usable(h) && InRange(h.rec.Version, n.Version) {
+				return Lock{World: h.world, ID: id, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version, Optional: n.Optional}, nil
+			}
+		}
+	}
+	for _, p := range r.offered {
+		if p.Package.Manifest.ID == id && InRange(p.Package.Manifest.Version, n.Version) {
+			if err := r.add(p, trail); err != nil {
+				return Lock{}, err
+			}
+			return r.lockOf(p, n, "", ""), nil
+		}
+	}
+	for _, s := range r.sourced(id) {
+		if list := r.releases(s, id, n.Version); len(list) > 0 {
+			step, err := r.c.fetch(s, id, list[0])
+			if err != nil {
+				return Lock{}, err
+			}
+			p := &planned{Step: step, src: s}
+			if err := r.add(p, trail); err != nil {
+				return Lock{}, err
+			}
+			return r.lockOf(p, n, "", ""), nil
+		}
+	}
+	return Lock{}, fmt.Errorf("%w: %s %s", errMissing, id, n.Version)
+}
+
+// provides reports whether a manifest supplies a library requirement, and in which version.
+func (r *resolver) provides(m Manifest, n Need, lang string) (version string, named bool) {
+	if m.ABI != nil && r.abi != nil && r.abi[m.ABI.Name] != m.ABI.Version {
+		return "", false
+	}
+	for _, p := range m.Provides {
+		if p.ID != n.ID || p.Lang != lang {
+			continue
+		}
+		named = true
+		missing := slices.ContainsFunc(n.Features, func(f Feature) bool {
+			return !f.Optional && !slices.ContainsFunc(p.Features, func(g Feature) bool { return g.Name == f.Name && g.Version >= f.Version })
+		})
+		if !missing && InRange(p.Version, n.Version) && (version == "" || newer(p.Version, version)) {
+			version = p.Version
+		}
+	}
+	return version, named
+}
+
+func (r *resolver) library(n Need, lang string, from *Source, trail []string) (Lock, error) {
+	for _, p := range r.out {
+		if v, _ := r.provides(p.Package.Manifest, n, lang); v != "" {
+			return r.lockOf(p, n, n.ID, lang), nil
+		}
+	}
+	for _, h := range r.installed {
+		if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] {
+			return Lock{World: h.world, ID: h.rec.ID, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version,
+				Library: n.ID, Lang: lang, Optional: n.Optional}, nil
+		}
+	}
+	var best *planned
+	bestVersion := ""
+	for _, p := range r.offered {
+		if v, _ := r.provides(p.Package.Manifest, n, lang); v != "" && (best == nil || newer(v, bestVersion)) {
+			best, bestVersion = p, v
+		}
+	}
+	var failed error
+	// Certified sources first, then the others in the order added.
+	for i, sources := 0, r.sourced(""); best == nil && i < len(sources); i++ {
+		s := sources[i]
+		if s.unverified && s != from {
+			continue // an unverified source serves only its own packages
+		}
+		ids := make([]string, 0, len(s.items))
+		for id := range s.items {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			if s.items[id].Kind != "library" {
+				continue
+			}
+			// A listing does not say what a library provides, so releases are read newest
+			// first, stopping at an item that does not provide the name at all.
+			for _, rel := range r.releases(s, id, "") {
+				step, err := r.c.fetch(s, id, rel)
+				if err != nil {
+					failed = err
+					break
+				}
+				v, named := r.provides(step.Package.Manifest, n, lang)
+				if v != "" {
+					if best == nil || newer(v, bestVersion) {
+						best, bestVersion = &planned{Step: step, src: s}, v
+					}
+					break
+				}
+				if !named {
+					break
+				}
+			}
+		}
+	}
+	if best == nil {
+		if failed != nil {
+			return Lock{}, failed
+		}
+		return Lock{}, fmt.Errorf("%w: library %s %s", errMissing, n.ID, n.Version)
+	}
+	id := best.Package.Manifest.ID
+	if p, ok := r.chosen[id]; ok {
+		return Lock{}, fmt.Errorf("version conflict on %s: %s chosen, but library %s %s is needed", id, p.Package.Manifest.Version, n.ID, n.Version)
+	}
+	if err := r.add(best, trail); err != nil {
+		return Lock{}, err
+	}
+	return r.lockOf(best, n, n.ID, lang), nil
+}
+
+// entries are the entry points this host could run, in order of preference.
+func (r *resolver) entries(m Manifest) []*Entry {
+	var out []*Entry
+	for i := range m.Entries {
+		e := &m.Entries[i]
+		meets := !slices.ContainsFunc(e.Requires, func(t string) bool { return !slices.Contains(r.features, t) })
+		if slices.Contains(r.langs, e.Lang) && meets && (len(e.For) == 0 || slices.Contains(e.For, r.c.Platform)) {
+			out = append(out, e)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *Entry) int { return a.Priority - b.Priority })
+	return out
+}
+
+func (r *resolver) add(p *planned, trail []string) error {
+	m := p.Package.Manifest
+	if slices.Contains(trail, m.ID) {
+		return fmt.Errorf("dependency cycle at %s", m.ID)
+	}
+	if _, ok := r.chosen[m.ID]; ok {
+		return nil
+	}
+	if len(trail) >= rules.Limits.Depth {
+		return errors.New("dependencies are too deep")
+	}
+	trail = append(slices.Clone(trail), m.ID)
+	p.deps, p.entry = nil, nil
+	for _, n := range m.Requires {
+		if n.ID == "" {
+			if r.caps != nil && !n.Optional && !r.capability(n) {
+				return fmt.Errorf("%w: this host does not have %s %s", errMissing, n.Capability, n.Version)
+			}
+			continue
+		}
+		lock, err := r.need(n, trail)
+		if errors.Is(err, errMissing) {
+			// The requirer may name alternates it accepts; nothing else stands in.
+			for _, alt := range n.Accepts {
+				a := n
+				a.ID = alt
+				if lock, err = r.need(a, trail); err == nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			if n.Optional && errors.Is(err, errMissing) {
+				continue
+			}
+			return err
+		}
+		p.deps = append(p.deps, lock)
+	}
+	// Exactly one entry runs: the first by preference whose libraries resolve.
+	var failed error
+	for _, e := range r.entries(m) {
+		outs, deps := len(r.out), len(p.deps)
+		failed = nil
+		for _, n := range e.Libraries {
+			lock, err := r.library(n, e.Lang, p.src, trail)
+			if err != nil {
+				if n.Optional && errors.Is(err, errMissing) {
+					continue
+				}
+				failed = err
+				break
+			}
+			p.deps = append(p.deps, lock)
+		}
+		if failed == nil {
+			p.entry = e
+			break
+		}
+		if !errors.Is(failed, errMissing) {
+			return failed
+		}
+		for _, q := range r.out[outs:] {
+			delete(r.chosen, q.Package.Manifest.ID)
+		}
+		r.out, p.deps = r.out[:outs], p.deps[:deps]
+	}
+	if failed != nil {
+		return failed
+	}
+	r.chosen[m.ID] = p
+	r.out = append(r.out, p)
+	return nil
+}
+
+func (r *resolver) capability(n Need) bool {
+	if v, ok := r.caps[n.Capability]; ok && InRange(v, n.Version) {
+		return true
+	}
+	supplies := func(m Manifest) bool {
+		return slices.ContainsFunc(m.Provides, func(p Provide) bool { return p.Capability == n.Capability && InRange(p.Version, n.Version) })
+	}
+	return slices.ContainsFunc(r.out, func(p *planned) bool { return supplies(p.Package.Manifest) }) ||
+		slices.ContainsFunc(r.installed, func(h have) bool { return r.usable(h) && supplies(h.man) })
+}

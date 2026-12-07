@@ -260,10 +260,67 @@ func (m Manifest) problems() FieldErrors {
 			e.add("profiles."+name, "bad profile name or file")
 		}
 	}
+	m.checkAttributes(&e, has)
 	if err := checkSettings(m.Settings); err != nil {
 		e.add("settings", "%s", strings.TrimPrefix(err.Error(), "settings: "))
 	}
 	return e
+}
+
+func (m Manifest) checkAttributes(e *FieldErrors, has func(string) bool) {
+	if m.Attributes == nil {
+		return
+	}
+	if b, err := json.Marshal(m.Attributes); err != nil || len(b) > rules.Limits.Attributes {
+		e.add("attributes", "over %d bytes", rules.Limits.Attributes)
+	}
+	words := func(name string, max int, ok func(string) bool) {
+		v, present := m.Attributes[name]
+		if !present {
+			return
+		}
+		list, isList := v.([]any)
+		good := isList && (max == 0 || len(list) <= max)
+		seen := map[string]bool{}
+		for _, item := range list {
+			s, isString := item.(string)
+			good = good && isString && ok(s) && !seen[s]
+			seen[s] = true
+		}
+		if !good {
+			e.add("attributes."+name, "bad, repeated or too many values")
+		}
+	}
+	if v, ok := m.Attributes["role"]; ok {
+		if s, _ := v.(string); !platformIDRe.MatchString(s) {
+			e.add("attributes.role", "is one lower-case word")
+		}
+	}
+	words("audience", 0, func(s string) bool { return slices.Contains([]string{"player", "builder", "author", "staff"}, s) })
+	words("categories", 16, func(s string) bool { return chars(s) >= 1 && chars(s) <= 64 })
+	if v, ok := m.Attributes["documents"]; ok {
+		list, _ := v.([]any)
+		good := len(list) > 0
+		for _, item := range list {
+			o, _ := item.(Object)
+			id, _ := o["id"].(string)
+			rng, has := o["versions"].(string)
+			n := 1
+			if _, ok := o["versions"]; ok {
+				n = 2
+				good = good && has && rangeRe.MatchString(rng)
+			}
+			good = good && idRe.MatchString(id) && len(o) == n
+		}
+		if !good {
+			e.add("attributes.documents", "is a list of {id, versions}")
+		}
+	}
+	if v, ok := m.Attributes["icon"]; ok {
+		if s, _ := v.(string); !goodName(s) || !has(s) {
+			e.add("attributes.icon", "is not a file of the package")
+		}
+	}
 }
 
 // known are the members the schemas allow in each object below the top level.

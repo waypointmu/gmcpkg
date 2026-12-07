@@ -101,6 +101,11 @@ func (a *API) hold(p *apiPlan) (PlanView, error) {
 			delete(a.plans, k)
 		}
 	}
+	for token, t := range a.tokens {
+		if a.plans[t.plan] == nil {
+			delete(a.tokens, token)
+		}
+	}
 	p.view.Plan, p.expires = id, now.Add(a.PlanLife)
 	a.plans[id] = p
 	return p.view, nil
@@ -166,6 +171,10 @@ type apiParams struct {
 	Name     string          `json:"name"`
 	Location string          `json:"location"`
 	Query    string          `json:"query"`
+	Kind     string          `json:"kind"`
+	Role     string          `json:"role"`
+	Audience string          `json:"audience"`
+	Category string          `json:"category"`
 	Version  string          `json:"version"`
 	Source   *SourceConfig   `json:"config"`
 	From     string          `json:"source"`
@@ -296,7 +305,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "versions":
 		return m.Versions(p.World, p.ID)
 	case "search":
-		items, warnings, err := m.Search(ctx, p.Query)
+		items, warnings, err := m.Find(ctx, Filter{p.Query, p.Kind, p.Role, p.Audience, p.Category})
 		return Found{items, warnings}, err
 	case "updates":
 		items, warnings, err := m.Updates(ctx)
@@ -421,8 +430,13 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "grants.list":
 		return m.Grants()
 	case "grants.set":
-		if p.Allow != nil && *p.Allow {
-			return ask("grant", fmt.Sprintf("Allow %s to use %s?", p.ID, p.Name), nil, func() (any, error) {
+		// Forgetting an answer can uncover a wider one, so only a refusal needs no approval.
+		if p.Allow == nil || *p.Allow {
+			question := fmt.Sprintf("Allow %s to use %s?", p.ID, p.Name)
+			if p.Allow == nil {
+				question = fmt.Sprintf("Forget the answer about %s using %s?", p.ID, p.Name)
+			}
+			return ask("grant", question, nil, func() (any, error) {
 				return done(m.SetGrant(p.World, p.ID, p.Where, p.Name, p.Allow))
 			})
 		}

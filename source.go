@@ -173,7 +173,10 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 		t.payload[rel], err = os.ReadFile(p)
 		return err
 	})
-	return t, err
+	if err != nil {
+		return nil, err
+	}
+	return t, addDocsIndex(man, t.payload)
 }
 
 // withFiles completes the manifest and returns its canonical bytes.

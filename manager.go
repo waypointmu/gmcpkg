@@ -539,19 +539,55 @@ type Listing struct {
 	License     string   `json:"license,omitempty"`
 	Targets     []Target `json:"targets,omitempty"`
 	Source      string   `json:"source"`
-	Certified   bool     `json:"certified"`
-	Fits        bool     `json:"fits"` // some release targets this host
+	Role        string   `json:"role,omitempty"` // see RoleOf
+	// Attributes are the package's own description of what it is for.
+	Attributes map[string]any `json:"attributes,omitempty"`
+	Certified  bool           `json:"certified"`
+	Fits       bool           `json:"fits"` // some release targets this host
+}
+
+// RoleOf is how a package says it is used. A document pack whose role is missing or unknown
+// has its kind's default (rules.json document_roles).
+func RoleOf(kind string, attributes map[string]any) string {
+	role, _ := attributes["role"].(string)
+	if d, ok := rules.DocumentRoles[kind]; ok && !slices.Contains(d.Others, role) {
+		return d.Default
+	}
+	return role
+}
+
+// Filter narrows a search; an empty member matches everything.
+type Filter struct {
+	Query    string `json:"query,omitempty"` // in the id, title or description
+	Kind     string `json:"kind,omitempty"`
+	Role     string `json:"role,omitempty"`     // attributes.role
+	Audience string `json:"audience,omitempty"` // one of attributes.audience
+	Category string `json:"category,omitempty"` // one of attributes.categories
+}
+
+func (f Filter) matches(id string, it indexItem) bool {
+	in := func(name, want string) bool {
+		list, _ := it.Attributes[name].([]any)
+		return want == "" || slices.Contains(list, any(want))
+	}
+	return strings.Contains(strings.ToLower(id+"\n"+it.Title+"\n"+it.Description), strings.ToLower(f.Query)) &&
+		(f.Kind == "" || f.Kind == it.Kind) && (f.Role == "" || RoleOf(it.Kind, it.Attributes) == f.Role) &&
+		in("audience", f.Audience) && in("categories", f.Category)
 }
 
 // Search lists what the sources offer; query matches id, title or description.
 func (m *Manager) Search(ctx context.Context, query string) ([]Listing, []string, error) {
+	return m.Find(ctx, Filter{Query: query})
+}
+
+// Find is Search with the other filters.
+func (m *Manager) Find(ctx context.Context, f Filter) ([]Listing, []string, error) {
 	s, err := m.session(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	r := s.c.resolver(m.cfg.Languages)
 	r.features = m.cfg.Features
-	q := strings.ToLower(query)
 	out := []Listing{}
 	for _, cfg := range s.d.Sources {
 		src := s.sources[cfg.Name]
@@ -560,12 +596,12 @@ func (m *Manager) Search(ctx context.Context, query string) ([]Listing, []string
 		}
 		for _, id := range slices.Sorted(maps.Keys(src.items)) {
 			it := src.items[id]
-			if !strings.Contains(strings.ToLower(id+"\n"+it.Title+"\n"+it.Description), q) {
+			if !f.matches(id, it) {
 				continue
 			}
 			out = append(out, Listing{ID: id, Kind: it.Kind, Latest: it.Latest, Title: it.Title, Description: it.Description,
 				Languages: it.Languages, Scope: it.Scope, License: it.License, Targets: it.Targets, Source: cfg.Name,
-				Certified: src.certified, Fits: len(r.releases(src, id, "")) > 0})
+				Certified: src.certified, Attributes: it.Attributes, Role: RoleOf(it.Kind, it.Attributes), Fits: len(r.releases(src, id, "")) > 0})
 		}
 	}
 	return out, s.warnings, m.keep(s)

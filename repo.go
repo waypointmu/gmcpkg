@@ -60,10 +60,12 @@ type indexItem struct {
 	Scope       any      `json:"scope,omitempty"`
 	License     string   `json:"license,omitempty"`
 	Targets     []Target `json:"targets,omitempty"`
+
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 func header(m Manifest) indexItem {
-	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets}
+	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets, Attributes: m.Attributes}
 	for _, e := range m.Entries {
 		h.Languages = append(h.Languages, e.Lang)
 	}

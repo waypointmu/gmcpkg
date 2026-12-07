@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -761,5 +763,27 @@ func TestReferencePacksSideBySide(t *testing.T) {
 	}
 	if err := b.m.RemoveVersion("", id, "2.0.0", RemoveOptions{}); err != nil || b.ids() != "" {
 		t.Fatal(err, b.ids())
+	}
+}
+
+func TestSharingOneDataFolder(t *testing.T) {
+	b, _, _, _ := standard(t)
+	b.install(Request{ID: appID}, Approval{})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			other := must(OpenManager(b.cfg))
+			if err := other.SetHostData(strconv.Itoa(i), json.RawMessage(`true`)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for i := range 8 {
+		if string(must(b.m.HostData(strconv.Itoa(i)))) != "true" {
+			t.Fatal("a concurrent change was lost")
+		}
 	}
 }

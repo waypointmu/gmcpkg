@@ -127,3 +127,32 @@ func TestMudletFormats(t *testing.T) {
 	_, err = WrapMpackage([]byte("junk"), "x.mpackage", man, nil, nil, t0)
 	refused(t, err, "not a .mpackage")
 }
+
+func TestDocumentPacksAndAttributes(t *testing.T) {
+	b := newBench(t)
+	dir := source(t, `{"format":1,"id":"waypointmu/help","kind":"help","version":"1.0.0","title":"Help",
+		"attributes":{"role":"manual","audience":["player"],"categories":["start"],"icon":"art/i.png","waypointmu-client":{"menu":"Help"}}}`,
+		map[string]string{"art/i.png": "p", "docs/packages.md": "---\ntitle: Packages\ntopics: [package manager, wpk]\nsection: Lua\norder: 70\n---\ntext\n",
+			"docs/other.md": "# Other things\n"})
+	packed := b.pack(t, dir)
+	index := string(must(Open(packed)).Files["docs.json"])
+	for _, want := range []string{`"name": "packages"`, `"title": "Packages"`, `"package manager"`, `"order": 70`, `"title": "Other things"`} {
+		if !strings.Contains(index, want) {
+			t.Errorf("docs.json lacks %s:\n%s", want, index)
+		}
+	}
+	b.add("main", b.repo("", 1, nil, false, packed), SourceConfig{})
+	for f, n := range map[Filter]int{{Role: "client-help"}: 1, {Role: "manual"}: 0, {Audience: "player", Category: "start"}: 1, {Role: "theme"}: 0, {Audience: "staff"}: 0, {Kind: "help"}: 1} {
+		got, _, err := b.m.Find(ctx, f)
+		if err != nil || len(got) != n {
+			t.Errorf("%+v found %d, %v", f, len(got), err)
+		}
+	}
+	for field, attrs := range map[string]string{"attributes.icon": `{"icon":"../x"}`, "attributes.audience": `{"audience":["root"]}`, "attributes.documents": `{"documents":[{"id":"nope"}]}`,
+		"attributes": `{"x":"` + strings.Repeat("y", 17000) + `"}`} {
+		e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"skin","version":"1.0.0","title":"t","files":[],"attributes":` + attrs + `}`))
+		if !slices.ContainsFunc(e, func(f FieldError) bool { return f.Field == field }) {
+			t.Error(field, e)
+		}
+	}
+}

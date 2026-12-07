@@ -55,14 +55,19 @@ var rules = func() (r struct {
 		SettingHelp    int `json:"setting_help"`
 		SettingChoices int `json:"setting_choices"`
 		SettingString  int `json:"setting_string"`
+		Attributes     int `json:"attributes"`
 	} `json:"limits"`
-	KnownLanguages []string            `json:"known_languages"`
-	ClientOnly     []string            `json:"client_only_languages"`
-	SideBySide     []string            `json:"side_by_side_kinds"`
-	SettingTypes   []string            `json:"setting_types"`
-	Members        []string            `json:"manifest_members"`
-	Kinds          map[string]kindRule `json:"kinds"`
-	Permissions    []permissionRule    `json:"permissions"`
+	KnownLanguages []string `json:"known_languages"`
+	ClientOnly     []string `json:"client_only_languages"`
+	SideBySide     []string `json:"side_by_side_kinds"`
+	DocumentRoles  map[string]struct {
+		Default string   `json:"default"`
+		Others  []string `json:"others"`
+	} `json:"document_roles"`
+	SettingTypes []string            `json:"setting_types"`
+	Members      []string            `json:"manifest_members"`
+	Kinds        map[string]kindRule `json:"kinds"`
+	Permissions  []permissionRule    `json:"permissions"`
 }) {
 	if err := json.Unmarshal(rulesJSON, &r); err != nil {
 		panic("rules.json: " + err.Error())
@@ -203,7 +208,10 @@ type Manifest struct {
 	Profiles  map[string]Profile `json:"profiles,omitempty"`
 	Settings  []Setting          `json:"settings,omitempty"`
 	Autorun   *bool              `json:"autorun,omitempty"` // nil means true
-	Origin    *SourceRef         `json:"source,omitempty"`
+	// Attributes describe the package for browsing and placing it in an interface. They
+	// grant nothing and never name a place to write (part II, section 6A).
+	Attributes map[string]any `json:"attributes,omitempty"`
+	Origin     *SourceRef     `json:"source,omitempty"`
 
 	// Scopes is every scope the manifest names. Scope holds the value when there is one and
 	// is empty for a package that may be used either way.

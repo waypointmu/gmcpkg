@@ -21,7 +21,8 @@ import (
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
 -contained, -features, -permissions, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
-  gmcpkg search [TEXT]            gmcpkg list              gmcpkg info ID         gmcpkg state
+  gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C]
+  gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
@@ -46,6 +47,7 @@ var managerCommands = []string{"search", "list", "info", "versions", "state", "i
 	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
 type options struct {
+	kind, role, audience, category                                                                     string
 	sideBySide                                                                                         bool
 	features, permissions                                                                              string
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
@@ -65,6 +67,10 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.lang, "lang", "lua,js", "")
 	f.StringVar(&o.contained, "contained", "", "")
 	f.StringVar(&o.world, "world", "", "")
+	f.StringVar(&o.kind, "kind", "", "")
+	f.StringVar(&o.role, "role", "", "")
+	f.StringVar(&o.audience, "audience", "", "")
+	f.StringVar(&o.category, "category", "", "")
 	f.StringVar(&o.features, "features", "", "")
 	f.StringVar(&o.permissions, "permissions", "", "")
 	f.StringVar(&o.in, "in", "", "")
@@ -311,7 +317,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 	}
 	switch cmd {
 	case "search":
-		return c.do("search", params{"query": strings.Join(rest, " ")})
+		return c.do("search", params{"query": strings.Join(rest, " "), "kind": o.kind, "role": o.role, "audience": o.audience, "category": o.category})
 	case "list":
 		return c.do("list", params{"world": o.world})
 	case "state", "updates":

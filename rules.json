@@ -14,7 +14,8 @@
     "setting_label": 200,
     "setting_help": 2000,
     "setting_choices": 100,
-    "setting_string": 4096
+    "setting_string": 4096,
+    "attributes": 16384
   },
   "manifest_members": [
     "format",
@@ -29,6 +30,7 @@
     "targets",
     "permissions",
     "autorun",
+    "attributes",
     "settings",
     "source",
     "entries",
@@ -174,5 +176,26 @@
     "reference",
     "help",
     "guide"
-  ]
+  ],
+  "document_roles": {
+    "reference": {
+      "default": "api-reference",
+      "others": [
+        "abi-reference"
+      ]
+    },
+    "help": {
+      "default": "client-help",
+      "others": [
+        "game-help",
+        "package-help"
+      ]
+    },
+    "guide": {
+      "default": "how-to",
+      "others": [
+        "tutorial"
+      ]
+    }
+  }
 }

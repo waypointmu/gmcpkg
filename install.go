@@ -66,6 +66,7 @@ type Change struct {
 
 	Permissions []PermissionAsk `json:"permissions,omitempty"`
 	Settings    []Setting       `json:"settings,omitempty"`
+	Attributes  map[string]any  `json:"attributes,omitempty"`
 	Files       []File          `json:"files,omitempty"`
 	Download    int             `json:"download_bytes,omitempty"`
 }
@@ -664,7 +665,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 	c.World, c.ID, c.Title, c.Description, c.Kind, c.Version = world, man.ID, man.Title, man.Description, man.Kind, man.Version
 	c.Source, c.Trust, c.License, c.Download = it.Source, it.Path, man.License, len(it.Archive)
 	c.Signer, c.Dependency = signerOf(it.Package), !it.explicit
-	c.Settings, c.Files = man.Settings, man.Files
+	c.Settings, c.Files, c.Attributes = man.Settings, man.Files, man.Attributes
 	c.Autorun = man.Autorun == nil || *man.Autorun
 	if man.Publisher != nil {
 		c.Publisher = man.Publisher.Name
@@ -994,7 +995,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 			key := recordKey(c.World, c.ID)
 			old := d.Installed[key]
 			rec := &Installed{World: c.World, ID: c.ID, Version: man.Version, Manifest: it.Package.SHA, Archive: Hash(it.Archive),
-				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description,
+				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes,
 				Source: it.Source, Origin: it.origin, Path: trust, Signer: c.Signer, Listed: it.listed,
 				Entry: it.entry, Requires: it.deps, Provides: man.Provides, ABI: man.ABI, Conflicts: man.Conflicts,
 				Permissions: man.Permissions, ClientWide: c.World == "" && man.Allows("global"),
@@ -1048,7 +1049,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		// Whatever used a replaced release now uses the new one.
 		for _, r := range d.Installed {
 			for i, l := range r.Requires {
-				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
+				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil && satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}) {
 					r.Requires[i].Version, r.Requires[i].Manifest = dep.Version, dep.Manifest
 				}
 			}

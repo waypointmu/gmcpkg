@@ -29,6 +29,8 @@ type Installed struct {
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 
+	Attributes map[string]any `json:"attributes,omitempty"`
+
 	Source string `json:"source,omitempty"`
 	Origin string `json:"origin"`
 	Path   Path   `json:"trust"` // why its code may run
@@ -353,7 +355,9 @@ func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
 		}
 		src = &Source{pin: r.Origin, trusted: true}
 	case FileAuthor:
-		if d.Files[r.ID] != r.Signer && (r.Previous != nil || d.Files[r.ID] == "") {
+		// A later key replaces the pin for later files; an installed one stops only when
+		// the player withdraws the trust.
+		if d.Files[r.ID] == "" {
 			return errors.New("the file's author is no longer trusted")
 		}
 	}

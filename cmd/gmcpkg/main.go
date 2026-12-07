@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,8 @@ const usage = `usage:
   gmcpkg root    -key ROOTKEY -namespaces ns/*,... -out root-1.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
+  gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] SRC     check a source folder, list what ships
+  gmcpkg build   -dir SRC -out NAME.mudcpk                                  unsigned, for developer mode
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
   gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] FILE.mudcpk...
@@ -77,6 +80,9 @@ func run(args []string) error {
 		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
 		rotation = f.String("rotation", "", "rotation record to carry")
 		wpkz     = f.Bool("wpkz", false, "also post tar+zstd renditions")
+		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
+		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
+		asJSON   = f.Bool("json", false, "machine-readable output")
 	)
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -97,9 +103,10 @@ func run(args []string) error {
 		}
 		return objs, nil
 	}
-	if *out == "" && cmd != "verify" {
+	if *out == "" && cmd != "verify" && cmd != "check" {
 		return errors.New("-out is required")
 	}
+	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore}
 
 	switch cmd {
 	case "keygen":
@@ -170,11 +177,44 @@ func run(args []string) error {
 				return err
 			}
 		}
-		b, err := gmcpkg.PackWith(*dir, k, cert, now, records)
+		b, err := gmcpkg.PackFolder(*dir, k, cert, now, records, opts)
 		if err != nil {
 			return err
 		}
 		return os.WriteFile(*out, b, 0o644)
+	case "build":
+		b, err := gmcpkg.Build(*dir, opts)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(*out, b, 0o644)
+	case "check":
+		if f.NArg() == 1 {
+			*dir = f.Arg(0)
+		}
+		r, err := gmcpkg.CheckSource(*dir, opts)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+				return err
+			}
+		} else {
+			for _, file := range r.Files {
+				fmt.Printf("ships     %s (%d bytes)\n", file.Path, file.Size)
+			}
+			for _, x := range r.Excluded {
+				fmt.Println("left out ", x)
+			}
+			for _, e := range r.Errors {
+				fmt.Println("problem  ", e.Field, e.Message)
+			}
+		}
+		if len(r.Errors) > 0 {
+			return fmt.Errorf("%d problem(s)", len(r.Errors))
+		}
+		return nil
 	case "rotate":
 		k, err := key()
 		if err != nil {

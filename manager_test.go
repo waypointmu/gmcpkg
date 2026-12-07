@@ -598,9 +598,6 @@ func TestKindRules(t *testing.T) {
 		"targets":[{"platform":"any","versions":"*"}],"entries":[{"lang":"tf","file":"a.tf","priority":1}]}`
 	_, err := Pack(source(t, tf, map[string]string{"a.tf": "/echo\n"}), s.everyday, s.cert, t0)
 	refused(t, err, "client extension")
-	help := `{"format":1,"id":"waypointmu/h","kind":"help","version":"1.0.0","title":"h"}`
-	_, err = Pack(source(t, help, map[string]string{"a.lua": "x"}), s.everyday, s.cert, t0)
-	refused(t, err, "no script")
 	for _, c := range []struct {
 		v, r string
 		ok   bool

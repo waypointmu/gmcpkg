@@ -95,7 +95,7 @@ func checkSettings(specs []Setting) error {
 		if !slices.Contains(rules.SettingTypes, s.Type) {
 			return fmt.Errorf("%s: unknown type %q", where, s.Type)
 		}
-		if len(s.Label) > l.SettingLabel || len(s.Help) > l.SettingHelp {
+		if chars(s.Label) > l.SettingLabel || chars(s.Help) > l.SettingHelp {
 			return fmt.Errorf("%s: label or help too long", where)
 		}
 		if s.Type == SettingChoice {
@@ -104,7 +104,7 @@ func checkSettings(specs []Setting) error {
 			}
 			cs := map[string]bool{}
 			for _, c := range s.Choices {
-				if c == "" || len(c) > l.SettingLabel || cs[strings.ToLower(c)] {
+				if c == "" || chars(c) > l.SettingLabel || cs[strings.ToLower(c)] {
 					return fmt.Errorf("%s: choice %q is empty, too long or given twice", where, c)
 				}
 				cs[strings.ToLower(c)] = true

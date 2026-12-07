@@ -428,11 +428,7 @@ func (m *Manager) PrepareFolder(ctx context.Context, dir, world string, link boo
 
 // buildFolder reads a source folder as an unsigned release.
 func buildFolder(dir string) ([]byte, *Package, error) {
-	_, man, payload, err := readSource(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	b, err := writeArchive(man, payload, nil)
+	b, err := Build(dir, BuildOptions{})
 	if err != nil {
 		return nil, nil, err
 	}

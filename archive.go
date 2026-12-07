@@ -13,12 +13,9 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 // rules.json is a copy of the standard's own file: kinds, permissions and limits change there,
@@ -279,93 +276,6 @@ func (m Manifest) Allows(scope string) bool {
 	return scope == "world"
 }
 
-func (m Manifest) validate() error {
-	kind, known := rules.Kinds[m.Kind]
-	switch {
-	case m.Format != 1:
-		return errors.New("unknown manifest format")
-	case !idRe.MatchString(m.ID):
-		return fmt.Errorf("bad id %q", m.ID)
-	case !semverRe.MatchString(m.Version):
-		return fmt.Errorf("bad version %q", m.Version)
-	case !known:
-		return fmt.Errorf("unknown kind %q", m.Kind)
-	case m.Title == "":
-		return errors.New("no title")
-	case slices.ContainsFunc(m.Scopes, func(s string) bool { return s != "world" && s != "global" }) ||
-		len(m.Scopes) > len(slices.Compact(slices.Sorted(slices.Values(m.Scopes)))):
-		return errors.New("bad scope")
-	case kind.Targets && len(m.Targets) == 0:
-		return errors.New("targets are required")
-	case !kind.Entries && len(m.Entries) > 0:
-		return fmt.Errorf("a %s declares no entries", m.Kind)
-	case !kind.Permissions && len(m.Permissions) > 0:
-		return fmt.Errorf("a %s declares no permissions", m.Kind)
-	case kind.Provides != (len(m.Provides) > 0):
-		return errors.New("provides is for libraries, and every library has it")
-	case kind.Scope != "" && !m.Allows(kind.Scope):
-		return fmt.Errorf("a %s has scope %s", m.Kind, kind.Scope)
-	}
-	for _, p := range m.Permissions {
-		rule, ok := permission(p.Name)
-		if _, platform := platformOf(p.Name); platform {
-			ok = true // the platform defines it; a host checks its own
-		}
-		if !ok || p.Reason == "" {
-			return fmt.Errorf("bad permission %q", p.Name)
-		}
-		if rule.GlobalOnly && !m.Allows("global") {
-			return fmt.Errorf("a world package may not ask for %s", p.Name)
-		}
-	}
-	// Any language may be named; a host runs the ones it knows (part III, section 2).
-	for _, e := range m.Entries {
-		if !langRe.MatchString(e.Lang) {
-			return fmt.Errorf("bad language name %q", e.Lang)
-		}
-	}
-	// A language that cannot be confined to a world is for client extensions only.
-	for _, e := range m.Entries {
-		if slices.Contains(rules.ClientOnly, e.Lang) && (kind.Scope != "global" || m.Allows("world")) {
-			return fmt.Errorf("a %s entry is only for a client extension with global scope", e.Lang)
-		}
-	}
-	for _, p := range m.Provides {
-		if p.Lang != "" && !langRe.MatchString(p.Lang) {
-			return fmt.Errorf("bad language name %q", p.Lang)
-		}
-	}
-	if len(m.Description) > maxDescription {
-		return errors.New("description is too long")
-	}
-	if err := checkSettings(m.Settings); err != nil {
-		return err
-	}
-	// A kind that may declare nothing at all is content: it carries no script (part III, section 1).
-	if kind == (kindRule{Scope: kind.Scope}) {
-		for _, f := range m.Files {
-			if isScript(f.Path) {
-				return fmt.Errorf("a %s carries no script file: %s", m.Kind, f.Path)
-			}
-		}
-	}
-	has := func(p string) bool { return slices.ContainsFunc(m.Files, func(f File) bool { return f.Path == p }) }
-	for _, e := range m.Entries {
-		if !has(e.File) {
-			return fmt.Errorf("entry %s is not a file of the package", e.File)
-		}
-	}
-	for _, p := range m.Provides {
-		if p.ID != "" && (p.Module == "" || !has(p.Module)) {
-			return fmt.Errorf("library %s needs a module file", p.ID)
-		}
-	}
-	return nil
-}
-
-// maxDescription is part II, section 1; rules.json does not carry it.
-const maxDescription = 2000
-
 // isScript goes by the extension of the languages the standard names.
 func isScript(p string) bool {
 	p = strings.ToLower(p)
@@ -562,100 +472,6 @@ func assemble(files map[string][]byte) (*Package, error) {
 		prev = f.Path
 	}
 	return p, m.validate()
-}
-
-// Pack builds a signed .mudcpk from a folder holding manifest.json without its "files".
-// cert is the signer's certificate, or nil for a key with none.
-func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
-	return PackWith(dir, signer, cert, now, nil)
-}
-
-// PackWith is Pack with further signature records, such as "rotation", stored as
-// signatures/<name>.json.
-func PackWith(dir string, signer Key, cert Object, now time.Time, records map[string]Object) ([]byte, error) {
-	_, mb, payload, err := readSource(dir)
-	if err != nil {
-		return nil, err
-	}
-	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
-		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
-	if cert != nil {
-		rec["path"] = []any{cert}
-	}
-	if err := signer.signOne("author", rec); err != nil {
-		return nil, err
-	}
-	all := map[string]Object{"author": rec}
-	for name, r := range records {
-		if name == "author" || !goodName(name) || strings.Contains(name, "/") {
-			return nil, fmt.Errorf("bad record name %q", name)
-		}
-		all[name] = r
-	}
-	return writeArchive(mb, payload, all)
-}
-
-// readSource reads a source folder and returns the manifest with its file list added, the
-// manifest's canonical bytes and the payload.
-func readSource(dir string) (Object, []byte, map[string][]byte, error) {
-	mb, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	man, err := Parse(mb)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("manifest.json: %w", err)
-	}
-	if err := CheckAuthoring(man); err != nil {
-		return nil, nil, nil, err
-	}
-	payload, total := map[string][]byte{}, int64(0)
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		hidden := rel != "." && strings.HasPrefix(d.Name(), ".")
-		if d.IsDir() {
-			if hidden || rel == "signatures" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if hidden || rel == "manifest.json" || strings.HasSuffix(rel, ".mudcpk") {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return errors.New("not a regular file: " + rel)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if total += info.Size(); total > int64(rules.Limits.Unpacked) || len(payload) >= rules.Limits.Files {
-			return fmt.Errorf("too much for one package: over %d bytes or %d files", rules.Limits.Unpacked, rules.Limits.Files)
-		}
-		payload[rel], err = os.ReadFile(path)
-		return err
-	})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	lb, err := json.Marshal(Object{"files": fileList(payload)})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	lo, err := Parse(lb)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	man["files"] = lo["files"]
-	mb, err = Canonical(man)
-	return man, mb, payload, err
 }
 
 func fileList(payload map[string][]byte) []File {

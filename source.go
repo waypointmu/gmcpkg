@@ -1,0 +1,296 @@
+package gmcpkg
+
+// Source folders: what ships, checking it, and building it signed or unsigned.
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// IgnoreFile, in a source folder, lists what does not ship: one pattern a line, "#" for
+// comments. A pattern without a slash matches a name at any depth; one with a slash is from
+// the folder's root; a trailing slash matches folders only; "!" ships something after all.
+const IgnoreFile = ".gmcpkgignore"
+
+// DefaultIgnore is left out unless a source says otherwise. Hidden files and signatures/
+// never ship. A default folder the manifest points into is shipped.
+var DefaultIgnore = []string{"/README*", "/tools/", "/source/", "/src/", "node_modules/", "__pycache__/",
+	"/Makefile", "/package.json", "/package-lock.json", "/tsconfig*.json", "*.mudcpk", "*.wpkz", "*.key", "*.pem"}
+
+// BuildOptions adjusts which files of a source folder ship.
+type BuildOptions struct {
+	Ignore     []string // further patterns, after the ignore file's
+	NoDefaults bool
+}
+
+type ignoreRule struct {
+	pattern               string
+	dirOnly, rooted, keep bool
+}
+
+func parseRules(lines []string) ([]ignoreRule, error) {
+	var out []ignoreRule
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		var r ignoreRule
+		l, r.keep = strings.CutPrefix(l, "!")
+		l, r.dirOnly = strings.CutSuffix(l, "/")
+		r.rooted = strings.Contains(l, "/")
+		r.pattern = strings.TrimPrefix(l, "/")
+		if _, err := path.Match(r.pattern, ""); err != nil {
+			return nil, fmt.Errorf("%s: bad pattern %q", IgnoreFile, l)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// ignored applies the rules in order; the last that matches decides.
+func ignored(rules []ignoreRule, rel string, dir bool) bool {
+	out := false
+	for _, r := range rules {
+		if r.dirOnly && !dir {
+			continue
+		}
+		name := rel
+		if !r.rooted {
+			name = path.Base(rel)
+		}
+		if ok, _ := path.Match(r.pattern, name); ok {
+			out = !r.keep
+		}
+	}
+	return out
+}
+
+// referenced are the files a manifest names.
+func referenced(man Object) []string {
+	var m Manifest
+	if decode(man, &m) != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range m.Entries {
+		out = append(out, e.File)
+	}
+	for _, p := range m.Provides {
+		out = append(out, p.Module)
+	}
+	for _, p := range m.Profiles {
+		out = append(out, p.File)
+	}
+	return out
+}
+
+type sourceTree struct {
+	manifest Object
+	payload  map[string][]byte
+	excluded []string // folders end in "/"
+}
+
+// walkSource reads a source folder's manifest and the files that ship.
+func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
+	mb, err := readLocal(filepath.Join(dir, "manifest.json"), rules.Limits.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	man, err := Parse(mb)
+	if err != nil {
+		return nil, fmt.Errorf("manifest.json: %w", err)
+	}
+	var lines []string
+	if !o.NoDefaults {
+		named := referenced(man)
+		for _, p := range DefaultIgnore {
+			folder, isDir := strings.CutSuffix(strings.TrimPrefix(p, "/"), "/")
+			if isDir && slices.ContainsFunc(named, func(f string) bool { return strings.HasPrefix(f, folder+"/") }) {
+				continue
+			}
+			lines = append(lines, p)
+		}
+	}
+	own, err := os.ReadFile(filepath.Join(dir, IgnoreFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	lines = append(lines, strings.Split(string(own), "\n")...)
+	skip, err := parseRules(append(lines, o.Ignore...))
+	if err != nil {
+		return nil, err
+	}
+	t := &sourceTree{manifest: man, payload: map[string][]byte{}}
+	total := int64(0)
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		hidden := strings.HasPrefix(d.Name(), ".")
+		if d.IsDir() {
+			if hidden || rel == "signatures" {
+				return filepath.SkipDir
+			}
+			if ignored(skip, rel, true) {
+				t.excluded = append(t.excluded, rel+"/")
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if hidden || rel == "manifest.json" {
+			return nil
+		}
+		if ignored(skip, rel, false) {
+			t.excluded = append(t.excluded, rel)
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return errors.New("not a regular file: " + rel)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if total += info.Size(); total > int64(rules.Limits.Unpacked) || len(t.payload) >= rules.Limits.Files {
+			return fmt.Errorf("too much for one package: over %d bytes or %d files", rules.Limits.Unpacked, rules.Limits.Files)
+		}
+		t.payload[rel], err = os.ReadFile(p)
+		return err
+	})
+	return t, err
+}
+
+// withFiles completes the manifest and returns its canonical bytes.
+func (t *sourceTree) withFiles() ([]byte, error) {
+	if _, ok := t.manifest["files"]; ok {
+		return nil, FieldErrors{{"files", "a source manifest has no file list; packing writes it"}}
+	}
+	lo, err := object(Object{"files": fileList(t.payload)})
+	if err != nil {
+		return nil, err
+	}
+	t.manifest["files"] = lo["files"]
+	return Canonical(t.manifest)
+}
+
+// SourceReport is what CheckSource found.
+type SourceReport struct {
+	Manifest *Manifest   `json:"manifest,omitempty"`
+	Errors   FieldErrors `json:"errors,omitempty"`
+	Files    []File      `json:"files"`              // what would ship
+	Excluded []string    `json:"excluded,omitempty"` // what is left out
+}
+
+// CheckSource checks a source folder as packing would, reporting every problem by field. The
+// error is only for a folder that cannot be read.
+func CheckSource(dir string, o BuildOptions) (SourceReport, error) {
+	t, err := walkSource(dir, o)
+	if err != nil {
+		return SourceReport{}, err
+	}
+	r := SourceReport{Files: fileList(t.payload), Excluded: t.excluded}
+	if _, err := t.withFiles(); err != nil {
+		var fe FieldErrors
+		if errors.As(err, &fe) {
+			r.Errors = fe
+			return r, nil
+		}
+		r.Errors = FieldErrors{{"", err.Error()}}
+		return r, nil
+	}
+	r.Manifest, r.Errors = checkObject(t.manifest)
+	for _, f := range r.Files {
+		if !goodName(f.Path) {
+			r.Errors.add("files", "bad file name %q: letters, digits, . _ - and /", f.Path)
+		} else if isScript(f.Path) && f.Size > int64(rules.Limits.Script) {
+			r.Errors.add("files", "script %s is over %d bytes", f.Path, rules.Limits.Script)
+		}
+	}
+	// Whatever the fields do not show (compression ratio, archive size) shows in a build.
+	if len(r.Errors) == 0 {
+		if _, err := Build(dir, o); err != nil {
+			r.Errors.add("", "%v", err)
+		}
+	}
+	return r, nil
+}
+
+func (t *sourceTree) check() ([]byte, error) {
+	if err := CheckAuthoring(t.manifest); err != nil {
+		return nil, err
+	}
+	if e := strict(t.manifest); len(e) > 0 {
+		return nil, e
+	}
+	return t.withFiles()
+}
+
+// Build packs a source folder without signing it: for developer mode (part V, section 4C),
+// where it runs unverified, or to inspect what would ship.
+func Build(dir string, o BuildOptions) ([]byte, error) {
+	t, err := walkSource(dir, o)
+	if err != nil {
+		return nil, err
+	}
+	mb, err := t.check()
+	if err != nil {
+		return nil, err
+	}
+	return writeArchive(mb, t.payload, nil)
+}
+
+// Pack builds a signed .mudcpk from a folder holding manifest.json without its "files".
+// cert is the signer's certificate, or nil for a key with none.
+func Pack(dir string, signer Key, cert Object, now time.Time) ([]byte, error) {
+	return PackFolder(dir, signer, cert, now, nil, BuildOptions{})
+}
+
+// PackWith is Pack with further signature records, such as "rotation", stored as
+// signatures/<name>.json.
+func PackWith(dir string, signer Key, cert Object, now time.Time, records map[string]Object) ([]byte, error) {
+	return PackFolder(dir, signer, cert, now, records, BuildOptions{})
+}
+
+// PackFolder is PackWith with a say in which files ship.
+func PackFolder(dir string, signer Key, cert Object, now time.Time, records map[string]Object, o BuildOptions) ([]byte, error) {
+	t, err := walkSource(dir, o)
+	if err != nil {
+		return nil, err
+	}
+	mb, err := t.check()
+	if err != nil {
+		return nil, err
+	}
+	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
+		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
+	if cert != nil {
+		rec["path"] = []any{cert}
+	}
+	if err := signer.signOne("author", rec); err != nil {
+		return nil, err
+	}
+	all := map[string]Object{"author": rec}
+	for name, r := range records {
+		if name == "author" || !goodName(name) || strings.Contains(name, "/") {
+			return nil, fmt.Errorf("bad record name %q", name)
+		}
+		all[name] = r
+	}
+	return writeArchive(mb, t.payload, all)
+}

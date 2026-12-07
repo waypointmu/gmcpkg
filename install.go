@@ -101,6 +101,8 @@ type Approval struct {
 	// of that id although it came from someone else (see Change.Takeover).
 	TakeOver   []string `json:"take_over,omitempty"`
 	ClientWide []string `json:"client_wide,omitempty"` // ids newly allowed client-wide use
+	// TrustSource are the sources an import adds whose code may run.
+	TrustSource []string `json:"trust_source,omitempty"`
 }
 
 // ErrNotApproved means the plan needs an approval that was not given; nothing was changed.

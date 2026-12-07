@@ -30,6 +30,8 @@ import (
 
 // Config is what a host is and allows.
 type Config struct {
+	// Export offers "export" and "import" in the management API (see export.go). Optional.
+	Export bool
 	// Core are libraries this host ships and protects (see core.go). Optional.
 	Core []CoreLibrary
 	// Accepts is what the host takes: "kind", "kind/role" or "*" (document 08, section 3B).

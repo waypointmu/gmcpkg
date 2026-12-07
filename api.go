@@ -45,6 +45,7 @@ type apiPlan struct {
 	expires time.Time
 	pending *Pending
 	do      func() (any, error)
+	with    func(Approval) (any, error) // instead of do, when the answers matter
 }
 
 type approvalFor struct {
@@ -55,7 +56,7 @@ type approvalFor struct {
 // PlanView is a change waiting for the player's yes.
 type PlanView struct {
 	Plan     string   `json:"plan"` // the id to approve and apply
-	Kind     string   `json:"kind"` // install, source, trust-source, trust-game, developer, key, grant, client-wide, rollback, purge
+	Kind     string   `json:"kind"` // install, source, trust-source, trust-game, developer, key, grant, client-wide, rollback, purge, import
 	Question string   `json:"question"`
 	Changes  []Change `json:"changes,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -163,6 +164,9 @@ func (a *API) apply(plan, token string) (any, error) {
 	if p.pending != nil {
 		return p.pending.Commit(t.approval)
 	}
+	if p.with != nil {
+		return p.with(t.approval)
+	}
 	return p.do()
 }
 
@@ -203,6 +207,7 @@ type apiParams struct {
 	Pin        bool  `json:"pin"`
 	SideBySide bool  `json:"side_by_side"`
 	All        bool  `json:"all"`
+	Data       bool  `json:"data"`
 }
 
 // Call runs one method and always returns a Response in JSON.
@@ -579,6 +584,20 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		return m.LibraryLines(p.World)
 	case "libraries.default":
 		return done(m.SetDefaultLine(p.Name, p.Version))
+	case "export", "import":
+		if !m.cfg.Export {
+			return nil, fmt.Errorf("unknown method %q", method)
+		}
+		if method == "export" {
+			return m.Export(p.Location, ExportOptions{Data: p.Data})
+		}
+		in, err := m.PrepareImport(ctx, p.Location)
+		if err != nil {
+			return nil, err
+		}
+		question := fmt.Sprintf("Add %d repositories and install %d packages from this file? Nothing it had been trusted or allowed to do comes with it.", len(in.Plan.Sources), len(in.Plan.Packages))
+		return a.hold(&apiPlan{with: func(ap Approval) (any, error) { return in.Commit(ctx, ap) },
+			view: PlanView{Kind: "import", Question: question, Details: in.Plan}})
 	case "data.reset":
 		return done(m.ResetData(p.World, p.ID))
 	case "data.leftovers":

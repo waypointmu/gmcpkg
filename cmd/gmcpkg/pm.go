@@ -26,6 +26,7 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg restore-state     put back state.json as it was before its last change
   gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
   gmcpkg libraries         [-default NAME@LINE]            library versions installed side by side
+  gmcpkg export FILE       [-with-data]   gmcpkg import FILE [-trust-source NAME,...] [-run]
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
@@ -49,7 +50,7 @@ A package from someone else than the installed one gets its data only with -take
 client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"seed", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"export", "import", "seed", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -63,7 +64,8 @@ type options struct {
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
 	dryRun, takeOver, clientWide                                                                       bool
-	core, defaultLine                                                                                  string
+	core, defaultLine, trustSource                                                                     string
+	withData                                                                                           bool
 	worlds                                                                                             string
 }
 
@@ -108,6 +110,8 @@ func parse(args []string) (options, []string, error) {
 	f.BoolVar(&o.dryRun, "dry-run", false, "")
 	f.BoolVar(&o.takeOver, "take-over", false, "")
 	f.StringVar(&o.core, "core", "", "")
+	f.StringVar(&o.trustSource, "trust-source", "", "")
+	f.BoolVar(&o.withData, "with-data", false, "")
 	f.StringVar(&o.defaultLine, "default", "", "")
 	f.BoolVar(&o.clientWide, "client-wide", false, "")
 	f.StringVar(&o.worlds, "worlds", "", "")
@@ -259,7 +263,7 @@ func (c *cli) approve(method string, p params) error {
 		return c.show(res) // it needed no approval
 	}
 	if !c.o.yes {
-		if c.o.json {
+		if c.o.json || view.Kind == "import" {
 			return c.show(res)
 		}
 		describe(c.out, view)
@@ -271,6 +275,20 @@ func (c *cli) approve(method string, p params) error {
 	}
 	var a gmcpkg.Approval
 	a.Grant = map[string][]string{}
+	a.TrustSource = list(c.o.trustSource)
+	if view.Kind == "import" && c.o.run {
+		b, err := json.Marshal(view.Details)
+		if err != nil {
+			return err
+		}
+		var plan gmcpkg.ImportPlan
+		if err := json.Unmarshal(b, &plan); err != nil {
+			return err
+		}
+		for _, p := range plan.Packages {
+			a.Run = append(a.Run, p.ID)
+		}
+	}
 	for _, ch := range view.Changes {
 		if c.o.run {
 			a.Run = append(a.Run, ch.ID)
@@ -316,7 +334,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return errors.New("-data or $GMCPKG_DATA names the data folder")
 	}
 	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
-		Features: list(o.features), Permissions: map[string]bool{}}
+		Features: list(o.features), Permissions: map[string]bool{}, Export: true}
 	cfg.Accepts = list(o.accepts) // nil takes the platform's default
 	if o.gmcpPlus != "" {
 		cfg.Capabilities = map[string]string{gmcpkg.GMCPPlusCapability: o.gmcpPlus}
@@ -380,6 +398,18 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return p
 	}
 	switch cmd {
+	case "export", "import":
+		if err := need(1); err != nil {
+			return err
+		}
+		file, err := filepath.Abs(id)
+		if err != nil {
+			return err
+		}
+		if cmd == "export" {
+			return c.do("export", params{"location": file, "data": o.withData})
+		}
+		return c.approve("import", params{"location": file})
 	case "seed":
 		if err := need(1); err != nil {
 			return err

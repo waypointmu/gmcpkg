@@ -264,7 +264,7 @@ func (a *API) installed(developer bool) ([]Installed, error) {
 	if err != nil || developer {
 		return all, err
 	}
-	return slices.DeleteFunc(all, func(r Installed) bool { return r.Unfit != "" }), nil
+	return slices.DeleteFunc(all, func(r Installed) bool { return r.Unfit != "" && r.Provider == "" }), nil
 }
 
 // Found pairs a result with warnings about sources that could not be read.
@@ -314,12 +314,23 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			}
 			return a.installed(o.Developer)
 		}
-		return m.Active(p.World)
+		active, err := m.Active(p.World)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range m.providerItems(ctx) {
+			if r.ActiveIn(p.World) {
+				active = append(active, r)
+			}
+		}
+		return active, nil
 	case "info":
 		if p.Version != "" {
 			return m.LoadVersion(p.World, p.ID, p.Version)
 		}
 		return m.Load(p.World, p.ID)
+	case "details":
+		return m.Details(ctx, p.ID)
 	case "versions":
 		return m.Versions(p.World, p.ID)
 	case "search":
@@ -372,6 +383,14 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "plan.install":
 		return planned(m.PrepareInstall(ctx, Request{ID: p.ID, Version: p.Version, Source: p.From, World: p.World,
 			NoActivate: p.NoActivate, Pin: p.Pin, SideBySide: p.SideBySide}))
+	case "legacy.list":
+		return m.LegacyList(ctx)
+	case "plan.legacy":
+		req := LegacyRequest{Name: p.Name, World: p.World, NoActivate: p.NoActivate}
+		if len(p.Paths) == 1 {
+			req.File = p.Paths[0]
+		}
+		return planned(m.PrepareLegacy(ctx, req))
 	case "plan.update":
 		return planned(m.PrepareUpdate(ctx, p.World, p.ID))
 	case "plan.files":

@@ -91,6 +91,7 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `state` | `world` | trust choices, `installed`, `grants`, `running` |
 | `list` | `world` (empty: every record; else what is active there, in load order) | records |
 | `info` | `world`, `id`, `version` | the record, manifest, folder, `runs_code`, `why_not`, `libraries` |
+| `details` | `id` | one search result |
 | `versions` | `world`, `id` | every installed version |
 | `search` | `query`, `kind`, `role`, `audience`, `category`, `all` (developer mode) | `items`, `warnings` |
 | `updates` | | `items` (`from`, `to`, `pinned`, `yanked`), `warnings` |
@@ -101,6 +102,8 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `sources.set` | `name`, `change` {`trust_code`, `disabled`, `only`, `priority`} | nothing, or a plan |
 | `plan.install` | `id`, `version` (range), `source`, `world`, `no_activate`, `pin`, `side_by_side` | plan |
 | `plan.update` | `world`, `id` | plan |
+| `legacy.list` | | what the earlier registry offers |
+| `plan.legacy` | `name` or `paths` (one `.wpk`/`.gnpk`), `world`, `no_activate` | plan |
 | `plan.files` | `paths` (files or https addresses), `world`, `unverified`, `no_activate` | plan |
 | `plan.folder` | `dir`, `world`, `link` (developer mode) | plan |
 | `apply` | `plan`, `approval` | the installed records, or the change's result |
@@ -123,6 +126,45 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `trust.developer` | `on` | nothing, or a plan |
 | `trust.accept_key` | `origin`, `id`, `key` | plan |
 | `trust.forget_file` | `id` | |
+
+A `search` result says what stands behind it in `trust`: `certified`, `repository` (signed by a repository the player
+added), `unsigned`, or a search source's own words, with the source's name in `source` and `provider`. A window shows
+that label; it never presents `unsigned` as checked.
+
+## Providers: extending the manager
+
+The manager knows the standard's packages and the earlier `.wpk`/`.gnpk` releases. A host adds anything else (another
+client's package format, a catalogue of one) with a provider: the manager raises events and the host's own extension
+answers them.
+
+**Only the host registers a provider**, from its own code or an extension compiled into or shipped inside the client
+(`Manager.RegisterProvider`, `Manager.RegisterSearch`). There is no API method, permission or manifest member that does
+it, and a host must not bridge these calls to any script it did not ship. A downloaded package can never become a
+provider, claim a file or add a search source.
+
+| Event | Interface method | Raised by |
+|---|---|---|
+| Claim a dropped or opened file | `Provider.Claims` | `plan.files`; a file from a search source, a game or a script |
+| List installed | `Provider.List` | `list`, `state` |
+| Describe, for consent | `Provider.Describe` | `plan.install`, `plan.files`, `plan.update` |
+| Install | `Provider.Install` | `apply`, with the approval for its ids only |
+| Remove | `Provider.Remove` | `remove` |
+| Enable, disable | `Provider.Enable` | `enable`, `disable`, `activate` |
+| Updates | `Provider.Updates` | `updates` |
+| Search, browse | `SearchSource.Search` | `search` |
+| Item details | `SearchSource.Details` | `details` |
+| Download | `SearchSource.Fetch` | `plan.install` of a search result; the file goes to the provider that claims it |
+| Game offer | `Provider.Describe` with `Origin` | the host: `Manager.PrepareProvidedOffer`, then `API.Register` |
+| Script request | `Provider.Describe` with `RequestedBy` | the host: `Manager.PrepareScriptRequest`, then `API.Register` |
+
+Ids are `<provider>:<id>`, which no package of the standard can be, and records and changes carry `provider`. Installs go
+through the same plan, approval and single-use token as everything else: a change with `needs_run_approval` is not
+installed unless its id is in `run`. For a game offer and a script request every change needs it; a host whose own
+setting accepts a game's offers gives the approval itself. Scripts can never request a package of the standard.
+
+A provider keeps its items itself, or with `Manager.AddHost` using its name as the format; those records are then listed
+only through it (`Manager.HostRecords` returns them to it). One that fails to list appears as a single entry saying why.
+A plan holding both the standard's packages and a provider's installs the former first; they are not one transaction.
 
 ## Only what fits
 
@@ -152,6 +194,10 @@ These are not methods, because a script must not supply them:
 - **Running.** On opening a world, `Manager.Autostart(world)`; for each, `Manager.Load`, which verifies again and says
   whether code may run. After an update, run the `upgrade` event and call `Manager.Revert` if it fails or the new version
   errors repeatedly in its first minute. Run `remove` before removing.
-- **Permission checks** at run time: `Manager.Allowed(world, id, name)`. For a package from a game (`from_game`), the
-  host also applies the standard's exception that such a package needs no `lines` or `send`.
+- **Permission checks** at run time: `Manager.Allowed(world, id, name)`. It applies the exception that a game's own
+  package needs no `lines` or `send`, and covering: what is inside a granted folder; for platform permissions also
+  write over read and a `gmcp:` package over its sub-packages.
 - **The package's own API:** `Manager.Storage`, `Manager.SettingFor`, `Manager.SetSetting`.
+- **A package's files in a world:** `Manager.Overlay(world, id)`: the shared installed files with that world's writes
+  over them. A host with its own file layer uses its `Lower` and `Upper` folders (OCI whiteout markers).
+- **Formats it unpacks itself:** `Manager.AddHost`, after reading the package and asking the player under its own rules.

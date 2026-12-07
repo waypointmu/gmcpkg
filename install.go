@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,8 +42,9 @@ type Change struct {
 	Version     string `json:"version,omitempty"`
 	From        string `json:"from,omitempty"` // the installed version
 	Action      string `json:"action"`
-	Error       string `json:"error,omitempty"` // why it cannot be installed
-	Code        string `json:"code,omitempty"`  // "not_for_this_client"
+	Error       string `json:"error,omitempty"`    // why it cannot be installed
+	Code        string `json:"code,omitempty"`     // "not_for_this_client"
+	Provider    string `json:"provider,omitempty"` // a format provider's change
 
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
@@ -102,8 +104,9 @@ type item struct {
 	explicit bool
 	origin   string
 	listed   bool
-	newKey   string // an opened file's trusted key moves to this one by rotation
-	linked   string // a developer folder run in place
+	newKey   string         // an opened file's trusted key moves to this one by rotation
+	linked   string         // a developer folder run in place
+	old      *legacyPackage // a release from before the standard
 }
 
 // Pending is a prepared plan.
@@ -115,6 +118,7 @@ type Pending struct {
 	noActivate bool
 	pin        bool
 	side       bool
+	provided   []providedPlan // what providers would do
 }
 
 // Request says what to install from the sources.
@@ -165,6 +169,12 @@ func (m *Manager) pending(s *session) *Pending {
 
 // PrepareInstall plans installing an id and what it needs from the sources.
 func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, error) {
+	if s, local, ok := m.searchSource(req.ID); ok {
+		return m.prepareFound(ctx, s, local, req.World)
+	}
+	if p, local, ok := m.provided(req.ID); ok {
+		return m.prepareProvided(ctx, p, ProviderRequest{Ref: local, World: req.World})
+	}
 	s, err := m.session(ctx)
 	if err != nil {
 		return nil, err
@@ -225,6 +235,9 @@ func asError(warnings []string) error {
 
 // PrepareUpdate plans moving an installed package to the newest release of its source.
 func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending, error) {
+	if p, local, ok := m.provided(id); ok {
+		return m.prepareProvided(ctx, p, ProviderRequest{Ref: local, World: world, Update: true})
+	}
 	d, err := m.load()
 	if err != nil {
 		return nil, err
@@ -235,6 +248,8 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s is not installed", id)
 	case rec.Pinned:
 		return nil, fmt.Errorf("%s is pinned at %s", id, rec.Version)
+	case rec.Foreign != nil && rec.Origin == OriginRegistry:
+		return m.PrepareLegacy(ctx, LegacyRequest{Name: rec.Foreign.Name, NoActivate: true})
 	case rec.Source == "":
 		return nil, fmt.Errorf("%s did not come from a source", id)
 	}
@@ -313,6 +328,19 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 	if err := m.keep(s); err != nil {
 		return nil, nil, err
 	}
+	old, oldYanked, warnings := m.legacyUpdates(ctx, s.d)
+	out, s.warnings = append(out, old...), append(s.warnings, warnings...)
+	maps.Copy(yanked, oldYanked)
+	for _, p := range m.allProviders() {
+		list, err := p.Updates(ctx)
+		if err != nil {
+			s.warnings = append(s.warnings, p.Name()+": "+err.Error())
+		}
+		for _, u := range list {
+			u.ID = p.Name() + ":" + u.ID
+			out = append(out, u)
+		}
+	}
 	return out, s.warnings, m.update(func(d *disk) error {
 		for key, why := range yanked {
 			if r := d.Installed[key]; r != nil {
@@ -342,17 +370,61 @@ func (m *Manager) PrepareFiles(ctx context.Context, req FileRequest) (*Pending, 
 	if req.Unverified && !s.d.Developer {
 		return nil, errors.New("unverified files need developer mode")
 	}
-	var items []*item
+	var items, earlier []*item
 	var refused []Change
+	var list []LegacyEntry
+	var claimed []providedPlan // paths a provider takes; their plans are made below
+	providers := m.allProviders()
 	for _, path := range req.Paths {
-		it, err := m.openFile(ctx, s, path, req)
+		var it *item
+		var err error
+		if by := claimant(providers, path); by != nil {
+			claimed = append(claimed, providedPlan{by, ProviderPlan{State: path}})
+			continue
+		}
+		if m.cfg.Legacy != nil && isLegacyName(path) {
+			// A release from before the standard is judged by the earlier rules, apart.
+			if list == nil {
+				list, err = m.LegacyList(ctx)
+			}
+			if err == nil {
+				it, err = m.legacyItem(ctx, s.d, list, LegacyRequest{File: path, World: req.World, NoActivate: req.NoActivate})
+			}
+			if err == nil && it != nil {
+				earlier = append(earlier, it)
+				continue
+			}
+			if err == nil {
+				continue // already installed and on
+			}
+		} else {
+			it, err = m.openFile(ctx, s, path, req)
+		}
 		if err != nil {
 			refused = append(refused, Change{File: path, Action: ActionRefused, Error: err.Error()})
 			continue
 		}
 		items = append(items, it)
 	}
-	return m.planGiven(s, req.World, "", items, refused, req.NoActivate)
+	p, err := m.planGiven(s, req.World, "", items, refused, req.NoActivate)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range earlier {
+		p.items, p.Plan.Changes = append(p.items, it), append(p.Plan.Changes, it.change)
+	}
+	for _, c := range claimed {
+		path := c.plan.State.(string)
+		if err := p.addProvided(ctx, c.p, ProviderRequest{Ref: path, World: req.World}); err != nil {
+			p.Plan.Changes = append(p.Plan.Changes, Change{File: path, Provider: c.p.Name(), Action: ActionRefused, Error: err.Error()})
+		}
+	}
+	return p, nil
+}
+
+func isLegacyName(s string) bool {
+	s = strings.ToLower(s)
+	return strings.HasSuffix(s, ".wpk") || strings.HasSuffix(s, ".gnpk")
 }
 
 // openFile reads one file the player named, or fetches it from an https address.
@@ -962,10 +1034,21 @@ func withoutVersion(list []Installed, version string) []Installed {
 	return slices.DeleteFunc(slices.Clone(list), func(k Installed) bool { return k.Version == version })
 }
 
+// carry moves the player's choices, which outlive a version, onto its replacement.
+func carry(rec, old *Installed) {
+	rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = old.Disabled, old.DisabledBy, old.Default, old.Order, old.Worlds
+	rec.Pinned, rec.Options, rec.Failed, rec.InstalledAt = old.Pinned, old.Options, old.Failed, old.InstalledAt
+	rec.Explicit, rec.AutoStart = old.Explicit, old.AutoStart
+	rec.Previous = old.Previous
+}
+
 // Commit puts the plan in place as the player approved it: all of it, or nothing. Run the
 // "install" or "upgrade" event afterwards, and call Revert if it fails.
 func (p *Pending) Commit(a Approval) ([]Installed, error) {
-	if len(p.items) == 0 {
+	if err := p.checkProvided(a); err != nil {
+		return nil, err
+	}
+	if len(p.items) == 0 && len(p.provided) == 0 {
 		if p.Plan.Installable() || len(p.Plan.Changes) == 0 {
 			return []Installed{}, nil
 		}
@@ -982,6 +1065,13 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		}
 	}
 	m := p.m
+	if len(p.items) == 0 {
+		out, err := p.commitProvided(context.Background(), a)
+		if out == nil {
+			out = []Installed{}
+		}
+		return out, err
+	}
 	now := stamp(m.cfg.Now())
 	var out []Installed
 	err := m.update(func(d *disk) error {
@@ -1004,6 +1094,19 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		}
 		for _, it := range p.items {
 			man, c := it.Package.Manifest, it.change
+			if it.old != nil {
+				if err := m.commitLegacy(d, it.old); err != nil {
+					return err
+				}
+				k := grantKey(everyWorld, c.ID, c.Signer)
+				for _, name := range a.Grant[c.ID] {
+					if d.Grants[k] == nil {
+						d.Grants[k] = map[string]bool{}
+					}
+					d.Grants[k][name] = true
+				}
+				continue
+			}
 			dir := releaseDir(man, it.Archive)
 			if err := m.extract(dir, it.Archive); err != nil {
 				return err
@@ -1039,12 +1142,11 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				rec.Default, rec.Order, rec.Worlds, rec.Pinned, rec.Options = old.Default, old.Order, old.Worlds, old.Pinned, old.Options
 				rec.Explicit, rec.InstalledAt = old.Explicit || it.explicit, old.InstalledAt
 			} else if old != nil {
+				run := rec.RunApproved || old.RunApproved && old.Signer == rec.Signer && old.Origin == rec.Origin
+				explicit, pinned := old.Explicit || it.explicit, old.Pinned || rec.Pinned
+				carry(rec, old)
 				rec.Kept = withoutVersion(old.Kept, man.Version)
-				// The player's choices outlive the version.
-				rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = old.Disabled, old.DisabledBy, old.Default, old.Order, old.Worlds
-				rec.Pinned, rec.Options, rec.Failed, rec.InstalledAt = old.Pinned || rec.Pinned, old.Options, old.Failed, old.InstalledAt
-				rec.Explicit, rec.AutoStart = old.Explicit || it.explicit, old.AutoStart
-				rec.RunApproved = rec.RunApproved || old.RunApproved && old.Signer == rec.Signer && old.Origin == rec.Origin
+				rec.Explicit, rec.Pinned, rec.RunApproved = explicit, pinned, run
 				rec.Previous = old.Previous
 				if old.Manifest != rec.Manifest {
 					prev := *old
@@ -1091,5 +1193,10 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 	if err := m.collect(); err != nil {
 		return out, err
 	}
-	return out, m.cache.Prune(m.cfg.CacheLimit)
+	// The standard's own packages are in place; providers follow, each on its own.
+	theirs, err := p.commitProvided(context.Background(), a)
+	if err != nil {
+		return append(out, theirs...), err
+	}
+	return append(out, theirs...), m.cache.Prune(m.cfg.CacheLimit)
 }

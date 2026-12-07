@@ -57,7 +57,8 @@ gmcpkg repo -key everyday.key -cert cert.json -root root-1.json -id you/main -na
 ```
 state.json                    sources, trust choices, pins, revocations, installed records, grants
 store/<ns>/<name>/<release>/  each installed release: archive, manifest and records, files
-data/<world>/<ns>/<name>/     the package's own storage
+data/<world>/<ns>/<name>/     the package's own storage; files/ is its copy-on-write data
+previous/<ns>/<name>/         that data as it was before the last update, for rollback
 settings/<ns>/<name>.json     the player's setting values
 cache/                        downloads, by origin and hash
 ```

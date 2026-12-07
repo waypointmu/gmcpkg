@@ -117,7 +117,17 @@ func copyTree(src, dst string) error {
 	})
 }
 
+// clip shortens text to at most max characters.
+func clip(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max])
+	}
+	return s
+}
+
 var plainDirRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+var hostDirRe = regexp.MustCompile(`^_[a-z][a-z-]{0,23}$`)
 
 // dirName makes a folder name for an id part or a world: itself when every file system takes
 // it, else a hash, which no plain name can equal because it starts with "_".
@@ -125,7 +135,8 @@ func dirName(s string) string {
 	stem, _, _ := strings.Cut(s, ".")
 	reserved := stem == "con" || stem == "nul" || stem == "aux" || stem == "prn" ||
 		(len(stem) == 4 && (strings.HasPrefix(stem, "com") || strings.HasPrefix(stem, "lpt")))
-	if plainDirRe.MatchString(s) && !strings.HasSuffix(s, ".") && !reserved {
+	// The namespaces of host packages (HostID) keep their names; a hashed name is longer.
+	if hostDirRe.MatchString(s) || plainDirRe.MatchString(s) && !strings.HasSuffix(s, ".") && !reserved {
 		return s
 	}
 	return "_" + Hash([]byte(s))[:32]

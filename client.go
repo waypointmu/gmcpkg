@@ -25,7 +25,7 @@ const (
 
 // RunsCode reports whether the path permits code.
 func (p Path) RunsCode() bool {
-	return p == Sole || p == Trusted || p == Developer || p == Game || p == FileAuthor
+	return p == Sole || p == Trusted || p == Developer || p == Game || p == FileAuthor || p == HostRules
 }
 
 // State is what a host must keep between runs.

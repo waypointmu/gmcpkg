@@ -4,6 +4,7 @@ package gmcpkg
 // rollback, permission grants, settings and storage.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,11 @@ type Installed struct {
 	Pinned     bool                       `json:"pinned,omitempty"`
 	AutoStart  *bool                      `json:"auto_start,omitempty"` // the player's choice; wins
 	Options    map[string]json.RawMessage `json:"options,omitempty"`    // the host's own
+
+	// Provider names the format provider a listed item belongs to (see RegisterProvider).
+	Provider string `json:"provider,omitempty"`
+	// Foreign is set for a package in a format the standard does not define (see AddHost).
+	Foreign *Foreign `json:"foreign,omitempty"`
 
 	Yanked   string     `json:"yanked,omitempty"`
 	Failed   []string   `json:"failed,omitempty"` // releases that were rolled back
@@ -195,8 +201,8 @@ func (m *Manager) collect() error {
 	})
 }
 
-// List returns every installed record, by world then id. Records this client has no use for
-// carry Unfit.
+// List returns every installed record, by world then id, followed by the format providers'
+// items. Records this client has no use for carry Unfit.
 func (m *Manager) List() ([]Installed, error) {
 	d, err := m.load()
 	if err != nil {
@@ -204,10 +210,15 @@ func (m *Manager) List() ([]Installed, error) {
 	}
 	m.markUnfit(d)
 	out := []Installed{}
+	providers := m.allProviders()
 	for _, k := range sortedKeys(d.Installed) {
-		out = append(out, *d.Installed[k])
+		r := d.Installed[k]
+		if r.Foreign != nil && slices.ContainsFunc(providers, func(p Provider) bool { return p.Name() == r.Foreign.Format }) {
+			continue // its provider lists it
+		}
+		out = append(out, *r)
 	}
-	return out, nil
+	return append(out, m.providerItems(context.Background())...), nil
 }
 
 // find is the record a world sees for an id: its own, else the shared one.
@@ -307,6 +318,9 @@ type Loaded struct {
 
 // stored reads and verifies a record's release as it is on disk.
 func (m *Manager) stored(r *Installed) (*Package, string, error) {
+	if r.Foreign != nil {
+		return m.foreign(r)
+	}
 	if r.Linked != "" {
 		_, pkg, err := buildFolder(r.Linked)
 		if err != nil {
@@ -334,6 +348,9 @@ func (m *Manager) stored(r *Installed) (*Package, string, error) {
 func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
 	if !r.Path.RunsCode() {
 		return errors.New("nothing vouches for its code")
+	}
+	if r.Path == HostRules {
+		return nil // accepted under the host's rules; stored() checks the files are unchanged
 	}
 	c, err := m.newClient(d)
 	if err != nil {
@@ -572,6 +589,9 @@ func (m *Manager) change(world, id string, fn func(*disk, *Installed) error) err
 // Disable switches a package off everywhere it is installed from this record. by says who
 // ("user", "registry", "revoked", "breached"). It refuses while enabled packages need it.
 func (m *Manager) Disable(world, id, by string) error {
+	if p, local, ok := m.provided(id); ok {
+		return p.Enable(context.Background(), world, local, false)
+	}
 	return m.change(world, id, func(d *disk, r *Installed) error {
 		var users []string
 		for _, o := range d.dependents(recordKey(r.World, r.ID)) {
@@ -589,6 +609,9 @@ func (m *Manager) Disable(world, id, by string) error {
 
 // Enable switches a package, and what it needs, back on.
 func (m *Manager) Enable(world, id string) error {
+	if p, local, ok := m.provided(id); ok {
+		return p.Enable(context.Background(), world, local, true)
+	}
 	return m.change(world, id, func(d *disk, r *Installed) error {
 		var on func(r *Installed)
 		on = func(r *Installed) {
@@ -606,6 +629,9 @@ func (m *Manager) Enable(world, id string) error {
 
 // Activate sets the player's choices for one world: on, off, and the load order there.
 func (m *Manager) Activate(world, id, in string, a Activation) error {
+	if p, local, ok := m.provided(id); ok {
+		return p.Enable(context.Background(), in, local, a.Active == nil || *a.Active)
+	}
 	return m.change(world, id, func(_ *disk, r *Installed) error {
 		if r.World != "" && r.World != in {
 			return fmt.Errorf("%s is installed for world %s only", id, r.World)
@@ -689,6 +715,10 @@ type RemoveOptions struct {
 // Uninstall removes a record and the dependencies only it used, and returns what went. Run
 // the "remove" event first. world and id name the record exactly.
 func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, error) {
+	if p, local, ok := m.provided(id); ok {
+		gone, err := p.Remove(context.Background(), world, local, o.KeepData)
+		return shown(p, gone), err
+	}
 	var gone []Installed
 	err := m.update(func(d *disk) error {
 		key := recordKey(world, id)
@@ -822,6 +852,9 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 // Repair unpacks a record's files again from its stored, verified package.
 func (m *Manager) Repair(world, id string) error {
 	return m.change(world, id, func(_ *disk, r *Installed) error {
+		if r.Foreign != nil {
+			return fmt.Errorf("%s has no stored archive to repair from; install it again", r.ID)
+		}
 		b, err := readLocal(m.path(filepath.FromSlash(r.Dir), "package"), rules.Limits.Archive)
 		if err != nil {
 			return err
@@ -917,21 +950,6 @@ func grantWhere(world string) string {
 
 func grantKey(where, id, signer string) string { return where + "\x00" + id + "\x00" + signer }
 
-// covers reports whether a granted or declared name includes the wanted one: itself, or a
-// host under a "*." network name (part II, section 3, rule 5).
-func covers(have, want string) bool {
-	if have == want {
-		return true
-	}
-	rule, ok := permission(have)
-	if !ok || rule.Value != "host" {
-		return false
-	}
-	suffix, ok := strings.CutPrefix(have, rule.Name+":*")
-	host, ok2 := strings.CutPrefix(want, rule.Name+":")
-	return ok && ok2 && strings.HasPrefix(suffix, ".") && len(host) > len(suffix) && strings.HasSuffix(host, suffix) && !strings.ContainsAny(host, ":/")
-}
-
 // impliedByGame reports whether a package a game delivered for itself needs no such
 // permission: the game already has the text and decides what a command does (part II,
 // section 3; rules.json game_package_implied_permissions).
@@ -940,7 +958,9 @@ func impliedByGame(origin, kind, name string) bool {
 }
 
 // Allowed reports whether a package may use a permission in a world: declared, in scope and
-// granted. A choice for the world wins over one for every world.
+// granted, where a grant or declaration also covers what is inside it. A choice for the world
+// wins over one for every world. A host package (Installed.Foreign) is judged by the grants
+// alone, as it was before the standard: it need not have declared anything.
 func (m *Manager) Allowed(world, id, name string) (bool, error) {
 	d, err := m.load()
 	if err != nil {
@@ -950,29 +970,37 @@ func (m *Manager) Allowed(world, id, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if r.World == world && impliedByGame(r.Origin, r.Kind, name) {
+	given := func() (bool, bool) {
 		for _, where := range []string{world, everyWorld} {
-			if allow, ok := d.Grants[grantKey(where, id, r.Signer)][name]; ok {
-				return allow, nil // the player's own refusal still counts
+			if a, ok := answer(d.Grants[grantKey(where, id, r.Signer)], name, r.Foreign != nil); ok {
+				return a, true
 			}
+		}
+		return false, false
+	}
+	if r.World == world && impliedByGame(r.Origin, r.Kind, name) {
+		if a, ok := given(); ok {
+			return a, nil // the player's own refusal still counts
 		}
 		return true, nil
 	}
-	for _, p := range r.Permissions {
-		if !covers(p.Name, name) {
-			continue
+	if r.Foreign == nil && !m.declared(r, name) {
+		return false, nil
+	}
+	allow, _ := given()
+	return allow, nil
+}
+
+// declared reports whether a record's manifest asks for name, or for something covering it,
+// in a way this host and this use of the package take.
+func (m *Manager) declared(r *Installed, name string) bool {
+	return slices.ContainsFunc(r.Permissions, func(p Permission) bool {
+		if !covers(p.Name, name, false) {
+			return false
 		}
 		globalOnly, mine, err := m.permissionInfo(p.Name)
-		if err != nil || !mine || globalOnly && !r.ClientWide {
-			continue
-		}
-		for _, where := range []string{world, everyWorld} {
-			if allow, ok := d.Grants[grantKey(where, id, r.Signer)][p.Name]; ok {
-				return allow, nil
-			}
-		}
-	}
-	return false, nil
+		return err == nil && mine && (!globalOnly || r.ClientWide)
+	})
 }
 
 // Grant is one remembered answer.
@@ -1003,11 +1031,12 @@ func (m *Manager) Grants() ([]Grant, error) {
 	return out, nil
 }
 
-// SetGrant records the player's answer for a declared permission, in a world or everywhere
-// ("*"). allow nil forgets the answer.
+// SetGrant records the player's answer for a declared permission, or for something inside
+// one, in a world or everywhere ("*"). allow nil forgets the answer. A host package may be
+// given any permission, as the host asks at first use.
 func (m *Manager) SetGrant(world, id, where, name string, allow *bool) error {
 	return m.change(world, id, func(d *disk, r *Installed) error {
-		if !slices.ContainsFunc(r.Permissions, func(p Permission) bool { return p.Name == name }) {
+		if r.Foreign == nil && allow != nil && !slices.ContainsFunc(r.Permissions, func(p Permission) bool { return covers(p.Name, name, false) }) {
 			return fmt.Errorf("%s does not ask for %s", id, name)
 		}
 		if where == "" {

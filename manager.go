@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -49,6 +50,9 @@ type Config struct {
 	// target one fit this host (part III, section 7.6).
 	Layers    map[string]string
 	Contained []string // languages the host runs in a sandbox
+	// Legacy is the earlier registry releases from before the standard may be installed from
+	// (see PrepareLegacy and WaypointRegistry); nil reads none.
+	Legacy *LegacyRegistry
 	// Permissions are the host's own "<platform>/<name>" permissions, with whether each needs
 	// client-wide use. A name ending in ":" takes a value.
 	Permissions map[string]bool
@@ -62,6 +66,10 @@ type Config struct {
 type Manager struct {
 	cfg   Config
 	cache *Cache
+
+	mu        sync.Mutex // guards providers and searches
+	providers []Provider
+	searches  []SearchSource
 }
 
 // OpenManager prepares a data folder.
@@ -569,6 +577,12 @@ func (m *Manager) Sources() ([]SourceConfig, error) {
 	return d.Sources, nil
 }
 
+// What stands behind a listing.
+const (
+	TrustCertified  = "certified"  // a repository the host's root certifies
+	TrustRepository = "repository" // signed by a repository the player added
+)
+
 // Listing is one item a source offers.
 type Listing struct {
 	ID          string   `json:"id"`
@@ -585,8 +599,12 @@ type Listing struct {
 	// Attributes are the package's own description of what it is for.
 	Attributes map[string]any `json:"attributes,omitempty"`
 	Certified  bool           `json:"certified"`
-	Fits       bool           `json:"fits"`          // false only when asked for everything
-	Why        string         `json:"why,omitempty"` // why it does not fit
+	// Trust says what stands behind it: TrustCertified, TrustRepository or TrustUnsigned, or a
+	// search source's own words.
+	Trust    string `json:"trust,omitempty"`
+	Provider string `json:"provider,omitempty"` // found by a search source
+	Fits     bool   `json:"fits"`               // false only when asked for everything
+	Why      string `json:"why,omitempty"`      // why it does not fit
 }
 
 // RoleOf is how a package says it is used. A document pack whose role is missing or unknown
@@ -670,12 +688,19 @@ func (m *Manager) find(ctx context.Context, f Filter) ([]Listing, []string, erro
 			if version != "" {
 				it.Latest = version // what installing would give
 			}
-			out = append(out, Listing{ID: id, Kind: it.Kind, Latest: it.Latest, Title: it.Title, Description: it.Description,
+			trust := TrustRepository
+			if src.certified {
+				trust = TrustCertified
+			} else if src.unverified {
+				trust = TrustUnsigned
+			}
+			out = append(out, Listing{Trust: trust, ID: id, Kind: it.Kind, Latest: it.Latest, Title: it.Title, Description: it.Description,
 				Languages: it.Languages, Scope: it.Scope, License: it.License, Targets: it.Targets, Source: cfg.Name,
 				Certified: src.certified, Attributes: it.Attributes, Role: RoleOf(it.Kind, it.Attributes), Why: why, Fits: why == ""})
 		}
 	}
-	return out, s.warnings, m.keep(s)
+	found, warnings := m.searchProvided(ctx, f)
+	return append(out, found...), append(s.warnings, warnings...), m.keep(s)
 }
 
 // SetDeveloper turns developer mode on or off. Only the player may, after a warning.

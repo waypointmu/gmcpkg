@@ -20,8 +20,8 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -features, -permissions, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
-  gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C]
+-contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+  gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
@@ -47,6 +47,8 @@ var managerCommands = []string{"search", "list", "info", "versions", "state", "i
 	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
 type options struct {
+	accepts, gmcpPlus                                                                                  string
+	all                                                                                                bool
 	kind, role, audience, category                                                                     string
 	sideBySide                                                                                         bool
 	features, permissions                                                                              string
@@ -67,6 +69,9 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.lang, "lang", "lua,js", "")
 	f.StringVar(&o.contained, "contained", "", "")
 	f.StringVar(&o.world, "world", "", "")
+	f.StringVar(&o.accepts, "accepts", "", "")
+	f.StringVar(&o.gmcpPlus, "gmcp-plus", "", "")
+	f.BoolVar(&o.all, "all", false, "")
 	f.StringVar(&o.kind, "kind", "", "")
 	f.StringVar(&o.role, "role", "", "")
 	f.StringVar(&o.audience, "audience", "", "")
@@ -280,6 +285,10 @@ func manage(cmd string, args []string, out io.Writer) error {
 	}
 	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
 		Features: list(o.features), Permissions: map[string]bool{}}
+	cfg.Accepts = list(o.accepts) // nil takes the platform's default
+	if o.gmcpPlus != "" {
+		cfg.Capabilities = map[string]string{gmcpkg.GMCPPlusCapability: o.gmcpPlus}
+	}
 	for _, p := range list(o.permissions) {
 		cfg.Permissions[p] = false
 	}
@@ -317,7 +326,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 	}
 	switch cmd {
 	case "search":
-		return c.do("search", params{"query": strings.Join(rest, " "), "kind": o.kind, "role": o.role, "audience": o.audience, "category": o.category})
+		return c.do("search", params{"query": strings.Join(rest, " "), "kind": o.kind, "role": o.role, "audience": o.audience, "category": o.category, "all": o.all})
 	case "list":
 		return c.do("list", params{"world": o.world})
 	case "state", "updates":

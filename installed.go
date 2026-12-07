@@ -30,6 +30,9 @@ type Installed struct {
 	Description string `json:"description,omitempty"`
 
 	Attributes map[string]any `json:"attributes,omitempty"`
+	Targets    []Target       `json:"targets,omitempty"`
+	// Unfit says why this client has no use for the record. It is worked out when listing.
+	Unfit string `json:"unfit,omitempty"`
 
 	Source string `json:"source,omitempty"`
 	Origin string `json:"origin"`
@@ -192,12 +195,14 @@ func (m *Manager) collect() error {
 	})
 }
 
-// List returns every installed record, by world then id.
+// List returns every installed record, by world then id. Records this client has no use for
+// carry Unfit.
 func (m *Manager) List() ([]Installed, error) {
 	d, err := m.load()
 	if err != nil {
 		return nil, err
 	}
+	m.markUnfit(d)
 	out := []Installed{}
 	for _, k := range sortedKeys(d.Installed) {
 		out = append(out, *d.Installed[k])
@@ -240,13 +245,14 @@ func (m *Manager) active(world string, want func(*Installed) bool) ([]Installed,
 	if err != nil {
 		return nil, err
 	}
+	m.markUnfit(d)
 	var on []*Installed
 	for _, k := range sortedKeys(d.Installed) {
 		r := d.Installed[k]
 		if r.World == "" && world != "" && d.Installed[recordKey(world, r.ID)] != nil {
 			continue
 		}
-		if want(r) && r.Explicit {
+		if want(r) && r.Explicit && r.Unfit == "" {
 			on = append(on, r)
 		}
 	}

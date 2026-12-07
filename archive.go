@@ -57,9 +57,10 @@ var rules = func() (r struct {
 		SettingString  int `json:"setting_string"`
 		Attributes     int `json:"attributes"`
 	} `json:"limits"`
-	KnownLanguages []string `json:"known_languages"`
-	ClientOnly     []string `json:"client_only_languages"`
-	SideBySide     []string `json:"side_by_side_kinds"`
+	KnownLanguages []string            `json:"known_languages"`
+	ClientOnly     []string            `json:"client_only_languages"`
+	SideBySide     []string            `json:"side_by_side_kinds"`
+	DefaultAccepts map[string][]string `json:"default_accepts"`
 	DocumentRoles  map[string]struct {
 		Default string   `json:"default"`
 		Others  []string `json:"others"`

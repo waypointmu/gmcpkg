@@ -787,3 +787,76 @@ func TestSharingOneDataFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyWhatFitsThisClient(t *testing.T) {
+	b := newBench(t)
+	build := func(id, kind, targets, extra string) []byte {
+		entries := `,"entries":[{"lang":"lua","file":"main.lua","priority":1}]`
+		if kind != "package" {
+			entries = ""
+		}
+		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/`+id+`","kind":"`+kind+`","version":"1.0.0","title":"`+id+`"`+targets+entries+extra+`}`,
+			map[string]string{"main.lua": "x"}))
+	}
+	here := `,"targets":[{"platform":"mudlet","versions":">=4.17"}]`
+	gmcp := `,"targets":[{"platform":"gnext","versions":"1"}]`
+	all := [][]byte{
+		build("plain", "package", here, ""),
+		build("gmcp", "package", gmcp, ""),
+		build("elsewhere", "package", `,"targets":[{"platform":"qmud","versions":"*"}]`, ""),
+		build("skin", "skin", "", ""),
+		build("newer", "package", here, `,"requires":[{"capability":"api:future","version":"*"}]`),
+	}
+	b.add("main", b.repo("", 1, nil, false, all...), SourceConfig{})
+	found := func(f Filter) string {
+		items, _, err := b.m.Find(ctx, f)
+		if err != nil {
+			return err.Error()
+		}
+		var out []string
+		for _, i := range items {
+			_, name, _ := strings.Cut(i.ID, "/")
+			if !i.Fits {
+				name += "!"
+			}
+			out = append(out, name)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := found(Filter{}); got != "plain" {
+		t.Fatal(got)
+	}
+	if got := found(Filter{All: true}); !strings.Contains(got, "developer mode") {
+		t.Fatal(got)
+	}
+	for id, about := range map[string]string{"skin": "not_for_this_client", "elsewhere": "missing", "gmcp": "missing"} {
+		_, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/" + id})
+		refused(t, err, about)
+	}
+	path := filepath.Join(t.TempDir(), "s.mudcpk")
+	os.WriteFile(path, all[3], 0o600)
+	p := must(b.m.PrepareFiles(ctx, FileRequest{Paths: []string{path}}))
+	if c := p.Plan.Changes[0]; c.Action != ActionRefused || c.Code != "not_for_this_client" || p.Plan.Installable() {
+		t.Fatalf("%+v", c)
+	}
+	b.m.SetDeveloper(true)
+	if got := found(Filter{All: true}); got != "elsewhere! gmcp! newer! plain skin!" {
+		t.Fatal(got)
+	}
+
+	// A host that speaks GMCP+ takes its packages.
+	b.cfg.Capabilities = map[string]string{GMCPPlusCapability: "1"}
+	b.reopen()
+	b.install(Request{ID: "waypointmu/gmcp"}, Approval{Run: []string{"waypointmu/gmcp"}})
+	// Another program sharing the folder that does not speak it has no use for the record.
+	b.cfg.Capabilities = nil
+	b.reopen()
+	if r := must(b.m.List())[0]; r.Unfit == "" || len(must(b.m.Active("w"))) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	b.cfg.Platform, b.cfg.Accepts = "unheard-of", nil
+	b.reopen()
+	if got := strings.Join(b.m.cfg.Accepts, " "); got != "guide help reference skin" {
+		t.Fatal(got)
+	}
+}

@@ -49,8 +49,11 @@ type Client struct {
 	// Alternates lets the client fetch a tar+zstd rendition when a release lists one.
 	Alternates bool
 	// Limits are the host's own, tighter than the standard's.
-	Limits  Limits
-	sources []*Source
+	Limits Limits
+	// GMCPPlus is the GMCP+ edition the host speaks, "" for none: "gnext" targets fit only
+	// then.
+	GMCPPlus string
+	sources  []*Source
 }
 
 // NewClient makes a client. chain is the verified root chain built into the host.
@@ -295,9 +298,18 @@ func (c *Client) targets(r Release) bool {
 	if len(r.Targets) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(r.Targets, func(t Target) bool {
-		return t.Platform == "any" || (t.Platform == c.Platform || t.Platform == "gnext") && (t.Platform == "gnext" || InRange(c.Version, t.Versions))
-	})
+	return slices.ContainsFunc(r.Targets, c.isTarget)
+}
+
+// isTarget reports whether one target names this host.
+func (c *Client) isTarget(t Target) bool {
+	switch {
+	case t.Platform == "any":
+		return true
+	case t.Platform == "gnext":
+		return c.Platform == "gnext" || c.GMCPPlus != "" && InRange(c.GMCPPlus, t.Versions)
+	}
+	return t.Platform == c.Platform && InRange(c.Version, t.Versions)
 }
 
 func (c *Client) newest(s *Source, id, rng string) (Release, bool) {

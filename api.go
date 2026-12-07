@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -201,6 +202,7 @@ type apiParams struct {
 	NoActivate bool  `json:"no_activate"`
 	Pin        bool  `json:"pin"`
 	SideBySide bool  `json:"side_by_side"`
+	All        bool  `json:"all"`
 }
 
 // Call runs one method and always returns a Response in JSON.
@@ -239,6 +241,8 @@ func apiError(err error) *APIError {
 		e.Code = "not_approved"
 	case errors.Is(err, ErrStale):
 		e.Code = "stale"
+	case errors.Is(err, ErrNotForThisClient):
+		e.Code = "not_for_this_client"
 	case errors.Is(err, errMissing):
 		e.Code = "missing_dependency"
 	}
@@ -251,6 +255,16 @@ type StateView struct {
 	Installed []Installed `json:"installed"`
 	Grants    []Grant     `json:"grants"`
 	Running   []string    `json:"running,omitempty"`
+}
+
+// installed is what the window lists: only what fits, unless developer mode is on, when the
+// rest appears marked with why.
+func (a *API) installed(developer bool) ([]Installed, error) {
+	all, err := a.m.List()
+	if err != nil || developer {
+		return all, err
+	}
+	return slices.DeleteFunc(all, func(r Installed) bool { return r.Unfit != "" }), nil
 }
 
 // Found pairs a result with warnings about sources that could not be read.
@@ -284,7 +298,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		if out.Overview, err = m.Overview(); err != nil {
 			return nil, err
 		}
-		if out.Installed, err = m.List(); err != nil {
+		if out.Installed, err = a.installed(out.Developer); err != nil {
 			return nil, err
 		}
 		if a.Runner != nil {
@@ -294,7 +308,11 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		return out, err
 	case "list":
 		if p.World == "" {
-			return m.List()
+			o, err := m.Overview()
+			if err != nil {
+				return nil, err
+			}
+			return a.installed(o.Developer)
 		}
 		return m.Active(p.World)
 	case "info":
@@ -305,7 +323,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 	case "versions":
 		return m.Versions(p.World, p.ID)
 	case "search":
-		items, warnings, err := m.Find(ctx, Filter{p.Query, p.Kind, p.Role, p.Audience, p.Category})
+		items, warnings, err := m.Find(ctx, Filter{p.Query, p.Kind, p.Role, p.Audience, p.Category, p.All})
 		return Found{items, warnings}, err
 	case "updates":
 		items, warnings, err := m.Updates(ctx)

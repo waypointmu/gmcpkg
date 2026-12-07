@@ -29,6 +29,10 @@ import (
 
 // Config is what a host is and allows.
 type Config struct {
+	// Accepts is what the host takes: "kind", "kind/role" or "*" (document 08, section 3B).
+	// nil takes the standard's default for the platform, or read-only content only for a
+	// platform it does not name.
+	Accepts []string
 	// SideBySide keeps several versions of read-only content (rules.json
 	// side_by_side_kinds) when another is installed. A request may also ask for it.
 	SideBySide   bool
@@ -71,6 +75,9 @@ func OpenManager(cfg Config) (*Manager, error) {
 	}
 	if cfg.CacheLimit == 0 {
 		cfg.CacheLimit = 256 << 20
+	}
+	if cfg.Accepts == nil {
+		cfg.Accepts = defaultAccepts(cfg.Platform)
 	}
 	if cfg.Features == nil {
 		cfg.Features = []string{}
@@ -298,6 +305,7 @@ func (m *Manager) newClient(d *disk) (*Client, error) {
 	c := NewClient(chain, m.cfg.Platform, m.cfg.Version)
 	c.State, c.Developer, c.Now = cloneState(d.Client), d.Developer, m.cfg.Now
 	c.Cache, c.Alternates, c.Limits = m.cache, true, m.cfg.Limits
+	c.GMCPPlus = m.cfg.Capabilities[GMCPPlusCapability]
 	return c, nil
 }
 
@@ -543,7 +551,8 @@ type Listing struct {
 	// Attributes are the package's own description of what it is for.
 	Attributes map[string]any `json:"attributes,omitempty"`
 	Certified  bool           `json:"certified"`
-	Fits       bool           `json:"fits"` // some release targets this host
+	Fits       bool           `json:"fits"`          // false only when asked for everything
+	Why        string         `json:"why,omitempty"` // why it does not fit
 }
 
 // RoleOf is how a package says it is used. A document pack whose role is missing or unknown
@@ -563,6 +572,8 @@ type Filter struct {
 	Role     string `json:"role,omitempty"`     // attributes.role
 	Audience string `json:"audience,omitempty"` // one of attributes.audience
 	Category string `json:"category,omitempty"` // one of attributes.categories
+	// All also lists what does not fit this installation, with why. Developer mode only.
+	All bool `json:"all,omitempty"`
 }
 
 func (f Filter) matches(id string, it indexItem) bool {
@@ -580,14 +591,33 @@ func (m *Manager) Search(ctx context.Context, query string) ([]Listing, []string
 	return m.Find(ctx, Filter{Query: query})
 }
 
-// Find is Search with the other filters.
+// Browse lists everything the sources offer, for any client: an authoring tool choosing
+// something to open as a project. Those that would not install here have Fits false.
+func (m *Manager) Browse(ctx context.Context, f Filter) ([]Listing, []string, error) {
+	f.All = true
+	return m.find(ctx, f)
+}
+
+// Find is Search with the other filters. Only what fits this installation is listed.
 func (m *Manager) Find(ctx context.Context, f Filter) ([]Listing, []string, error) {
+	if f.All {
+		d, err := m.load()
+		if err != nil {
+			return nil, nil, err
+		}
+		if !d.Developer {
+			return nil, nil, errors.New("listing what does not fit needs developer mode")
+		}
+	}
+	return m.find(ctx, f)
+}
+
+func (m *Manager) find(ctx context.Context, f Filter) ([]Listing, []string, error) {
 	s, err := m.session(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	r := s.c.resolver(m.cfg.Languages)
-	r.features = m.cfg.Features
+	r := m.resolverFor(s, "")
 	out := []Listing{}
 	for _, cfg := range s.d.Sources {
 		src := s.sources[cfg.Name]
@@ -599,9 +629,16 @@ func (m *Manager) Find(ctx context.Context, f Filter) ([]Listing, []string, erro
 			if !f.matches(id, it) {
 				continue
 			}
+			version, why := m.listingFit(r, src, it)
+			if why != "" && !f.All {
+				continue
+			}
+			if version != "" {
+				it.Latest = version // what installing would give
+			}
 			out = append(out, Listing{ID: id, Kind: it.Kind, Latest: it.Latest, Title: it.Title, Description: it.Description,
 				Languages: it.Languages, Scope: it.Scope, License: it.License, Targets: it.Targets, Source: cfg.Name,
-				Certified: src.certified, Attributes: it.Attributes, Role: RoleOf(it.Kind, it.Attributes), Fits: len(r.releases(src, id, "")) > 0})
+				Certified: src.certified, Attributes: it.Attributes, Role: RoleOf(it.Kind, it.Attributes), Why: why, Fits: why == ""})
 		}
 	}
 	return out, s.warnings, m.keep(s)

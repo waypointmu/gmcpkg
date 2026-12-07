@@ -45,6 +45,7 @@ Calls may block on the network; do not make them on the UI or engine loop.
 | `in_use` | Other packages need it | `id`, `by` |
 | `key_changed` | The author key differs from the pinned one; ask, then `trust.accept_key` | `origin`, `id`, `old`, `new` |
 | `missing_dependency` | Something needed cannot be found for this host | |
+| `not_for_this_client` | This host does not take that kind, or it is for another platform | |
 | `failed` | Anything else; show the message | |
 
 Parameters are one JSON object. Unknown members are refused.
@@ -91,7 +92,7 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `list` | `world` (empty: every record; else what is active there, in load order) | records |
 | `info` | `world`, `id`, `version` | the record, manifest, folder, `runs_code`, `why_not`, `libraries` |
 | `versions` | `world`, `id` | every installed version |
-| `search` | `query`, `kind`, `role`, `audience`, `category` | `items`, `warnings` |
+| `search` | `query`, `kind`, `role`, `audience`, `category`, `all` (developer mode) | `items`, `warnings` |
 | `updates` | | `items` (`from`, `to`, `pinned`, `yanked`), `warnings` |
 | `sources.list` | | sources |
 | `sources.inspect` | `location` | id, namespaces, key fingerprint, `certified` |
@@ -122,6 +123,24 @@ they add trust, `sources.set` (`trust_code: true`), `trust.game`, `trust.develop
 | `trust.developer` | `on` | nothing, or a plan |
 | `trust.accept_key` | `origin`, `id`, `key` | plan |
 | `trust.forget_file` | `id` | |
+
+## Only what fits
+
+`list`, `state`, `search` and `updates` show only what fits this installation: a kind in `Config.Accepts`, a target for
+this platform and version (none fits anywhere), and features, capabilities and languages the host has or can obtain. A
+`gnext` target fits only a host with `Config.Capabilities["protocol:gmcp-plus"]`. In developer mode `search` with
+`all: true` lists the rest with `why`, and `list` and `state` include records marked `unfit`. Installing or opening
+something that does not fit is refused with `not_for_this_client`. Dependencies follow what needs them.
+
+`Config.Accepts` left nil takes the standard's default for the platform (`rules.json` `default_accepts`); for a platform
+it does not name, only read-only content is taken.
+
+## Authoring tools
+
+Installing (filtered as above) is separate from opening a package as a project, which a Go tool does directly:
+`Manager.Browse` lists everything the sources offer for any client, and `Manager.OpenProject` (or `gmcpkg.Unpack` for a
+file) writes a release out as a source folder. Nothing is installed, run or trusted, and the original signatures are not
+carried over. These are not API methods: the window has no use for them.
 
 ## What the host does itself
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -130,6 +131,8 @@ func TestMudletFormats(t *testing.T) {
 
 func TestDocumentPacksAndAttributes(t *testing.T) {
 	b := newBench(t)
+	b.cfg.Accepts = []string{"*"}
+	b.reopen()
 	dir := source(t, `{"format":1,"id":"waypointmu/help","kind":"help","version":"1.0.0","title":"Help",
 		"attributes":{"role":"manual","audience":["player"],"categories":["start"],"icon":"art/i.png","waypointmu-client":{"menu":"Help"}}}`,
 		map[string]string{"art/i.png": "p", "docs/packages.md": "---\ntitle: Packages\ntopics: [package manager, wpk]\nsection: Lua\norder: 70\n---\ntext\n",
@@ -154,5 +157,46 @@ func TestDocumentPacksAndAttributes(t *testing.T) {
 		if !slices.ContainsFunc(e, func(f FieldError) bool { return f.Field == field }) {
 			t.Error(field, e)
 		}
+	}
+}
+
+func TestOpenAsProject(t *testing.T) {
+	b := newBench(t)
+	files := map[string]string{"main.lua": "x", "README.md": "shipped on purpose", "src/helper.lua": "y",
+		".gmcpkgignore": "!/README*\n!/src/\n"}
+	orig := b.pack(t, source(t, `{"format":1,"id":"waypointmu/tool","kind":"package","version":"1.0.0","title":"t",
+		"targets":[{"platform":"qmud","versions":"*"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`, files))
+	dir := filepath.Join(t.TempDir(), "project")
+	b.add("main", b.repo("", 1, nil, false, orig), SourceConfig{})
+	// Not for this platform, so not installable, but it can be opened.
+	if _, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/tool"}); err == nil {
+		t.Fatal("installable")
+	}
+	if all, _, err := b.m.Browse(ctx, Filter{}); err != nil || len(all) != 1 || all[0].Fits {
+		t.Fatal(all, err)
+	}
+	p, err := b.m.OpenProject(ctx, ProjectRequest{Dir: dir, ID: "waypointmu/tool", Source: "main"})
+	if err != nil || p.Signature.Status != "valid" || !p.Signature.SoleSigned || p.Manifest != must(Open(orig)).SHA {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if b.ids() != "" {
+		t.Fatal("opening installed something")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "signatures")); err == nil {
+		t.Fatal("signatures were carried over")
+	}
+	again := must(Open(must(Build(dir, BuildOptions{}))))
+	if again.SHA != p.Manifest || len(again.Records) != 0 {
+		t.Fatalf("repacked: %+v", again.Manifest.Files)
+	}
+	_, err = Unpack(orig, dir, "x", nil)
+	refused(t, err, "not empty")
+	_, err = Unpack([]byte("junk"), filepath.Join(t.TempDir(), "j"), "x", nil)
+	if err == nil {
+		t.Fatal("junk opened")
+	}
+	z := must(ToTarZstd(orig))
+	if got := must(Unpack(z, filepath.Join(t.TempDir(), "z"), "z", nil)); got.Signature.Status != "valid" || got.Signature.SoleSigned {
+		t.Fatalf("%+v", got.Signature)
 	}
 }

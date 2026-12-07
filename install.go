@@ -42,6 +42,7 @@ type Change struct {
 	From        string `json:"from,omitempty"` // the installed version
 	Action      string `json:"action"`
 	Error       string `json:"error,omitempty"` // why it cannot be installed
+	Code        string `json:"code,omitempty"`  // "not_for_this_client"
 
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
@@ -202,6 +203,12 @@ func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, er
 	p.noActivate, p.pin, p.side = req.NoActivate, req.Pin, req.SideBySide
 	for _, pl := range r.out {
 		it := &item{planned: pl, origin: pl.src.pin, listed: pl.src.certified, explicit: pl.Package.Manifest.ID == req.ID}
+		// Only what was asked for is judged; a dependency follows what needs it.
+		if man := pl.Package.Manifest; it.explicit {
+			if why := m.notAccepted(man.Kind, man.Attributes); why != "" {
+				return nil, fmt.Errorf("%w: %s: %s", ErrNotForThisClient, man.ID, why)
+			}
+		}
 		if err := m.describe(s.d, p, r, it); err != nil {
 			return nil, err
 		}
@@ -289,8 +296,14 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 		for _, h := range rec.Failed {
 			r.skip[h] = true
 		}
-		if list := r.releases(src, rec.ID, ""); len(list) > 0 && newer(list[0].Version, rec.Version) {
-			u.To = list[0].Version
+		// Only an update this client would take is offered.
+		if !rec.Explicit || m.accepts(rec.Kind, rec.Attributes) {
+			for _, rel := range r.releases(src, rec.ID, "") {
+				if newer(rel.Version, rec.Version) && m.unobtainable(r, rel.Requires) == "" {
+					u.To = rel.Version
+					break
+				}
+			}
 		}
 		yanked[key] = u.Yanked
 		if u.To != "" || u.Yanked != "" {
@@ -566,12 +579,19 @@ func (m *Manager) planGiven(s *session, world, game string, items []*item, refus
 		c := it.change
 		c.World, c.ID, c.Version, c.Title = world, it.Package.Manifest.ID, it.Package.Manifest.Version, it.Package.Manifest.Title
 		c.Action, c.Error, c.CanTrustFile, c.CanTrustGame = ActionRefused, err.Error(), false, ""
+		if errors.Is(err, ErrNotForThisClient) {
+			c.Code = ErrNotForThisClient.Error()
+		}
 		refused = append(refused, c)
 	}
 	for _, it := range items {
 		man := it.Package.Manifest
+		if why := m.notAccepted(man.Kind, man.Attributes); why != "" {
+			refuse(it, fmt.Errorf("%w: %s", ErrNotForThisClient, why))
+			continue
+		}
 		if !r.fits(man.Targets) {
-			refuse(it, errors.New("not for this platform"))
+			refuse(it, fmt.Errorf("%w: it is not for this platform, version or features", ErrNotForThisClient))
 			continue
 		}
 		outs := len(r.out)
@@ -612,8 +632,9 @@ func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
 		return false
 	}
 	enforced := false
+	host := &Client{Platform: m.cfg.Platform, Version: m.cfg.Version, GMCPPlus: m.cfg.Capabilities[GMCPPlusCapability]}
 	for _, t := range man.Targets {
-		if t.Platform == m.cfg.Platform || t.Platform == "any" || t.Platform == "gnext" {
+		if host.isTarget(t) {
 			if t.Sandbox == "none" {
 				return false
 			}
@@ -995,7 +1016,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 			key := recordKey(c.World, c.ID)
 			old := d.Installed[key]
 			rec := &Installed{World: c.World, ID: c.ID, Version: man.Version, Manifest: it.Package.SHA, Archive: Hash(it.Archive),
-				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes,
+				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes, Targets: man.Targets,
 				Source: it.Source, Origin: it.origin, Path: trust, Signer: c.Signer, Listed: it.listed,
 				Entry: it.entry, Requires: it.deps, Provides: man.Provides, ABI: man.ABI, Conflicts: man.Conflicts,
 				Permissions: man.Permissions, ClientWide: c.World == "" && man.Allows("global"),

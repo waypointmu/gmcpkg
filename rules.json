@@ -197,5 +197,38 @@
         "tutorial"
       ]
     }
+  },
+  "default_accepts": {
+    "studio": [
+      "reference",
+      "help",
+      "guide",
+      "extension",
+      "library",
+      "skin"
+    ],
+    "waypointmu-client": [
+      "package",
+      "library",
+      "extension",
+      "skin",
+      "help",
+      "guide",
+      "mpackage"
+    ],
+    "waypointmu-engine": [
+      "package",
+      "library",
+      "extension",
+      "help",
+      "guide",
+      "mpackage"
+    ],
+    "mudlet": [
+      "package",
+      "library",
+      "mpackage",
+      "help/package-help"
+    ]
   }
 }

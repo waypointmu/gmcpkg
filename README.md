@@ -9,6 +9,11 @@ Go library and command-line tool for the Generic Mud Client Package Standard (sp
   supplies policy (`Config`) and the interface.
 - **Management API:** JSON requests and replies for a client's package window ([docs/client-api.md](docs/client-api.md)).
 
+A host's package manager offers only what fits that installation (`Config.Accepts`, targets, features, capabilities,
+languages). An authoring tool can also open any package as a project (`Manager.OpenProject`, `gmcpkg open`), which
+installs nothing. For Mudlet, `gmcpkg mpackage` exports a source folder as `.mpackage` and `gmcpkg wrap` carries an
+existing one in a `.mudcpk`.
+
 Parity with WaypointMU's current package system is tracked in [docs/parity.md](docs/parity.md).
 
 ## Rule for everything here

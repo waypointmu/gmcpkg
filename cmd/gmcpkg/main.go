@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,6 +27,8 @@ const usage = `usage:
   gmcpkg mpackage -dir SRC [-out NAME.mpackage] [-loader]                  Mudlet's own format, from a source targeting mudlet
   gmcpkg wrap    -id ns/name -pkg-version V [-title T] [-mudlet RANGE] [-key K [-cert C]] -out NAME.mudcpk FILE.mpackage
   gmcpkg --version
+  gmcpkg open    -out DIR [-root R] FILE.mudcpk|FILE.wpkz        write it out as a source folder (installs nothing)
+  gmcpkg open    -out DIR -data DATA -from SOURCE [-pkg-version RANGE] ID   the same, from a source or repository
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
   gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] FILE.mudcpk...
@@ -57,6 +60,14 @@ func buildVersion() string {
 		}
 	}
 	return v
+}
+
+// sourceRef is a source's name, or a repository location made absolute.
+func sourceRef(s string) string {
+	if _, err := os.Stat(s); err == nil {
+		return location(s)
+	}
+	return s
 }
 
 func main() {
@@ -119,6 +130,8 @@ func run(args []string) error {
 		pkgVer   = f.String("pkg-version", "", "package version")
 		title    = f.String("title", "", "package title")
 		mudlet   = f.String("mudlet", "*", "Mudlet versions")
+		data     = f.String("data", os.Getenv("GMCPKG_DATA"), "data folder, for opening from a source")
+		fromSrc  = f.String("from", "", "source name or repository location")
 	)
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -292,6 +305,51 @@ func run(args []string) error {
 			return err
 		}
 		return os.WriteFile(*out, packed, 0o644)
+	case "open":
+		if f.NArg() != 1 {
+			return errors.New(usage)
+		}
+		var chain *gmcpkg.Chain
+		var built []gmcpkg.Object
+		var err error
+		if *rootPath != "" {
+			if built, err = roots(); err != nil {
+				return err
+			}
+			if chain, err = gmcpkg.VerifyChain(built[0], built[1:]...); err != nil {
+				return err
+			}
+		}
+		var project gmcpkg.Project
+		if *fromSrc == "" {
+			b, err := os.ReadFile(f.Arg(0))
+			if err != nil {
+				return err
+			}
+			if project, err = gmcpkg.Unpack(b, *out, f.Arg(0), chain); err != nil {
+				return err
+			}
+		} else {
+			if *data == "" {
+				return errors.New("-data or $GMCPKG_DATA names the data folder")
+			}
+			m, err := gmcpkg.OpenManager(gmcpkg.Config{Dir: *data, Roots: built, Platform: "studio", Version: "0.1.0"})
+			if err != nil {
+				return err
+			}
+			if project, err = m.OpenProject(context.Background(), gmcpkg.ProjectRequest{Dir: *out, ID: f.Arg(0),
+				Version: *pkgVer, Source: sourceRef(*fromSrc)}); err != nil {
+				return err
+			}
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(project)
+		}
+		fmt.Printf("%s %s opened in %s; signature %s\n", project.ID, project.Version, project.Dir, project.Signature.Status)
+		for _, w := range project.Warnings {
+			fmt.Println("warning:", w)
+		}
+		return nil
 	case "rotate":
 		k, err := key()
 		if err != nil {

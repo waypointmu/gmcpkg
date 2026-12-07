@@ -63,10 +63,14 @@ store/<ns>/<name>/<release>/  each installed release: archive, manifest and reco
 data/<world>/<ns>/<name>/     the package's own storage; files/ is its copy-on-write data
 previous/<ns>/<name>/         that data as it was before the last update, for rollback
 settings/<ns>/<name>.json     the player's setting values
+replaced/                     data a rollback or rename set aside, until purged
+shipped/                      core libraries as shipped, to fall back to
 cache/                        downloads, by origin and hash
 ```
 
 Changes are made under a file lock and `state.json` is replaced atomically, so a client and the CLI may share a folder.
+The version before the last change is kept as `state.json.bak` (`gmcpkg restore-state`). A second owner of one id (another
+signer or a game) keeps data and settings under `<name>~<hash>`.
 
 ## Not implemented
 

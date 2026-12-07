@@ -272,11 +272,11 @@ func (m *Manager) putHost(d *disk, rec *Installed, reset bool) error {
 			prev := *old
 			prev.Previous = nil
 			rec.Previous = &prev
-			if err := m.snapshotData(d, rec.World, rec.ID); err != nil {
+			if err := m.snapshotData(d, *old); err != nil {
 				return err
 			}
 			if reset {
-				for _, dir := range m.covered(d, rec.World, rec.ID) {
+				for _, dir := range m.covered(d, *old) {
 					if err := os.RemoveAll(dir); err != nil {
 						return err
 					}

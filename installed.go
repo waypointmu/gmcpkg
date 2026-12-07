@@ -197,6 +197,7 @@ func (m *Manager) collect() error {
 				_ = os.Remove(filepath.Dir(filepath.Dir(dir)))
 			}
 		}
+		m.sweep()
 		return os.RemoveAll(m.path("tmp"))
 	})
 }
@@ -457,13 +458,21 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 				return nil, "", err
 			}
 			if l.Library == "" {
+				if !InRange(dep.Version, l.Range) && dep.Manifest != l.Manifest {
+					deny(fmt.Errorf("%s needs %s %s, and %s is installed", r.ID, l.ID, l.Range, dep.Version))
+				}
 				continue
 			}
+			met := false
 			for _, p := range depPkg.Manifest.Provides {
 				if p.ID == l.Library && p.Lang == l.Lang && InRange(p.Version, l.Range) {
 					out.Libraries = append(out.Libraries, Library{p.ID, p.Lang, dep.ID, p.Version, depDir, p.Module})
+					met = true
 					break
 				}
+			}
+			if !met {
+				deny(fmt.Errorf("%s needs library %s %s, which %s %s does not give", r.ID, l.Library, l.Range, dep.ID, dep.Version))
 			}
 		}
 		return pkg, dir, nil
@@ -717,7 +726,7 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 		return shown(p, gone), err
 	}
 	var gone []Installed
-	err := m.update(func(d *disk) error {
+	err := m.updateThen(func(d *disk) error {
 		key := recordKey(world, id)
 		r := d.Installed[key]
 		if r == nil {
@@ -735,12 +744,14 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 			other.Requires = slices.DeleteFunc(other.Requires, func(l Lock) bool { return recordKey(l.World, l.ID) == key })
 		}
 		gone = append([]Installed{*r}, d.dropOrphans()...)
+		return nil
+	}, func(d *disk) error {
 		if o.KeepData {
 			return nil
 		}
 		for _, g := range gone {
 			if err := m.removeData(d, g); err != nil {
-				return err
+				return fmt.Errorf("%s is removed, but not all its data: %w", g.ID, err)
 			}
 		}
 		return nil
@@ -755,8 +766,10 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 // files the package had before the update unless keepStorage. The failed release is not offered again.
 func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) {
 	var out Installed
-	var reverted []Installed
-	err := m.update(func(d *disk) error {
+	var moved undo
+	var used []string // snapshots to drop once the rollback is recorded
+	err := m.updateThen(func(d *disk) error {
+		var reverted []Installed
 		r, err := d.find(world, id)
 		if err != nil {
 			return err
@@ -831,17 +844,32 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 		}
 		d.dropOrphans()
 		out = *d.Installed[recordKey(r.World, r.ID)]
+		if keepStorage {
+			return nil
+		}
+		for _, rec := range reverted {
+			at := m.snapshotOf(rec.World, leaf(rec), rec.Manifest)
+			if at == "" {
+				continue
+			}
+			if err := m.restoreData(d, rec, at, &moved); err != nil {
+				return fmt.Errorf("nothing was rolled back: %w", err)
+			}
+			used = append(used, at)
+		}
+		return nil
+	}, func(*disk) error {
+		moved = nil
+		for _, at := range used {
+			if err := os.RemoveAll(at); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
+		moved.run()
 		return Installed{}, err
-	}
-	if !keepStorage {
-		for _, r := range reverted {
-			if err := m.restoreData(r.World, r.ID); err != nil {
-				return out, err
-			}
-		}
 	}
 	return out, m.collect()
 }
@@ -853,27 +881,59 @@ func (m *Manager) Repair(world, id string) error {
 			return fmt.Errorf("%s has no stored archive to repair from; install it again", r.ID)
 		}
 		b, err := readLocal(m.path(filepath.FromSlash(r.Dir), "package"), rules.Limits.Archive)
-		if err != nil {
-			return err
-		}
-		if Hash(b) != r.Archive {
-			return errors.New("the stored package is damaged; reinstall it")
+		if err != nil || Hash(b) != r.Archive {
+			// The stored copy is gone or damaged; the download cache may still have it.
+			var ok bool
+			if b, ok = m.cache.get(r.Origin, r.Manifest); !ok || Hash(b) != r.Archive {
+				return fmt.Errorf("the stored package is missing or damaged; install %s again", r.ID)
+			}
 		}
 		return m.extract(filepath.FromSlash(r.Dir), b)
 	})
 }
 
-// RenameWorld moves everything kept under a world's name.
+// RenameWorld moves everything kept under a world's name, all of it or none. It refuses when
+// the new name already has packages, data or setting values of its own.
 func (m *Manager) RenameWorld(from, to string) error {
 	if from == "" || to == "" || from == to {
 		return errors.New("bad world names")
 	}
-	return m.update(func(d *disk) error {
+	var moved undo
+	err := m.update(func(d *disk) error {
 		for _, k := range sortedKeys(d.Installed) {
 			if d.Installed[k].World == to {
 				return fmt.Errorf("world %s already has packages", to)
 			}
 		}
+		// Look before touching anything.
+		oldData, newData := m.path("data", worldDir(from)), m.path("data", worldDir(to))
+		leaves, _ := filepath.Glob(filepath.Join(oldData, "*", "*"))
+		for _, dir := range leaves {
+			rel, err := filepath.Rel(oldData, dir)
+			if err != nil {
+				return err
+			}
+			if holdsFiles(dir) && holdsFiles(filepath.Join(newData, rel)) {
+				return fmt.Errorf("world %s already has data for %s; remove or purge it first", to, filepath.ToSlash(rel))
+			}
+		}
+		settings := map[string]values{}
+		files, _ := filepath.Glob(m.path("settings", "*", "*.json"))
+		for _, f := range files {
+			v, err := readValues(f)
+			if err != nil {
+				return err
+			}
+			if w, ok := v.Worlds[from]; ok {
+				if len(v.Worlds[to]) > 0 && len(w) > 0 {
+					return fmt.Errorf("world %s already has setting values; remove or purge them first", to)
+				}
+				delete(v.Worlds, from)
+				v.Worlds[to] = w
+				settings[f] = v
+			}
+		}
+
 		for _, k := range sortedKeys(d.Installed) {
 			r := d.Installed[k]
 			for _, rec := range []*Installed{r, r.Previous} {
@@ -889,6 +949,7 @@ func (m *Manager) RenameWorld(from, to string) error {
 					rec.World = to
 				}
 			}
+			delete(r.Worlds, to)
 			if a, ok := r.Worlds[from]; ok {
 				delete(r.Worlds, from)
 				r.Worlds[to] = a
@@ -903,38 +964,79 @@ func (m *Manager) RenameWorld(from, to string) error {
 			}
 		}
 		for _, k := range sortedKeys(d.Grants) {
+			if strings.HasPrefix(k, to+"\x00") {
+				delete(d.Grants, k) // answers for an earlier world of that name
+			}
+		}
+		for _, k := range sortedKeys(d.Grants) {
 			if rest, ok := strings.CutPrefix(k, from+"\x00"); ok {
 				d.Grants[to+"\x00"+rest] = d.Grants[k]
 				delete(d.Grants, k)
 			}
 		}
-		files, _ := filepath.Glob(m.path("settings", "*", "*.json"))
-		for _, f := range files {
-			v, err := readValues(f)
+
+		var old string
+		move := func(src, dst string) error {
+			if _, err := os.Lstat(dst); err == nil {
+				if old == "" {
+					var err error
+					if old, err = m.aside(); err != nil {
+						return err
+					}
+				}
+				rel, err := filepath.Rel(m.cfg.Dir, dst)
+				if err != nil {
+					return err
+				}
+				if err := moved.rename(dst, filepath.Join(old, rel)); err != nil {
+					return err
+				}
+			}
+			return moved.rename(src, dst)
+		}
+		for _, dir := range leaves {
+			rel, err := filepath.Rel(oldData, dir)
 			if err != nil {
 				return err
 			}
-			if w, ok := v.Worlds[from]; ok {
-				delete(v.Worlds, from)
-				v.Worlds[to] = w
-				if err := writeValues(f, v); err != nil {
+			if err := move(dir, filepath.Join(newData, rel)); err != nil {
+				return err
+			}
+		}
+		// Snapshots name the data's world inside, and the record's world outside.
+		inner, _ := filepath.Glob(m.path("previous", "*", "*", "*", worldDir(from)))
+		for _, dir := range inner {
+			if err := move(dir, filepath.Join(filepath.Dir(dir), worldDir(to))); err != nil {
+				return err
+			}
+		}
+		outer, _ := filepath.Glob(m.path("previous", "*", "*", worldDir(from)+"*"))
+		for _, dir := range outer {
+			suffix := strings.TrimPrefix(filepath.Base(dir), worldDir(from))
+			if suffix == "" || strings.HasPrefix(suffix, "@") {
+				if err := move(dir, filepath.Join(filepath.Dir(dir), worldDir(to)+suffix)); err != nil {
 					return err
 				}
 			}
 		}
-		snapshots, _ := filepath.Glob(m.path("previous", "*", "*", worldDir(from)))
-		deeper, _ := filepath.Glob(m.path("previous", "*", "*", "*", worldDir(from)))
-		for _, dir := range append(deeper, snapshots...) {
-			if err := os.Rename(dir, filepath.Join(filepath.Dir(dir), worldDir(to))); err != nil {
+		for _, f := range sortedKeys(settings) {
+			was, err := os.ReadFile(f)
+			if err != nil {
 				return err
 			}
-		}
-		old := m.path("data", worldDir(from))
-		if _, err := os.Stat(old); err == nil {
-			return os.Rename(old, m.path("data", worldDir(to)))
+			if err := writeValues(f, settings[f]); err != nil {
+				return err
+			}
+			moved = append(moved, func() { _ = writeFileAtomic(f, was, 0o600) })
 		}
 		return nil
 	})
+	if err != nil {
+		moved.run()
+		return err
+	}
+	_ = os.RemoveAll(m.path("data", worldDir(from))) // only empty folders are left
+	return nil
 }
 
 // Permissions.
@@ -1072,7 +1174,7 @@ type values struct {
 	Worlds map[string]map[string]any `json:"worlds,omitempty"`
 }
 
-func (m *Manager) valuesPath(id string) string { return m.path("settings", idDir(id)+".json") }
+func (m *Manager) valuesPath(leaf string) string { return m.path("settings", leaf+".json") }
 
 func readValues(path string) (values, error) {
 	v := values{}
@@ -1140,7 +1242,7 @@ func (m *Manager) schema(world, id string) (*Installed, []Setting, values, error
 	if err != nil {
 		return nil, nil, values{}, err
 	}
-	v, err := readValues(m.valuesPath(id))
+	v, err := readValues(m.valuesPath(leaf(*r)))
 	return r, pkg.Manifest.Settings, v, err
 }
 
@@ -1204,7 +1306,7 @@ func (m *Manager) SetSetting(world, id, key string, x any) error {
 			}
 		}
 		return m.locked(func() error {
-			v, err := readValues(m.valuesPath(id))
+			v, err := readValues(m.valuesPath(leaf(*r)))
 			if err != nil {
 				return err
 			}
@@ -1217,7 +1319,7 @@ func (m *Manager) SetSetting(world, id, key string, x any) error {
 			} else {
 				where[key] = x
 			}
-			return writeValues(m.valuesPath(id), v)
+			return writeValues(m.valuesPath(leaf(*r)), v)
 		})
 	}
 	return fmt.Errorf("%s has no setting %s", id, key)
@@ -1225,9 +1327,14 @@ func (m *Manager) SetSetting(world, id, key string, x any) error {
 
 // Storage.
 
+// worldDir is a world's folder name. "_global" is client-wide use, so a world of that name
+// gets a hashed one.
 func worldDir(world string) string {
-	if world == "" {
+	switch world {
+	case "":
 		return "_global"
+	case "_global":
+		return "_" + Hash([]byte(world))[:32]
 	}
 	return dirName(world)
 }
@@ -1235,8 +1342,10 @@ func worldDir(world string) string {
 // Storage is a package's own key-value store in one world (part IV, section 2.1), with a
 // folder for anything else it keeps.
 type Storage struct {
-	m   *Manager
-	Dir string
+	m     *Manager
+	Dir   string
+	world string
+	id    string
 }
 
 // Storage opens the store of an installed package as it runs in a world. A client-wide
@@ -1246,11 +1355,12 @@ func (m *Manager) Storage(world, id string) (*Storage, error) {
 	if err != nil {
 		return nil, err
 	}
+	at := world
 	if r.ClientWide {
-		world = ""
+		at = ""
 	}
-	dir := m.path("data", worldDir(world), idDir(r.ID))
-	return &Storage{m, dir}, os.MkdirAll(dir, 0o700)
+	dir := m.path("data", worldDir(at), leaf(r))
+	return &Storage{m, dir, world, r.ID}, os.MkdirAll(dir, 0o700)
 }
 
 func (s *Storage) file() string { return filepath.Join(s.Dir, "storage.json") }
@@ -1279,6 +1389,14 @@ func (s *Storage) Get(key string) (json.RawMessage, error) {
 // Set stores a value; nil deletes it.
 func (s *Storage) Set(key string, value json.RawMessage) error {
 	return s.m.locked(func() error {
+		// A package still running after its removal must not bring its data back.
+		d, err := s.m.load()
+		if err != nil {
+			return err
+		}
+		if r, err := d.find(s.world, s.id); err != nil || !strings.HasSuffix(s.Dir, string(filepath.Separator)+leaf(*r)) {
+			return fmt.Errorf("%s is no longer installed", s.id)
+		}
 		all, err := s.read()
 		if err != nil {
 			return err
@@ -1299,91 +1417,24 @@ func (s *Storage) Set(key string, value json.RawMessage) error {
 	})
 }
 
-// dataDirs are the folders holding an id's data, one for each world that has some.
-func (m *Manager) dataDirs(id string) []string {
-	out, _ := filepath.Glob(m.path("data", "*", idDir(id)))
+// dataDirs are the folders holding one leaf's data, one for each world that has some.
+func (m *Manager) dataDirs(leaf string) []string {
+	out, _ := filepath.Glob(m.path("data", "*", leaf))
 	return out
-}
-
-// snapshotDir holds a record's data as it was before its last update, one folder per world.
-func (m *Manager) snapshotDir(world, id string) string {
-	return m.path("previous", idDir(id), worldDir(world))
 }
 
 // covered are the data folders a record's package writes: its world's, or for a shared
 // record every world's that has no record of its own.
-func (m *Manager) covered(d *disk, world, id string) []string {
-	if world != "" {
-		return []string{m.path("data", worldDir(world), idDir(id))}
+func (m *Manager) covered(d *disk, r Installed) []string {
+	if r.World != "" {
+		return []string{m.path("data", worldDir(r.World), leaf(r))}
 	}
-	own := map[string]bool{}
-	for _, r := range d.Installed {
-		if r.ID == id && r.World != "" {
-			own[worldDir(r.World)] = true
-		}
-	}
-	return slices.DeleteFunc(m.dataDirs(id), func(dir string) bool {
-		return own[filepath.Base(filepath.Dir(filepath.Dir(dir)))]
-	})
+	own := m.ownWorlds(d, r)
+	return slices.DeleteFunc(m.dataDirs(leaf(r)), func(dir string) bool { return own[worldOf(dir)] })
 }
 
 // worldOf is the world folder of a data folder "data/<world>/<ns>/<name>".
 func worldOf(dir string) string { return filepath.Base(filepath.Dir(filepath.Dir(dir))) }
-
-// snapshotData remembers the data before an update. Callers hold the lock.
-func (m *Manager) snapshotData(d *disk, world, id string) error {
-	at := m.snapshotDir(world, id)
-	if err := os.RemoveAll(at); err != nil {
-		return err
-	}
-	// The folder exists even when there is no data yet: going back then removes what the new
-	// version made.
-	if err := os.MkdirAll(at, 0o700); err != nil {
-		return err
-	}
-	for _, dir := range m.covered(d, world, id) {
-		if err := copyTree(dir, filepath.Join(at, worldOf(dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-// restoreData puts the data back as snapshotData found it.
-func (m *Manager) restoreData(world, id string) error {
-	return m.locked(func() error {
-		d, err := m.load()
-		if err != nil {
-			return err
-		}
-		at := m.snapshotDir(world, id)
-		kept, err := os.ReadDir(at)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		for _, dir := range m.covered(d, world, id) {
-			if err := os.RemoveAll(dir); err != nil {
-				return err
-			}
-		}
-		for _, w := range kept {
-			dir := m.path("data", w.Name(), idDir(id))
-			if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-				return err
-			}
-			if err := os.RemoveAll(dir); err != nil {
-				return err
-			}
-			if err := os.Rename(filepath.Join(at, w.Name()), dir); err != nil {
-				return err
-			}
-		}
-		return os.RemoveAll(at)
-	})
-}
 
 // ResetData empties a package's storage in one world.
 func (m *Manager) ResetData(world, id string) error {
@@ -1392,35 +1443,4 @@ func (m *Manager) ResetData(world, id string) error {
 		return err
 	}
 	return m.locked(func() error { return os.RemoveAll(s.Dir) })
-}
-
-// removeData deletes what a removed record kept. Other records of the same id keep theirs.
-func (m *Manager) removeData(d *disk, gone Installed) error {
-	others := false
-	for _, r := range d.Installed {
-		others = others || r.ID == gone.ID
-	}
-	if !others {
-		for _, dir := range append(m.dataDirs(gone.ID), m.path("previous", idDir(gone.ID))) {
-			if err := os.RemoveAll(dir); err != nil {
-				return err
-			}
-		}
-		if err := os.Remove(m.valuesPath(gone.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	if gone.World == "" {
-		return nil // worlds with their own copy may still share these
-	}
-	if err := os.RemoveAll(m.path("data", worldDir(gone.World), idDir(gone.ID))); err != nil {
-		return err
-	}
-	v, err := readValues(m.valuesPath(gone.ID))
-	if err != nil {
-		return err
-	}
-	delete(v.Worlds, gone.World)
-	return writeValues(m.valuesPath(gone.ID), v)
 }

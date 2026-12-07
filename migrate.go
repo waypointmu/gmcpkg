@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -854,7 +855,7 @@ func (m *Manager) Migrate(o MigrateOptions) (MigrationReport, error) {
 				}
 			}
 			if len(u.settings) > 0 {
-				v, err := readValues(m.valuesPath(u.id))
+				v, err := readValues(m.valuesPath(idDir(u.id)))
 				if err != nil {
 					return err
 				}
@@ -879,7 +880,7 @@ func (m *Manager) Migrate(o MigrateOptions) (MigrationReport, error) {
 					}
 				}
 				if !o.DryRun {
-					if err := writeValues(m.valuesPath(u.id), v); err != nil {
+					if err := writeValues(m.valuesPath(idDir(u.id)), v); err != nil {
 						return err
 					}
 				}
@@ -964,11 +965,13 @@ func (m *Manager) Migrate(o MigrateOptions) (MigrationReport, error) {
 
 // Replace moves the player's choices, settings, data and matching grants from one installed
 // package to another and removes the first: for a package from before the standard that has
-// been published again as .mudcpk. Both are in the shared library.
+// been published again as .mudcpk. Both are in the shared library. Data the new one already
+// has is not overwritten, and the old data is then kept (see Leftovers).
 func (m *Manager) Replace(oldID, newID string) error {
 	if oldID == newID {
 		return errors.New("two different packages are needed")
 	}
+	keepOld := false
 	err := m.update(func(d *disk) error {
 		from, to := d.Installed[recordKey("", oldID)], d.Installed[recordKey("", newID)]
 		if from == nil || to == nil {
@@ -982,19 +985,47 @@ func (m *Manager) Replace(oldID, newID string) error {
 		}
 		to.Default, to.Order, to.Worlds, to.Options = from.Default, from.Order, from.Worlds, from.Options
 		to.Disabled, to.DisabledBy, to.AutoStart = from.Disabled, from.DisabledBy, from.AutoStart
-		for _, dir := range m.dataDirs(oldID) {
-			if err := m.copyData(dir, m.path("data", worldOf(dir), idDir(newID))); err != nil {
-				return err
+		for _, dir := range m.dataDirs(leaf(*from)) {
+			target := m.path("data", worldOf(dir), leaf(*to))
+			switch {
+			case !holdsFiles(dir):
+			case holdsFiles(target):
+				keepOld = true // both have data: neither is thrown away
+			default:
+				if err := os.RemoveAll(target); err != nil { // empty folders only
+					return err
+				}
+				if err := m.copyData(dir, target); err != nil {
+					return err
+				}
 			}
 		}
-		if _, err := os.Stat(m.valuesPath(newID)); errors.Is(err, fs.ErrNotExist) {
-			v, err := readValues(m.valuesPath(oldID))
-			if err != nil {
-				return err
+		v, err := readValues(m.valuesPath(leaf(*from)))
+		if err != nil {
+			return err
+		}
+		into, err := readValues(m.valuesPath(leaf(*to)))
+		if err != nil {
+			return err
+		}
+		merge := func(into, from map[string]any) {
+			for k, x := range from {
+				if _, set := into[k]; set {
+					keepOld = keepOld || !reflect.DeepEqual(into[k], x)
+				} else {
+					into[k] = x
+				}
 			}
-			if err := writeValues(m.valuesPath(newID), v); err != nil {
-				return err
+		}
+		merge(into.Global, v.Global)
+		for w, values := range v.Worlds {
+			if into.Worlds[w] == nil {
+				into.Worlds[w] = map[string]any{}
 			}
+			merge(into.Worlds[w], values)
+		}
+		if err := writeValues(m.valuesPath(leaf(*to)), into); err != nil {
+			return err
 		}
 		for _, k := range sortedKeys(d.Grants) {
 			parts := strings.SplitN(k, "\x00", 3)
@@ -1018,6 +1049,6 @@ func (m *Manager) Replace(oldID, newID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.Uninstall("", oldID, RemoveOptions{})
+	_, err = m.Uninstall("", oldID, RemoveOptions{KeepData: keepOld})
 	return err
 }

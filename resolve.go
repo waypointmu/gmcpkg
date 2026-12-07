@@ -51,6 +51,7 @@ type resolver struct {
 	refresh   map[string]bool // ids to take from the sources even if installed
 	skip      map[string]bool // manifest hashes not to choose (they failed before)
 	only      map[string]*Source
+	broken    func(*Installed) bool // an installed package whose files cannot be used
 	chosen    map[string]*planned
 	out       []*planned
 }
@@ -68,6 +69,16 @@ func (r *resolver) lockOf(p *planned, n Need, lib, lang string) Lock {
 // only that game's packages (part III, section 4.2).
 func (r *resolver) usable(h have) bool {
 	return !strings.HasPrefix(h.origin, "game:") && !strings.HasPrefix(h.origin, "unverified:") || h.origin == r.game
+}
+
+// listed reports whether a source has any release of an id.
+func (r *resolver) listed(id string) bool {
+	return slices.ContainsFunc(r.c.sources, func(s *Source) bool { return len(s.releases[id]) > 0 })
+}
+
+// good reports whether an installed package can still be used, or nothing can replace it.
+func (r *resolver) good(h have) bool {
+	return r.broken == nil || !r.listed(h.rec.ID) || !r.broken(h.rec)
 }
 
 // sourced returns the sources in the order they are searched.
@@ -133,7 +144,7 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 	}
 	if !r.refresh[id] {
 		for _, h := range r.installed {
-			if h.rec.ID == id && r.usable(h) && InRange(h.rec.Version, n.Version) {
+			if h.rec.ID == id && r.usable(h) && InRange(h.rec.Version, n.Version) && r.good(h) {
 				return Lock{World: h.world, ID: id, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version, Optional: n.Optional}, nil
 			}
 		}
@@ -195,7 +206,7 @@ func (r *resolver) library(n Need, lang string, from *Source, trail []string) (L
 		}
 	}
 	for _, h := range r.installed {
-		if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] {
+		if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] && r.good(h) {
 			return Lock{World: h.world, ID: h.rec.ID, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version,
 				Library: n.ID, Lang: lang, Optional: n.Optional}, nil
 		}

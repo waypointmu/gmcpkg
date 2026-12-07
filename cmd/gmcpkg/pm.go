@@ -23,6 +23,7 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
 -contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
+  gmcpkg restore-state     put back state.json as it was before its last change
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
@@ -43,7 +44,7 @@ Nothing that adds trust happens without -yes. Running code outside a sandbox als
 permissions -grant NAME,NAME or -grant all, and trusting an opened file's author -trust-file.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -306,6 +307,13 @@ func manage(cmd string, args []string, out io.Writer) error {
 			return err
 		}
 		cfg.Roots = append(cfg.Roots, r)
+	}
+	if cmd == "restore-state" {
+		if err := gmcpkg.RestoreState(o.data); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "done")
+		return nil
 	}
 	m, err := gmcpkg.OpenManager(cfg)
 	if err != nil {

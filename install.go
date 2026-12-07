@@ -111,6 +111,7 @@ type item struct {
 // Pending is a prepared plan.
 type Pending struct {
 	Plan       Plan
+	asked      string // the id the player named
 	m          *Manager
 	items      []*item
 	before     map[string]string // record key -> manifest hash seen when planning
@@ -157,13 +158,20 @@ func (m *Manager) resolverFor(s *session, world string) *resolver {
 	r.features, r.caps, r.abi, r.world = m.cfg.Features, m.cfg.Capabilities, m.cfg.ABI, world
 	r.installed = visible(s.d, world)
 	r.refresh, r.skip, r.only = map[string]bool{}, map[string]bool{}, map[string]*Source{}
+	r.broken = func(rec *Installed) bool {
+		_, _, err := m.stored(rec)
+		return err != nil
+	}
 	return r
 }
+
+// stateOf is what of a record a plan was made against.
+func stateOf(r *Installed) string { return fmt.Sprintf("%s|%s|%v", r.Manifest, r.Path, r.Pinned) }
 
 func (m *Manager) pending(s *session) *Pending {
 	p := &Pending{m: m, before: map[string]string{}, Plan: Plan{Changes: []Change{}, Warnings: s.warnings}}
 	for key, r := range s.d.Installed {
-		p.before[key] = r.Manifest + "|" + string(r.Path)
+		p.before[key] = stateOf(r)
 	}
 	return p
 }
@@ -757,7 +765,9 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 				if it.explicit && !rec.Explicit {
 					break // it becomes something the player asked for
 				}
-				return nil
+				if _, _, err := m.stored(rec); err == nil {
+					return nil
+				}
 			}
 		case newer(man.Version, rec.Version):
 			c.Action = ActionUpdate
@@ -818,6 +828,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 // checkSet refuses a plan that would leave installed packages broken: a version a dependent
 // cannot use, a pinned package moved, or a conflict. asked is the id the player named.
 func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
+	p.asked = asked
 	replacing := map[string]*item{}
 	for _, it := range p.items {
 		replacing[recordKey(it.change.World, it.change.ID)] = it
@@ -1060,12 +1071,12 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 	}
 	now := stamp(m.cfg.Now())
 	var out []Installed
-	err := m.update(func(d *disk) error {
+	err := m.updateThen(func(d *disk) error {
 		for _, it := range p.items {
 			key := recordKey(it.change.World, it.change.ID)
 			got := ""
 			if r := d.Installed[key]; r != nil {
-				got = r.Manifest + "|" + string(r.Path)
+				got = stateOf(r)
 			}
 			if got != p.before[key] {
 				return ErrStale
@@ -1077,6 +1088,10 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 					return ErrStale
 				}
 			}
+		}
+		// Others may have installed or pinned since: check the whole set again.
+		if err := m.checkSet(d, p, p.asked); err != nil {
+			return fmt.Errorf("%w: %w", ErrStale, err)
 		}
 		for _, it := range p.items {
 			man, c := it.Package.Manifest, it.change
@@ -1125,7 +1140,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 					prev := *old
 					prev.Previous = nil
 					rec.Previous = &prev
-					if err := m.snapshotData(d, c.World, c.ID); err != nil {
+					if err := m.snapshotData(d, *old); err != nil {
 						return err
 					}
 				}
@@ -1156,6 +1171,14 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		for _, it := range p.items {
 			if r := d.Installed[recordKey(it.change.World, it.change.ID)]; r != nil {
 				out = append(out, *r)
+			}
+		}
+		return nil
+	}, func(*disk) error {
+		// Only now that the update is recorded do older snapshots go.
+		for _, r := range out {
+			if r.Previous != nil {
+				m.pruneSnapshots(r.World, leaf(r), r.Previous.Manifest)
 			}
 		}
 		return nil

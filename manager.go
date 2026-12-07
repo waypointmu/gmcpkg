@@ -108,6 +108,7 @@ func OpenManager(cfg Config) (*Manager, error) {
 	if _, err := m.chain(d); err != nil {
 		return nil, fmt.Errorf("root chain: %w", err)
 	}
+	m.sweep()
 	return m, nil
 }
 
@@ -170,9 +171,11 @@ func (d *disk) init() {
 	if d.Installed == nil {
 		d.Installed = map[string]*Installed{}
 	}
+	maps.DeleteFunc(d.Installed, func(_ string, r *Installed) bool { return r == nil })
 	if d.Grants == nil {
 		d.Grants = map[string]map[string]bool{}
 	}
+	maps.DeleteFunc(d.Grants, func(_ string, g map[string]bool) bool { return g == nil })
 	if d.Host == nil {
 		d.Host = map[string]json.RawMessage{}
 	}
@@ -194,12 +197,10 @@ func (m *Manager) load() (*disk, error) {
 		return nil, err
 	default:
 		// Damaged state is never replaced with an empty one: pins and revocations would go.
-		if err := json.Unmarshal(b, d); err != nil {
-			return nil, fmt.Errorf("state.json is damaged: %w", err)
+		if d, err = parseState(b); err != nil {
+			return nil, fmt.Errorf("%w; `gmcpkg restore-state` (RestoreState) puts back the copy from before the last change", err)
 		}
-		if d.Format != 1 {
-			return nil, fmt.Errorf("state.json has unknown format %d", d.Format)
-		}
+		return d, nil
 	}
 	d.init()
 	return d, nil
@@ -236,6 +237,21 @@ func (m *Manager) save(d *disk) error {
 	b, err := json.MarshalIndent(d, "", " ")
 	if err != nil {
 		return err
+	}
+	was, err := os.ReadFile(m.path("state.json"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if b, err = keepUnknown(b, was); err != nil {
+			return err
+		}
+		if _, err := parseState(was); err == nil {
+			if err := writeFileAtomic(m.path("state.json.bak"), was, 0o600); err != nil {
+				return err
+			}
+		}
 	}
 	return writeFileAtomic(m.path("state.json"), b, 0o600)
 }

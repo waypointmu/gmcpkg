@@ -11,7 +11,9 @@ func EnginePermission(capability string) string {
 	switch capability {
 	case "session:send":
 		return "send"
-	case "session:capture":
+	case "session:lines", "session:capture":
+		// session:capture was one grant for quiet reads, sending and reading together. It maps to
+		// reading only: a host must not give "send" for it.
 		return "lines"
 	}
 	if _, ok := permission(capability); ok {

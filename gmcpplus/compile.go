@@ -84,7 +84,7 @@ func walkArgs(v any) any {
 	switch x := v.(type) {
 	case string:
 		if p := ParseValue(x); p.Kind != Literal {
-			return p.form()
+			return shape(p)
 		}
 	case []any:
 		for i := range x {
@@ -98,6 +98,19 @@ func walkArgs(v any) any {
 	return v
 }
 
+// shape is a value as a decoded file would hold it, so args read the same either way.
+func shape(v Value) any {
+	b, err := v.MarshalJSON()
+	var out any
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 // badArgs is what args that are not JSON compile to; Check reports it and a client sends
 // nothing for it.
 const badArgs = "args are not valid JSON"
@@ -108,7 +121,7 @@ func compileArgs(raw string) any {
 		return nil
 	}
 	if w := ParseValue(t); w.Kind == Func || w.Kind == Bound && len(w.Filters) == 0 {
-		return w.form()
+		return shape(w)
 	}
 	d := json.NewDecoder(strings.NewReader(t))
 	d.UseNumber()

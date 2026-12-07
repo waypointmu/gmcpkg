@@ -27,6 +27,14 @@ type Root struct {
 	Previous  string    `json:"previous_sha256,omitempty"`
 	Reserved  []string  `json:"reserved_namespaces"`
 	RevURL    string    `json:"revocations_url,omitempty"`
+	// MinCert refuses certificates naming an earlier root version (document 12, section 4).
+	MinCert int `json:"min_certificate_root_version,omitempty"`
+}
+
+// RootOptions are the members a root version may carry beyond its keys.
+type RootOptions struct {
+	RevocationsURL            string
+	MinCertificateRootVersion int
 }
 
 func (r Root) keyMap() (map[string]ed25519.PublicKey, error) {
@@ -46,9 +54,18 @@ func (r Root) keyMap() (map[string]ed25519.PublicKey, error) {
 
 // NewBootstrapRoot makes root version 1 with one holder (part V, section 15).
 func NewBootstrapRoot(k Key, reserved []string, from, expires time.Time) (Object, error) {
+	return NewBootstrapRootWith(k, reserved, from, expires, RootOptions{})
+}
+
+// NewBootstrapRootWith is NewBootstrapRoot with the optional members.
+func NewBootstrapRootWith(k Key, reserved []string, from, expires time.Time, opt RootOptions) (Object, error) {
+	if err := opt.check(1); err != nil {
+		return nil, err
+	}
 	o, err := object(Root{Format: 1, Version: 1, Bootstrap: true, Threshold: 1,
 		Keys:      []rootKey{{ID: k.ID(), Public: k.Public()}},
-		ValidFrom: stamp(from), Expires: stamp(expires), Reserved: reserved})
+		ValidFrom: stamp(from), Expires: stamp(expires), Reserved: reserved,
+		RevURL: opt.RevocationsURL, MinCert: opt.MinCertificateRootVersion})
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +75,11 @@ func NewBootstrapRoot(k Key, reserved []string, from, expires time.Time) (Object
 // NextRoot makes the following root version, signed by the current holder and the new one.
 // Adding holders later is the same record with more keys and a higher threshold.
 func NextRoot(prev Object, old, next Key, reserved []string, from, expires time.Time) (Object, error) {
+	return NextRootWith(prev, old, next, reserved, from, expires, RootOptions{})
+}
+
+// NextRootWith is NextRoot with the optional members; an empty one is carried over from prev.
+func NextRootWith(prev Object, old, next Key, reserved []string, from, expires time.Time, opt RootOptions) (Object, error) {
 	var p Root
 	if err := decode(prev, &p); err != nil {
 		return nil, err
@@ -66,9 +88,19 @@ func NextRoot(prev Object, old, next Key, reserved []string, from, expires time.
 	if err != nil {
 		return nil, err
 	}
+	if opt.RevocationsURL == "" {
+		opt.RevocationsURL = p.RevURL
+	}
+	if opt.MinCertificateRootVersion == 0 {
+		opt.MinCertificateRootVersion = p.MinCert
+	}
+	if err := opt.check(p.Version + 1); err != nil {
+		return nil, err
+	}
 	o, err := object(Root{Format: 1, Version: p.Version + 1, Bootstrap: true, Threshold: 1,
 		Keys:      []rootKey{{ID: next.ID(), Public: next.Public()}},
-		ValidFrom: stamp(from), Expires: stamp(expires), Previous: h, Reserved: reserved})
+		ValidFrom: stamp(from), Expires: stamp(expires), Previous: h, Reserved: reserved,
+		RevURL: opt.RevocationsURL, MinCert: opt.MinCertificateRootVersion})
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +113,18 @@ func NextRoot(prev Object, old, next Key, reserved []string, from, expires time.
 		}
 	}
 	return o, nil
+}
+
+func (o RootOptions) check(version int) error {
+	if o.RevocationsURL != "" {
+		if _, err := checkHTTPS(o.RevocationsURL); err != nil {
+			return err
+		}
+	}
+	if o.MinCertificateRootVersion < 0 || o.MinCertificateRootVersion > version {
+		return errors.New("min_certificate_root_version cannot be later than this root version")
+	}
+	return nil
 }
 
 // Chain is a verified run of root versions starting at the one built into a host.
@@ -127,6 +171,16 @@ func VerifyChain(builtIn Object, later ...Object) (*Chain, error) {
 		c.versions[r.Version], c.latest, prev = r, r, o
 	}
 	return c, nil
+}
+
+// minCert is the lowest root version a certificate may name. Once set by any version it is
+// not lowered by a later one.
+func (c *Chain) minCert() int {
+	n := 0
+	for _, r := range c.versions {
+		n = max(n, r.MinCert)
+	}
+	return n
 }
 
 // Reserved reports whether an id belongs to a namespace an untrusted source may not use.
@@ -232,10 +286,20 @@ func (rs Revocations) Add(c *Chain, o Object) error {
 	if err := decode(o, &r); err != nil {
 		return err
 	}
-	if old, ok := rs[r.Target]; !ok || r.Effective < old.Effective || r.Reason == "compromised" {
+	if old, ok := rs[r.Target]; !ok || stronger(r, old) {
 		rs[r.Target] = r
 	}
 	return nil
+}
+
+// stronger reports whether a takes away more than b: a later entry never weakens an earlier
+// one, so "compromised" stays, and otherwise the earlier effective time wins.
+func stronger(a, b Revocation) bool {
+	x, y := a.Reason == "compromised", b.Reason == "compromised"
+	if x != y {
+		return x
+	}
+	return a.Effective < b.Effective
 }
 
 // verifySole checks that a certificate path makes public a sole signer for id at time now.
@@ -263,6 +327,9 @@ func verifySole(c *Chain, revs Revocations, path []Object, public, id string, si
 	if err := verifyThreshold("certificate", path[0], keys, root.Threshold); err != nil {
 		return err
 	}
+	if cert.RootVersion < c.minCert() {
+		return fmt.Errorf("certificates of root version %d are no longer accepted", cert.RootVersion)
+	}
 	_, keyID, err := ParsePublic(public)
 	if err != nil {
 		return err
@@ -279,6 +346,9 @@ func verifySole(c *Chain, revs Revocations, path []Object, public, id string, si
 	rootUntil, err4 := parseTime(root.Expires)
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
+	}
+	if until.After(from.AddDate(1, 0, 0)) {
+		return errors.New("certificate lasts longer than one year")
 	}
 	if from.Before(rootFrom) || from.After(rootUntil) {
 		return errors.New("certificate was not issued while its root version was valid")

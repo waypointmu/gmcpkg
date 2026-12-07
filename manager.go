@@ -255,16 +255,17 @@ func (m *Manager) chain(d *disk) (*Chain, error) {
 		// without this a renewed root stops verifying on the next run.
 		o, err := object(saved)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		var r Root
 		if err := decode(o, &r); err != nil {
-			return nil, err
+			continue
 		}
 		if r.Version == c.latest.Version+1 {
-			all = append(all, o)
-			if c, err = VerifyChain(all[0], all[1:]...); err != nil {
-				return nil, err
+			// One that does not follow (the host now builds in a new root, say after a lost
+			// key) is set aside: the built-in root decides.
+			if next, err := VerifyChain(all[0], append(slices.Clone(all[1:]), o)...); err == nil {
+				c, all = next, append(all, o)
 			}
 		}
 	}
@@ -289,7 +290,7 @@ func mergeState(now *State, before, after State) {
 		}
 	}
 	for k, v := range after.Revocations {
-		if old, ok := now.Revocations[k]; !ok || v.Reason == "compromised" || v.Effective < old.Effective {
+		if old, ok := now.Revocations[k]; !ok || stronger(v, old) {
 			now.Revocations[k] = v
 		}
 	}

@@ -133,7 +133,12 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			return nil, errors.New("repository signature does not cover repo.json")
 		}
 		s.KeyID = id
-		if path := paths(sig); path != nil {
+		if _, certificated := sig["path"]; certificated {
+			// A certificate path is always verified when present.
+			path := paths(sig)
+			if len(rm.Scope.Namespaces) == 0 {
+				return nil, fmt.Errorf("repository %s: a certificate with no namespaces certifies nothing", name)
+			}
 			if err := c.readRevocations(files, rm); err != nil {
 				return nil, err
 			}
@@ -213,7 +218,8 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		}
 		s.items[it.ID], s.releases[it.ID] = it, l.Releases
 	}
-	if sequence != "" {
+	// Anti-rollback records are kept only for repositories that verified and publish something.
+	if sequence != "" && len(s.scope) > 0 {
 		c.State.Sequences[sequence] = rm.Sequence
 	}
 	c.sources = append(c.sources, s)
@@ -305,6 +311,9 @@ func (c *Client) Verify(p *Package, src *Source) (Path, error) {
 	}
 	rec, ok := p.Records["author"]
 	if !ok {
+		if c.Chain.Reserved(p.Manifest.ID) {
+			return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", p.Manifest.ID)
+		}
 		return DataOnly, nil
 	}
 	public, _ := rec["public_key"].(string)
@@ -319,7 +328,8 @@ func (c *Client) Verify(p *Package, src *Source) (Path, error) {
 		return "", errors.New("author signature is for a different manifest or key")
 	}
 	m := p.Manifest
-	if path := paths(rec); path != nil && c.Chain != nil {
+	if _, certificated := rec["path"]; certificated && c.Chain != nil {
+		path := paths(rec)
 		signed, err := parseTime(fmt.Sprint(rec["signed_at"]))
 		if err != nil {
 			return "", err
@@ -374,12 +384,12 @@ func (c *Client) isTarget(t Target) bool {
 	case t.Platform == "any":
 		return true
 	case t.Platform == "gnext":
-		return c.Platform == "gnext" || c.GMCPPlus != "" && InRange(c.GMCPPlus, t.Versions)
+		return c.Platform == "gnext" || c.GMCPPlus != "" && InRange(core(c.GMCPPlus), t.Versions)
 	}
-	if v, ok := c.Layers[t.Platform]; ok && InRange(v, t.Versions) {
+	if v, ok := c.Layers[t.Platform]; ok && InRange(core(v), t.Versions) {
 		return true
 	}
-	return t.Platform == c.Platform && InRange(c.Version, t.Versions)
+	return t.Platform == c.Platform && InRange(core(c.Version), t.Versions)
 }
 
 func (c *Client) newest(s *Source, id, rng string) (Release, bool) {

@@ -355,7 +355,7 @@ func (r *resolver) add(p *planned, trail []string) error {
 }
 
 func (r *resolver) capability(n Need) bool {
-	if v, ok := r.caps[n.Capability]; ok && InRange(v, n.Version) {
+	if v, ok := r.caps[n.Capability]; ok && InRange(core(v), n.Version) {
 		return true
 	}
 	supplies := func(m Manifest) bool {

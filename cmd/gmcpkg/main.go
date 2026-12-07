@@ -18,8 +18,9 @@ import (
 
 const usage = `usage:
   gmcpkg keygen  -out FILE
-  gmcpkg root    -key ROOTKEY -namespaces ns/*,... -out root-1.json
-  gmcpkg renew-root -key ROOTKEY -root root-1.json[,root-2.json...] -out root-2.json
+  gmcpkg root    -key ROOTKEY -namespaces ns/*,... [-revocations-url https://...] -out root-1.json
+  gmcpkg renew-root -key ROOTKEY -root root-1.json[,root-2.json...] [-revocations-url URL]
+                    [-min-cert-version N] -out root-2.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
   gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] SRC     check a source folder, list what ships
@@ -118,6 +119,8 @@ func run(args []string) error {
 		seq      = f.Int("sequence", 0, "repository sequence, higher every publish")
 		revs     = f.String("revocations", "", "revocation files, comma separated")
 		target   = f.String("target", "", "key id to revoke")
+		revURL   = f.String("revocations-url", "", "https address of the revocation list, kept in the root")
+		minCert  = f.Int("min-cert-version", 0, "refuse certificates of root versions before this one")
 		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
 		rotation = f.String("rotation", "", "rotation record to carry")
 		wpkz     = f.Bool("wpkz", false, "also post tar+zstd renditions")
@@ -172,7 +175,8 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		o, err := gmcpkg.NewBootstrapRoot(k, list(*ns), now, now.AddDate(1, 0, 0))
+		o, err := gmcpkg.NewBootstrapRootWith(k, list(*ns), now, now.AddDate(1, 0, 0),
+			gmcpkg.RootOptions{RevocationsURL: *revURL, MinCertificateRootVersion: *minCert})
 		if err != nil {
 			return err
 		}
@@ -199,7 +203,8 @@ func run(args []string) error {
 		if add := list(*ns); add != nil {
 			reserved = add
 		}
-		o, err := gmcpkg.NextRoot(prev, k, k, reserved, now, now.AddDate(1, 0, 0))
+		o, err := gmcpkg.NextRootWith(prev, k, k, reserved, now, now.AddDate(1, 0, 0),
+			gmcpkg.RootOptions{RevocationsURL: *revURL, MinCertificateRootVersion: *minCert})
 		if err != nil {
 			return err
 		}

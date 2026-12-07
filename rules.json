@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "limits": { "archive": 4194304, "unpacked": 16777216, "ratio": 20, "files": 512, "script": 2097152,
+              "manifest": 262144, "path": 200, "dependency_depth": 8 },
+  "manifest_members": ["format", "id", "kind", "version", "title", "scope", "publisher", "license", "targets",
+                       "permissions", "entries", "requires", "conflicts", "provides", "abi", "profiles", "files"],
+  "kinds": {
+    "package":   { "targets": true,  "entries": true,  "provides": false, "permissions": true,  "scope": null },
+    "library":   { "targets": true,  "entries": false, "provides": true,  "permissions": false, "scope": null },
+    "extension": { "targets": true,  "entries": true,  "provides": false, "permissions": true,  "scope": "global" },
+    "mpackage":  { "targets": true,  "entries": false, "provides": false, "permissions": true,  "scope": null },
+    "skin":      { "targets": false, "entries": false, "provides": false, "permissions": false, "scope": null },
+    "help":      { "targets": false, "entries": false, "provides": false, "permissions": false, "scope": null },
+    "reference": { "targets": false, "entries": false, "provides": false, "permissions": false, "scope": null },
+    "guide":     { "targets": false, "entries": false, "provides": false, "permissions": false, "scope": null }
+  },
+  "permissions": [
+    { "name": "net",        "value": "host", "global_only": false },
+    { "name": "fs:read",    "value": "dir",  "global_only": false },
+    { "name": "fs:write",   "value": "dir",  "global_only": false },
+    { "name": "notify",     "global_only": false },
+    { "name": "media",      "global_only": false },
+    { "name": "process",    "global_only": false },
+    { "name": "ui:menu",    "global_only": false },
+    { "name": "ui:commands","global_only": true },
+    { "name": "ui:client",  "global_only": true },
+    { "name": "worlds:all", "global_only": true },
+    { "name": "lines",      "global_only": false },
+    { "name": "send",       "global_only": false },
+    { "name": "input",      "global_only": false }
+  ]
+}

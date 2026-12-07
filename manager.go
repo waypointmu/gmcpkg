@@ -250,7 +250,13 @@ func (m *Manager) chain(d *disk) (*Chain, error) {
 	}
 	// Accepted versions the host has not yet built in; those it has are skipped.
 	all := slices.Clone(m.cfg.Roots)
-	for _, o := range d.Roots {
+	for _, saved := range d.Roots {
+		// Read back from state.json the numbers are floats, which the canonical form refuses:
+		// without this a renewed root stops verifying on the next run.
+		o, err := object(saved)
+		if err != nil {
+			return nil, err
+		}
 		var r Root
 		if err := decode(o, &r); err != nil {
 			return nil, err

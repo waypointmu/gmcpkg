@@ -19,6 +19,7 @@ import (
 const usage = `usage:
   gmcpkg keygen  -out FILE
   gmcpkg root    -key ROOTKEY -namespaces ns/*,... -out root-1.json
+  gmcpkg renew-root -key ROOTKEY -root root-1.json[,root-2.json...] -out root-2.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
   gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] SRC     check a source folder, list what ships
@@ -173,6 +174,36 @@ func run(args []string) error {
 		o, err := gmcpkg.NewBootstrapRoot(k, list(*ns), now, now.AddDate(1, 0, 0))
 		if err != nil {
 			return err
+		}
+		return writeObject(*out, o)
+	case "renew-root":
+		// The next root version, signed by the same holder. Clients that have only an older
+		// version accept it from a repository that carries it (root/<n>.json).
+		k, err := key()
+		if err != nil {
+			return err
+		}
+		chain, err := roots()
+		if err != nil {
+			return err
+		}
+		if _, err := gmcpkg.VerifyChain(chain[0], chain[1:]...); err != nil {
+			return err
+		}
+		prev := chain[len(chain)-1]
+		var reserved []string
+		for _, n := range prev["reserved_namespaces"].([]any) {
+			reserved = append(reserved, fmt.Sprint(n))
+		}
+		if add := list(*ns); add != nil {
+			reserved = add
+		}
+		o, err := gmcpkg.NextRoot(prev, k, k, reserved, now, now.AddDate(1, 0, 0))
+		if err != nil {
+			return err
+		}
+		if _, err := gmcpkg.VerifyChain(chain[0], append(chain[1:], o)...); err != nil {
+			return fmt.Errorf("this key is not the current root holder: %w", err)
 		}
 		return writeObject(*out, o)
 	case "certify":

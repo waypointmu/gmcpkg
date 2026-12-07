@@ -144,10 +144,16 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 		return r.lockOf(p, n, "", ""), nil
 	}
 	if !r.refresh[id] {
-		for _, h := range r.installed {
-			if h.rec.ID == id && r.usable(h) && InRange(h.rec.Version, n.Version) && r.good(h) {
-				return Lock{World: h.world, ID: id, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version, Optional: n.Optional}, nil
+		// The newest installed version that serves; the world's own before the shared.
+		var best *have
+		for i, h := range r.installed {
+			if h.rec.ID == id && r.usable(h) && InRange(h.rec.Version, n.Version) && r.good(h) &&
+				(best == nil || h.world == best.world && newer(h.rec.Version, best.rec.Version)) {
+				best = &r.installed[i]
 			}
+		}
+		if best != nil {
+			return Lock{World: best.world, ID: id, Version: best.rec.Version, Manifest: best.rec.Manifest, Range: n.Version, Optional: n.Optional}, nil
 		}
 	}
 	for _, p := range r.offered {
@@ -275,14 +281,20 @@ func (r *resolver) library(n Need, lang string, consumer *planned, trail []strin
 	}
 	// Installed: the one given before, then certified ones, then the others.
 	for pass := range 3 {
-		for _, h := range r.installed {
+		var best *have
+		bestVersion := ""
+		for i, h := range r.installed {
 			if pass == 0 && h.rec.ID != kept || pass == 1 && !h.certified() || only && !h.certified() {
 				continue
 			}
-			if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] && r.good(h) {
-				return Lock{World: h.world, ID: h.rec.ID, Version: h.rec.Version, Manifest: h.rec.Manifest, Range: n.Version,
-					Library: n.ID, Lang: lang, Optional: n.Optional}, nil
+			if v, _ := r.provides(h.man, n, lang); v != "" && r.usable(h) && !r.refresh[h.rec.ID] && r.good(h) &&
+				(best == nil || h.world == best.world && h.rec.ID == best.rec.ID && newer(v, bestVersion)) {
+				best, bestVersion = &r.installed[i], v
 			}
+		}
+		if best != nil {
+			return Lock{World: best.world, ID: best.rec.ID, Version: best.rec.Version, Manifest: best.rec.Manifest, Range: n.Version,
+				Library: n.ID, Lang: lang, Optional: n.Optional}, nil
 		}
 		if pass == 0 && kept != "" {
 			// A newer release of the one given before, before anyone else's.
@@ -446,6 +458,9 @@ func (r *resolver) add(p *planned, trail []string) error {
 	}
 	if failed != nil {
 		return failed
+	}
+	if err := r.oneLine(p); err != nil {
+		return err
 	}
 	r.chosen[m.ID] = p
 	r.out = append(r.out, p)

@@ -143,15 +143,7 @@ func (d *disk) dropOrphans() []Installed {
 	var gone []Installed
 	for {
 		used := map[string]bool{}
-		for _, r := range d.Installed {
-			locks := r.Requires
-			if r.Previous != nil {
-				locks = append(slices.Clone(locks), r.Previous.Requires...)
-			}
-			for _, l := range locks {
-				used[recordKey(l.World, l.ID)] = true
-			}
-		}
+		d.everyLock(func(l Lock) { used[recordKey(l.World, l.ID)] = true })
 		n := len(gone)
 		for _, k := range sortedKeys(d.Installed) {
 			if r := d.Installed[k]; !r.Explicit && !used[k] {
@@ -160,7 +152,19 @@ func (d *disk) dropOrphans() []Installed {
 			}
 		}
 		if len(gone) == n {
+			d.dropLines()
 			return gone
+		}
+	}
+}
+
+// relock points every requirement at the copy it now uses.
+func (d *disk) relock() {
+	for _, r := range d.Installed {
+		for i, l := range r.Requires {
+			if dep := d.pick(l); dep != nil && satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}) {
+				r.Requires[i].Version, r.Requires[i].Manifest = dep.Version, dep.Manifest
+			}
 		}
 	}
 }
@@ -173,13 +177,12 @@ func (m *Manager) collect() error {
 			return err
 		}
 		used := map[string]bool{}
-		for _, r := range d.Installed {
-			used[r.Dir] = true
-			for _, k := range r.Kept {
-				used[k.Dir] = true
-			}
-			if r.Previous != nil {
-				used[r.Previous.Dir] = true
+		for _, head := range d.Installed {
+			for _, r := range head.copies() {
+				used[r.Dir] = true
+				if r.Previous != nil {
+					used[r.Previous.Dir] = true
+				}
 			}
 		}
 		dirs, err := filepath.Glob(m.path("store", "*", "*", "*"))
@@ -441,17 +444,17 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 			}
 		}
 		for _, l := range r.Requires {
-			key := recordKey(l.World, l.ID)
-			dep := d.Installed[key]
+			dep := d.pick(l)
 			if dep == nil {
 				if l.Optional {
 					continue
 				}
 				return nil, "", fmt.Errorf("missing dependency %s", l.ID)
 			}
-			if dep.Disabled {
+			if d.Installed[recordKey(l.World, l.ID)].Disabled {
 				deny(fmt.Errorf("dependency %s is disabled", dep.ID))
 			}
+			key := recordKey(l.World, l.ID) + "\x00" + dep.Manifest
 			var depPkg *Package
 			var depDir string
 			if !seen[key] {
@@ -574,10 +577,26 @@ func (m *Manager) RemoveVersion(world, id, version string, o RemoveOptions) erro
 		}
 		if r.Version != version {
 			n := len(r.Kept)
-			r.Kept = withoutVersion(r.Kept, version)
-			if len(r.Kept) == n {
+			left := withoutVersion(r.Kept, version)
+			if len(left) == n {
 				return fmt.Errorf("%s %s is not installed", id, version)
 			}
+			if r.Kind == "library" {
+				for _, user := range d.dependents(key) {
+					for _, l := range user.Requires {
+						if recordKey(l.World, l.ID) != key || l.Version != version {
+							continue
+						}
+						if !slices.ContainsFunc(append(slices.Clone(left), *r), func(k Installed) bool {
+							return satisfies(l, Manifest{Version: k.Version, Provides: k.Provides})
+						}) {
+							return &InUseError{id, []string{user.ID}}
+						}
+					}
+				}
+			}
+			r.Kept = left
+			d.relock()
 			return nil
 		}
 		best := 0
@@ -589,14 +608,18 @@ func (m *Manager) RemoveVersion(world, id, version string, o RemoveOptions) erro
 		next := r.Kept[best]
 		for _, user := range d.dependents(key) {
 			for _, l := range user.Requires {
-				if recordKey(l.World, l.ID) == key && !satisfies(l, Manifest{Version: next.Version}) {
+				if recordKey(l.World, l.ID) == key && !slices.ContainsFunc(r.Kept, func(k Installed) bool {
+					return satisfies(l, Manifest{Version: k.Version, Provides: k.Provides})
+				}) {
 					return &InUseError{id, []string{user.ID}}
 				}
 			}
 		}
 		next.Kept = withoutVersion(r.Kept, next.Version)
 		next.Explicit, next.Default, next.Disabled, next.Pinned = r.Explicit, r.Default, r.Disabled, r.Pinned
+		next.Order, next.Worlds, next.Options, next.World = r.Order, r.Worlds, r.Options, r.World
 		d.Installed[key] = &next
+		d.relock()
 		return nil
 	})
 	if err != nil {
@@ -836,14 +859,14 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 			}
 			back[key] = r.Previous
 			for _, l := range r.Previous.Requires {
-				dep := d.Installed[recordKey(l.World, l.ID)]
+				dep := d.pick(l)
 				switch {
 				case dep == nil && l.Optional:
 				case dep == nil:
 					return fmt.Errorf("%s needs %s, which is gone", r.ID, l.ID)
 				case !satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}):
 					// The update moved a dependency; it goes back too.
-					if err := plan(dep); err != nil {
+					if err := plan(d.Installed[recordKey(l.World, l.ID)]); err != nil {
 						return err
 					}
 				}
@@ -859,7 +882,7 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 					continue
 				}
 				for _, l := range user.Requires {
-					if recordKey(l.World, l.ID) == key && !satisfies(l, Manifest{Version: prev.Version, Provides: prev.Provides}) {
+					if recordKey(l.World, l.ID) == key && !survives(d.Installed[key], Manifest{Version: prev.Version, Provides: prev.Provides}, l) {
 						return fmt.Errorf("going back would break %s, which needs %s %s", user.ID, l.name(), l.Range)
 					}
 				}
@@ -878,17 +901,22 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 			rec.ClientWide = cur.ClientWide && prev.ClientWide
 			rec.Failed = append(slices.Clone(cur.Failed), cur.Manifest)
 			rec.Previous = nil
+			rec.Kept = slices.DeleteFunc(slices.Clone(cur.Kept), func(k Installed) bool { return k.Version == rec.Version })
 			d.Installed[key] = &rec
 			reverted = append(reverted, rec)
 		}
-		for _, o := range d.Installed {
-			for i, l := range o.Requires {
-				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil {
-					o.Requires[i].Version, o.Requires[i].Manifest = dep.Version, dep.Manifest
-				}
-			}
+		d.relock()
+		// A line only the failed release needed goes with it, and is not offered again.
+		before := map[string]string{}
+		for key, head := range d.Installed {
+			before[key] = head.Manifest
 		}
 		d.dropOrphans()
+		for key, head := range d.Installed {
+			if was := before[key]; was != head.Manifest && !slices.Contains(head.Failed, was) {
+				head.Failed = append(head.Failed, was)
+			}
+		}
 		out = *d.Installed[recordKey(r.World, r.ID)]
 		if keepStorage {
 			return nil

@@ -91,7 +91,7 @@ func TestNewestCompatibleIsOffered(t *testing.T) {
 	b.install(Request{ID: appID}, Approval{})
 	b.repo(dir, 2, nil, false, l1, a1, b.release(pkgSpec{version: "1.1.0"}), b.release(pkgSpec{version: "2.0.0"}))
 	ups, _, err := b.m.Updates(ctx)
-	if err != nil || len(ups) != 1 || ups[0].To != "1.1.0" || ups[0].Newer != "2.0.0" || ups[0].NeededBy[0] != appID {
+	if err != nil || len(ups) != 1 || ups[0].To != "1.1.0" || ups[0].Newer != "2.0.0" {
 		t.Fatalf("%+v %v", ups, err)
 	}
 	if err := b.update(libID); err != nil {

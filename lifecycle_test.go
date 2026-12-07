@@ -195,9 +195,10 @@ func TestRenameWorldIsAllOrNothing(t *testing.T) {
 }
 
 func TestStalePlansDoNotCommit(t *testing.T) {
-	b, dir, l1, a1 := standard(t)
+	b, dir, l1, _ := standard(t)
 	b.install(Request{ID: libID}, Approval{})
-	b.repo(dir, 2, nil, false, l1, a1, b.release(pkgSpec{version: "2.0.0"}))
+	narrow := b.release(pkgSpec{id: appID, version: "1.0.1", needs: "~1.0"})
+	b.repo(dir, 2, nil, false, l1, narrow, b.release(pkgSpec{version: "1.1.0"}))
 	pending := must(b.m.PrepareUpdate(ctx, "", libID))
 	b.install(Request{ID: appID}, Approval{}) // another process
 	if _, err := pending.Commit(Approval{}); !errors.Is(err, ErrStale) {

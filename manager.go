@@ -150,6 +150,7 @@ type disk struct {
 	Spaces    map[string]map[string]string `json:"spaces,omitempty"`
 	Accepted  map[string]string            `json:"accepted_keys,omitempty"` // id|new key -> the key the player replaced
 	Certified []string                     `json:"certified_namespaces,omitempty"`
+	Lines     map[string]string            `json:"default_lines,omitempty"` // library name -> line the player chose
 }
 
 func (d *disk) init() {
@@ -188,6 +189,9 @@ func (d *disk) init() {
 	}
 	if d.Spaces == nil {
 		d.Spaces = map[string]map[string]string{}
+	}
+	if d.Lines == nil {
+		d.Lines = map[string]string{}
 	}
 	if d.Accepted == nil {
 		d.Accepted = map[string]string{}

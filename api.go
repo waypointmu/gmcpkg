@@ -573,6 +573,10 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			}
 		}
 		return done(m.SetSetting(p.World, p.ID, p.Key, v))
+	case "libraries":
+		return m.LibraryLines(p.World)
+	case "libraries.default":
+		return done(m.SetDefaultLine(p.Name, p.Version))
 	case "data.reset":
 		return done(m.ResetData(p.World, p.ID))
 	case "data.leftovers":

@@ -158,7 +158,16 @@ func visible(d *disk, world string) []have {
 	for _, w := range scopes {
 		for _, key := range sortedKeys(d.Installed) {
 			if r := d.Installed[key]; r.World == w {
-				out = append(out, have{w, r, Manifest{ID: r.ID, Provides: r.Provides, ABI: r.ABI}, r.Origin})
+				copies := []*Installed{r}
+				if r.Kind == "library" {
+					copies = r.copies()
+				}
+				for _, c := range copies {
+					if c != r {
+						c.World, c.Disabled = r.World, r.Disabled
+					}
+					out = append(out, have{w, c, Manifest{ID: c.ID, Provides: c.Provides, ABI: c.ABI}, c.Origin})
+				}
 			}
 		}
 	}
@@ -281,14 +290,21 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s did not come from a source", id)
 	}
 	rng := ">=" + core(rec.Version)
-	if len(d.dependents(recordKey(world, id))) > 0 {
+	if rec.Kind == "library" {
+		rng = lineRange(rec.Version) // another line comes only when needed or asked for
+	}
+	if len(d.dependents(recordKey(world, id))) > 0 || len(rec.Kept) > 0 {
 		// Take the newest release everything that needs it can use.
 		s, err := m.session(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if to, _, _ := m.newestFor(s, rec); to != "" {
-			rng = to
+		// A library's other lines are updated too, one at a call.
+		for _, copy := range rec.copies() {
+			if to, _, _ := m.newestFor(s, copy); to != "" {
+				rng = to
+				break
+			}
 		}
 	}
 	p, err := m.prepareInstall(ctx, Request{ID: id, World: world, Version: rng}, true)
@@ -322,8 +338,8 @@ type Update struct {
 	Pinned bool   `json:"pinned,omitempty"`
 	Yanked string `json:"yanked,omitempty"` // the installed release was withdrawn
 	Gone   bool   `json:"gone,omitempty"`   // the source no longer lists the installed release
-	// Newer is a later release that is not offered as the update, because the packages in
-	// NeededBy cannot use it.
+	// Newer is a later release that is not offered as the update: the packages in
+	// NeededBy cannot use it, or it starts a library's new compatibility line.
 	Newer    string   `json:"newer,omitempty"`
 	NeededBy []string `json:"needed_by,omitempty"`
 	// For a record in a retired format: the package that takes its place, To being its
@@ -405,14 +421,23 @@ func (m *Manager) newestFor(s *session, rec *Installed) (to, beyond string, hold
 		r.skip[h] = true
 	}
 	users := s.d.dependents(recordKey(rec.World, rec.ID))
+	library := rec.Kind == "library"
 	for _, rel := range r.releases(src, rec.ID, "") {
 		if !newer(rel.Version, rec.Version) || m.unobtainable(r, rel.Requires) != "" {
+			continue
+		}
+		if library && Line(rel.Version) != Line(rec.Version) {
+			if beyond == "" && !slices.ContainsFunc(s.d.Installed[recordKey(rec.World, rec.ID)].copies(), func(c *Installed) bool {
+				return Line(c.Version) == Line(rel.Version)
+			}) {
+				beyond = rel.Version // a new line: reported, not taken
+			}
 			continue
 		}
 		var cannot []string
 		for _, user := range users {
 			for _, l := range user.Requires {
-				if l.ID != rec.ID || l.World != rec.World {
+				if l.ID != rec.ID || l.World != rec.World || library && Line(l.Version) != Line(rec.Version) {
 					continue
 				}
 				man := Manifest{Version: rel.Version}
@@ -870,7 +895,8 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		default:
 			c.Action = ActionReinstall
 		}
-		if (m.cfg.SideBySide || p.side) && slices.Contains(rules.SideBySide, man.Kind) && rec.Version != man.Version {
+		otherLine := man.Kind == "library" && rec.Kind == "library" && Line(man.Version) != Line(rec.Version)
+		if otherLine || (m.cfg.SideBySide || p.side) && slices.Contains(rules.SideBySide, man.Kind) && rec.Version != man.Version {
 			c.Alongside = true
 			if slices.ContainsFunc(rec.Kept, func(k Installed) bool { return k.Manifest == it.Package.SHA }) {
 				return nil
@@ -943,10 +969,10 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 	for _, it := range p.items {
 		man := it.Package.Manifest
 		key := recordKey(it.change.World, man.ID)
-		if it.change.Alongside {
+		if it.change.Alongside && man.Kind != "library" {
 			continue // nothing already installed moves away
 		}
-		if rec := d.Installed[key]; rec != nil && rec.Pinned && rec.Manifest != it.Package.SHA && man.ID != asked {
+		if rec := d.Installed[key]; rec != nil && rec.Pinned && rec.Manifest != it.Package.SHA && man.ID != asked && !it.change.Alongside {
 			return fmt.Errorf("%s is pinned at %s", man.ID, rec.Version)
 		}
 		for _, k := range sortedKeys(d.Installed) {
@@ -955,7 +981,7 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 				continue
 			}
 			for _, l := range other.Requires {
-				if recordKey(l.World, l.ID) == key && !satisfies(l, man) {
+				if recordKey(l.World, l.ID) == key && !survives(d.Installed[key], man, l) {
 					return coded("conflict", "%s %s would break %s, which needs %s %s", man.ID, man.Version, other.ID, l.name(), l.Range)
 				}
 			}
@@ -1289,15 +1315,31 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				d.claim(c.ID, rec.Space, rec.who())
 			}
 			if old != nil && c.Alongside {
+				// A library keeps one copy per line: the one replaced stays for going back.
+				others := withoutVersion(old.Kept, man.Version)
+				if man.Kind == "library" {
+					for _, k := range others {
+						if Line(k.Version) == Line(man.Version) {
+							before := k
+							before.Previous, before.Kept = nil, nil
+							rec.Previous = &before
+						}
+					}
+					others = slices.DeleteFunc(others, func(k Installed) bool { return Line(k.Version) == Line(man.Version) })
+				}
 				if !newer(man.Version, old.Version) {
 					// The newer one stays current; this joins it.
-					old.Kept = append(withoutVersion(old.Kept, man.Version), *rec)
-					old.Explicit = true
+					old.Kept = append(others, *rec)
+					old.Explicit = old.Explicit || it.explicit
 					continue
 				}
 				prior := *old
-				prior.Kept, prior.Previous = nil, nil
-				rec.Kept = append(withoutVersion(old.Kept, man.Version), prior)
+				prior.Kept = nil
+				if man.Kind != "library" {
+					prior.Previous = nil
+				}
+				rec.Previous = nil
+				rec.Kept = append(others, prior)
 				rec.Default, rec.Order, rec.Worlds, rec.Pinned, rec.Options = old.Default, old.Order, old.Worlds, old.Pinned, old.Options
 				rec.Explicit, rec.InstalledAt = old.Explicit || it.explicit, old.InstalledAt
 			} else if old != nil {
@@ -1322,7 +1364,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 						}
 					}
 					prev := *old
-					prev.Previous = nil
+					prev.Previous, prev.Kept = nil, nil
 					rec.Previous = &prev
 					if rec.Space == old.Space {
 						if err := m.snapshotData(d, *old); err != nil {
@@ -1346,13 +1388,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 			}
 		}
 		// Whatever used a replaced release now uses the new one.
-		for _, r := range d.Installed {
-			for i, l := range r.Requires {
-				if dep := d.Installed[recordKey(l.World, l.ID)]; dep != nil && satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}) {
-					r.Requires[i].Version, r.Requires[i].Manifest = dep.Version, dep.Manifest
-				}
-			}
-		}
+		d.relock()
 		d.dropOrphans()
 		for _, it := range p.items {
 			if r := d.Installed[recordKey(it.change.World, it.change.ID)]; r != nil {

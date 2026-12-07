@@ -247,8 +247,10 @@ func TestPinConflictAndFailureChangeNothing(t *testing.T) {
 	b.repo(dir, 2, nil, false, l1, a1, l2, other, clash, b.release(pkgSpec{id: appID, version: "1.1.0", needs: "^1.0"}))
 	_, err := b.m.PrepareUpdate(ctx, "", appID)
 	refused(t, err, "pinned")
-	_, err = b.m.PrepareInstall(ctx, Request{ID: "waypointmu/other"})
-	refused(t, err, "would break")
+	// A new line goes beside the one the pinned package uses.
+	if c := must(b.m.PrepareInstall(ctx, Request{ID: "waypointmu/other"})).Plan.Changes[0]; c.ID != libID || !c.Alongside {
+		t.Fatalf("%+v", c)
+	}
 	_, err = b.m.PrepareInstall(ctx, Request{ID: "waypointmu/clash"})
 	refused(t, err, "conflicts")
 	_, err = b.m.PrepareInstall(ctx, Request{ID: "waypointmu/none"})

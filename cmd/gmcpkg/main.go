@@ -29,7 +29,7 @@ const usage = `usage:
   gmcpkg open    -out DIR -data DATA -from SOURCE [-pkg-version RANGE] ID   the same, from a source or repository
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
-  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] [-rotation rotation.json] FILE.mudcpk...
+  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] [-rotation rotation.json] [-replace] FILE.mudcpk...
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
 
@@ -121,6 +121,7 @@ func run(args []string) error {
 		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
 		rotation = f.String("rotation", "", "rotation record to carry")
 		wpkz     = f.Bool("wpkz", false, "also post tar+zstd renditions")
+		replace  = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
 		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
 		asJSON   = f.Bool("json", false, "machine-readable output")
@@ -367,7 +368,7 @@ func run(args []string) error {
 			return err
 		}
 		o := gmcpkg.RepoOptions{ID: *id, Name: *id, Role: "independent", Namespaces: list(*ns), Sequence: *seq,
-			Now: now, Expires: now.AddDate(1, 0, 0), Signer: k, TarZstd: *wpkz}
+			Now: now, Expires: now.AddDate(1, 0, 0), Signer: k, TarZstd: *wpkz, Replace: *replace}
 		if *id == "" || *seq < 1 {
 			return errors.New("-id and -sequence are required")
 		}

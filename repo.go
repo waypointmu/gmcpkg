@@ -126,6 +126,9 @@ type RepoOptions struct {
 	// TarZstd also posts a tar+zstd rendition (.wpkz) of each release that stays within the
 	// limits in that form.
 	TarZstd bool
+	// Replace, for a rehearsal repository only, lets a version already in the output folder
+	// be written again with a different manifest. Hosts that have seen it will refuse it.
+	Replace bool
 }
 
 func writeJSON(dir, name string, v any) (string, error) {
@@ -152,14 +155,44 @@ func writeBlob(dir, name string, data []byte) error {
 	return os.WriteFile(f, data, 0o644)
 }
 
-// BuildRepo writes a static repository holding the given archives into dir.
+// published reads the releases dir already lists for an item, by version.
+func published(dir, id string) (map[string]Release, error) {
+	out := map[string]Release{}
+	for _, folder := range kindFolders {
+		b, err := os.ReadFile(filepath.Join(dir, "items", folder, filepath.FromSlash(id), "releases.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var l releaseList
+		o, err := Parse(b)
+		if err == nil {
+			err = decode(o, &l)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: the release list already in the output folder: %w", id, err)
+		}
+		for _, r := range l.Releases {
+			out[r.Version] = r
+		}
+	}
+	return out, nil
+}
+
+// BuildRepo writes a static repository holding the given archives into dir. A release already
+// listed there keeps its publication time, and its version cannot be given another manifest.
+// Nothing is written when an archive is refused.
 func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 	type built struct {
 		kind, title string
 		releases    []Release
 		latest      Manifest
+		before      map[string]Release
 	}
 	items := map[string]*built{}
+	blobs := map[string][]byte{}
 	for _, b := range archives {
 		p, err := Open(b)
 		if err != nil {
@@ -171,15 +204,26 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		}
 		it := items[m.ID]
 		if it == nil {
-			it = &built{kind: m.Kind, title: m.Title}
+			before, err := published(dir, m.ID)
+			if err != nil {
+				return err
+			}
+			it = &built{kind: m.Kind, title: m.Title, before: before}
 			items[m.ID] = it
 		}
 		if it.kind != m.Kind || slices.ContainsFunc(it.releases, func(r Release) bool { return r.Version == m.Version }) {
 			return fmt.Errorf("%s %s: duplicate version or changed kind", m.ID, m.Version)
 		}
 		r := Release{Version: m.Version, Manifest: p.SHA, Targets: m.Targets, Requires: m.Requires, Published: stamp(o.Now)}
+		if old, ok := it.before[m.Version]; ok {
+			if old.Manifest == p.SHA {
+				r.Published = old.Published
+			} else if !o.Replace {
+				return fmt.Errorf("%s %s is already published with a different manifest: releases are never edited, use a new version", m.ID, m.Version)
+			}
+		}
 		r.Archive.SHA, r.Archive.Size, r.Archive.Path = Hash(b), len(b), "blob/"+Hash(b)+".mudcpk"
-		blobs := map[string][]byte{r.Archive.Path: b}
+		blobs[r.Archive.Path] = b
 		if o.TarZstd {
 			if z, err := ToTarZstd(b); err == nil {
 				a := Alternate{ContainerTarZstd, Hash(z), len(z), "blob/" + Hash(z) + ".wpkz"}
@@ -190,10 +234,10 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		if it.latest.Version == "" || newer(m.Version, it.latest.Version) {
 			it.latest = m
 		}
-		for name, data := range blobs {
-			if err := writeBlob(dir, name, data); err != nil {
-				return err
-			}
+	}
+	for name, data := range blobs {
+		if err := writeBlob(dir, name, data); err != nil {
+			return err
 		}
 	}
 	index := []indexItem{}

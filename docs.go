@@ -86,6 +86,13 @@ func readPage(file string, b []byte) docPage {
 	return p
 }
 
+// hasFrontMatter reports whether a Markdown file opens with a closed front matter block.
+func hasFrontMatter(b []byte) bool {
+	lines := strings.Split(string(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))), "\n")
+	isFence := func(l string) bool { return strings.TrimRight(l, " \t\r") == "---" }
+	return isFence(lines[0]) && slices.ContainsFunc(lines[1:], isFence)
+}
+
 // addDocsIndex writes docs.json for a document source that lacks one.
 func addDocsIndex(man Object, payload map[string][]byte) error {
 	kind, _ := man["kind"].(string)
@@ -97,7 +104,11 @@ func addDocsIndex(man Object, payload map[string][]byte) error {
 	for _, f := range fileList(payload) {
 		base := path.Base(f.Path)
 		stem := strings.TrimSuffix(base, path.Ext(base))
-		if !strings.EqualFold(path.Ext(base), ".md") || slices.Contains([]string{"README", "LICENSE", "NOTICE"}, strings.ToUpper(stem)) {
+		if !strings.EqualFold(path.Ext(base), ".md") {
+			continue
+		}
+		// At the root these names are the source's own papers, unless written as a page.
+		if f.Path == base && slices.Contains([]string{"README", "LICENSE", "NOTICE"}, strings.ToUpper(stem)) && !hasFrontMatter(payload[f.Path]) {
 			continue
 		}
 		p := readPage(f.Path, payload[f.Path])

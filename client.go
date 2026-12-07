@@ -30,7 +30,7 @@ func (p Path) RunsCode() bool {
 
 // State is what a host must keep between runs.
 type State struct {
-	Sequences   map[string]int    `json:"sequences"`   // repository key id -> highest sequence seen
+	Sequences   map[string]int    `json:"sequences"`   // pin|repository id -> highest sequence seen
 	Releases    map[string]string `json:"releases"`    // source|id|version -> manifest hash
 	AuthorKeys  map[string]string `json:"author_keys"` // source|id -> key id
 	Revocations Revocations       `json:"revocations"` // only ever added to
@@ -168,7 +168,13 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		if s.RotatedFrom != "" {
 			c.repin(s.RotatedFrom, s.pin)
 		}
-		if rm.Sequence < c.State.Sequences[sequence] {
+		// Earlier state was kept by key alone, not saying for which repository: it stays
+		// the floor for each repository of that key not yet recorded by itself.
+		floor, known := c.State.Sequences[sequence]
+		if !known {
+			floor = c.State.Sequences[id]
+		}
+		if rm.Sequence < floor {
 			return nil, errors.New("repository is older than one already seen (rollback)")
 		}
 	}
@@ -263,6 +269,9 @@ func (c *Client) repoRotated(files fs.FS, rm repoManifest, accepted, now string)
 
 // repin moves what was remembered about a repository from its old key to its new one.
 func (c *Client) repin(from, to string) {
+	if v, ok := c.State.Sequences[from]; ok { // earlier state, kept by key alone
+		c.State.Sequences[to] = max(v, c.State.Sequences[to])
+	}
 	for k, v := range c.State.Sequences {
 		if rest, ok := strings.CutPrefix(k, from+"|"); ok {
 			c.State.Sequences[to+"|"+rest] = max(v, c.State.Sequences[to+"|"+rest])

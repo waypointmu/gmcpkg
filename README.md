@@ -48,6 +48,9 @@ gmcpkg pack -key everyday.key -cert cert.json -dir SRC -out you-thing-1.0.0.mudc
 gmcpkg repo -key everyday.key -cert cert.json -root root-1.json -id you/main -namespaces 'you/*' -sequence 1 -out site *.mudcpk
 ```
 
+**Publishing again** into the same folder keeps each listed release's `published_at`. A listed version given a
+different manifest is refused (`-replace` overrides, for rehearsals only). Raise `-sequence` every time.
+
 **What ships.** Hidden files and `signatures/` never do. By default neither do a root `README*`, `tools/`, `source/`,
 `src/` (unless the manifest points into it), `node_modules/` and a few build files. A `.gmcpkgignore` adds patterns;
 `!pattern` ships something after all; `-no-default-ignore` turns the defaults off.

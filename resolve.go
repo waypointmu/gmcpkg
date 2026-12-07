@@ -52,6 +52,7 @@ type resolver struct {
 	skip      map[string]bool // manifest hashes not to choose (they failed before)
 	only      map[string]*Source
 	broken    func(*Installed) bool // an installed package whose files cannot be used
+	abiMiss   string                // why a library of the right name did not serve
 	chosen    map[string]*planned
 	out       []*planned
 }
@@ -138,7 +139,7 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 	}
 	if p, ok := r.chosen[id]; ok {
 		if v := p.Package.Manifest.Version; !InRange(v, n.Version) {
-			return Lock{}, fmt.Errorf("version conflict on %s: %s chosen, %s needed by %s", id, v, n.Version, strings.Join(trail, " > "))
+			return Lock{}, coded("conflict", "version conflict on %s: %s chosen, %s needed by %s", id, v, n.Version, strings.Join(trail, " > "))
 		}
 		return r.lockOf(p, n, "", ""), nil
 	}
@@ -172,8 +173,13 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 	}
 	for _, s := range r.sourced(id) {
 		if len(s.releases[id]) > 0 {
-			return Lock{}, fmt.Errorf("%w: %s %s: source %s has it, but no release fits this host, that range and what has not failed before",
+			err := fmt.Errorf("%w: %s %s: source %s has it, but no release fits this host, that range and what has not failed before",
 				errMissing, id, n.Version, s.Name)
+			// Only a feature stands in the way when it fits the platform and version.
+			if slices.ContainsFunc(s.releases[id], func(rel Release) bool { return r.c.targets(rel) && !r.fits(rel.Targets) }) {
+				return Lock{}, &codeError{"missing_feature", err}
+			}
+			return Lock{}, err
 		}
 	}
 	return Lock{}, fmt.Errorf("%w: %s %s", errMissing, id, n.Version)
@@ -182,6 +188,9 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 // provides reports whether a manifest supplies a library requirement, and in which version.
 func (r *resolver) provides(m Manifest, n Need, lang string) (version string, named bool) {
 	if m.ABI != nil && r.abi != nil && r.abi[m.ABI.Name] != m.ABI.Version {
+		if slices.ContainsFunc(m.Provides, func(p Provide) bool { return p.ID == n.ID && p.Lang == lang }) {
+			r.abiMiss = fmt.Sprintf("%s is built for %s %d, which this host does not have", m.ID, m.ABI.Name, m.ABI.Version)
+		}
 		return "", false
 	}
 	for _, p := range m.Provides {
@@ -339,11 +348,14 @@ func (r *resolver) fromSources(n Need, lang string, from *Source, trail []string
 		if failed != nil {
 			return Lock{}, failed
 		}
-		return Lock{}, fmt.Errorf("%w: library %s %s", errMissing, n.ID, n.Version)
+		if r.abiMiss != "" {
+			return Lock{}, coded("abi_mismatch", "%w: library %s %s: %s", errMissing, n.ID, n.Version, r.abiMiss)
+		}
+		return Lock{}, coded("missing_library", "%w: library %s %s", errMissing, n.ID, n.Version)
 	}
 	id := best.Package.Manifest.ID
 	if p, ok := r.chosen[id]; ok {
-		return Lock{}, fmt.Errorf("version conflict on %s: %s chosen, but library %s %s is needed", id, p.Package.Manifest.Version, n.ID, n.Version)
+		return Lock{}, coded("conflict", "version conflict on %s: %s chosen, but library %s %s is needed", id, p.Package.Manifest.Version, n.ID, n.Version)
 	}
 	if err := r.add(best, trail); err != nil {
 		return Lock{}, err
@@ -381,7 +393,7 @@ func (r *resolver) add(p *planned, trail []string) error {
 	for _, n := range m.Requires {
 		if n.ID == "" {
 			if r.caps != nil && !n.Optional && !r.capability(n) {
-				return fmt.Errorf("%w: this host does not have %s %s", errMissing, n.Capability, n.Version)
+				return coded("missing_feature", "%w: this host does not have %s %s", errMissing, n.Capability, n.Version)
 			}
 			continue
 		}

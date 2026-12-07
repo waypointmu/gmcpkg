@@ -487,7 +487,26 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 		return Loaded{}, err
 	}
 	out.Manifest, out.Dir = pkg.Manifest, dir
+	m.chooseEntry(&out, deny)
 	return out, nil
+}
+
+// chooseEntry picks the entry this program runs. Several programs may share a data folder,
+// so the one recorded at install is only the installer's choice.
+func (m *Manager) chooseEntry(out *Loaded, deny func(error)) {
+	if out.Record.Foreign != nil || len(out.Manifest.Entries) == 0 || out.Record.Entry == nil {
+		return
+	}
+	r := &resolver{c: m.self(), langs: m.cfg.Languages, features: m.cfg.Features}
+	for _, e := range r.entries(out.Manifest) {
+		if slices.ContainsFunc(e.Libraries, func(n Need) bool { return !n.Optional && !locked(out.Record.Requires, n.ID, e.Lang) }) {
+			continue
+		}
+		out.Record.Entry = e
+		out.Libraries = slices.DeleteFunc(out.Libraries, func(l Library) bool { return l.Lang != e.Lang })
+		return
+	}
+	deny(errors.New("nothing is installed for this program to run; install it again"))
 }
 
 // Versions returns every installed version of an id a world sees, newest first.

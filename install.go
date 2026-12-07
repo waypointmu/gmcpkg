@@ -190,6 +190,12 @@ func (m *Manager) pending(s *session) *Pending {
 
 // PrepareInstall plans installing an id and what it needs from the sources.
 func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, error) {
+	return m.prepareInstall(ctx, req, false)
+}
+
+// prepareInstall is PrepareInstall; an update never goes back to a release that was rolled
+// back.
+func (m *Manager) prepareInstall(ctx context.Context, req Request, update bool) (*Pending, error) {
 	if s, local, ok := m.searchSource(req.ID); ok {
 		return m.prepareFound(ctx, s, local, req.World)
 	}
@@ -218,7 +224,7 @@ func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, er
 		}
 		r.only[req.ID] = src
 	}
-	if rec != nil && req.Version == "" {
+	if rec != nil && (req.Version == "" || update) {
 		for _, h := range rec.Failed {
 			r.skip[h] = true
 		}
@@ -228,7 +234,7 @@ func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, er
 		return nil, kerr
 	}
 	if err != nil {
-		return nil, errors.Join(err, asError(s.warnings))
+		return nil, m.explain(s, req.ID, err)
 	}
 	p := m.pending(s)
 	p.noActivate, p.pin, p.side = req.NoActivate, req.Pin, req.SideBySide
@@ -274,7 +280,18 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 	case rec.Source == "":
 		return nil, fmt.Errorf("%s did not come from a source", id)
 	}
-	p, err := m.PrepareInstall(ctx, Request{ID: id, World: world, Version: ">=" + core(rec.Version)})
+	rng := ">=" + core(rec.Version)
+	if len(d.dependents(recordKey(world, id))) > 0 {
+		// Take the newest release everything that needs it can use.
+		s, err := m.session(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if to, _, _ := m.newestFor(s, rec); to != "" {
+			rng = to
+		}
+	}
+	p, err := m.prepareInstall(ctx, Request{ID: id, World: world, Version: rng}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +321,11 @@ type Update struct {
 	Source string `json:"source"`
 	Pinned bool   `json:"pinned,omitempty"`
 	Yanked string `json:"yanked,omitempty"` // the installed release was withdrawn
+	Gone   bool   `json:"gone,omitempty"`   // the source no longer lists the installed release
+	// Newer is a later release that is not offered as the update, because the packages in
+	// NeededBy cannot use it.
+	Newer    string   `json:"newer,omitempty"`
+	NeededBy []string `json:"needed_by,omitempty"`
 	// For a record in a retired format: the package that takes its place, To being its
 	// version; without a To, Status says why it cannot.
 	Replacement string `json:"replacement,omitempty"`
@@ -337,21 +359,14 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 				}
 			}
 		}
-		r := m.resolverFor(s, rec.World)
-		for _, h := range rec.Failed {
-			r.skip[h] = true
-		}
+		u.Gone = !slices.ContainsFunc(src.releases[rec.ID], func(r Release) bool { return r.Manifest == rec.Manifest }) &&
+			!slices.ContainsFunc(src.skipped, func(w string) bool { return strings.HasPrefix(w, rec.ID+": ") })
 		// Only an update this client would take is offered.
 		if it := src.items[rec.ID]; (!rec.Explicit || m.accepts(rec.Kind, rec.Attributes)) && m.cannotRun(it.Languages) == "" {
-			for _, rel := range r.releases(src, rec.ID, "") {
-				if newer(rel.Version, rec.Version) && m.unobtainable(r, rel.Requires) == "" {
-					u.To = rel.Version
-					break
-				}
-			}
+			u.To, u.Newer, u.NeededBy = m.newestFor(s, rec)
 		}
 		yanked[key] = u.Yanked
-		if u.To != "" || u.Yanked != "" {
+		if u.To != "" || u.Yanked != "" || u.Gone || u.Newer != "" {
 			out = append(out, u)
 		}
 	}
@@ -376,6 +391,51 @@ func (m *Manager) Updates(ctx context.Context) ([]Update, []string, error) {
 		}
 		return nil
 	})
+}
+
+// newestFor is the newest release of an installed package's source that everything needing
+// it can use, and a later one they cannot, with who they are.
+func (m *Manager) newestFor(s *session, rec *Installed) (to, beyond string, holders []string) {
+	src := s.sources[rec.Source]
+	if src == nil {
+		return "", "", nil
+	}
+	r := m.resolverFor(s, rec.World)
+	for _, h := range rec.Failed {
+		r.skip[h] = true
+	}
+	users := s.d.dependents(recordKey(rec.World, rec.ID))
+	for _, rel := range r.releases(src, rec.ID, "") {
+		if !newer(rel.Version, rec.Version) || m.unobtainable(r, rel.Requires) != "" {
+			continue
+		}
+		var cannot []string
+		for _, user := range users {
+			for _, l := range user.Requires {
+				if l.ID != rec.ID || l.World != rec.World {
+					continue
+				}
+				man := Manifest{Version: rel.Version}
+				if l.Library != "" {
+					step, err := r.c.fetch(src, rec.ID, rel)
+					if err != nil {
+						continue
+					}
+					man = step.Package.Manifest
+				}
+				if !satisfies(l, man) {
+					cannot = append(cannot, user.ID)
+				}
+			}
+		}
+		if len(cannot) == 0 {
+			return rel.Version, beyond, holders
+		}
+		if beyond == "" {
+			beyond, holders = rel.Version, slices.Compact(cannot)
+		}
+	}
+	return "", beyond, holders
 }
 
 // FileRequest opens package files the player dropped or chose (document 07, section 3A).
@@ -796,6 +856,9 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 				if it.explicit && !rec.Explicit {
 					break // it becomes something the player asked for
 				}
+				if slices.ContainsFunc(it.deps, func(l Lock) bool { return l.Library != "" && !locked(rec.Requires, l.Library, l.Lang) }) {
+					break // another program sharing the folder runs it differently
+				}
 				if _, _, err := m.stored(rec); err == nil {
 					return nil
 				}
@@ -893,21 +956,25 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 			}
 			for _, l := range other.Requires {
 				if recordKey(l.World, l.ID) == key && !satisfies(l, man) {
-					return fmt.Errorf("%s %s would break %s, which needs %s %s", man.ID, man.Version, other.ID, l.name(), l.Range)
+					return coded("conflict", "%s %s would break %s, which needs %s %s", man.ID, man.Version, other.ID, l.name(), l.Range)
 				}
 			}
 			together := other.World == it.change.World || other.World == "" || it.change.World == ""
 			if together && (slices.Contains(man.Conflicts, other.ID) || slices.Contains(other.Conflicts, man.ID)) {
-				return fmt.Errorf("%s conflicts with installed %s", man.ID, other.ID)
+				return coded("conflict", "%s conflicts with installed %s", man.ID, other.ID)
 			}
 		}
 		for _, o := range p.items {
 			if slices.Contains(man.Conflicts, o.change.ID) {
-				return fmt.Errorf("%s conflicts with %s", man.ID, o.change.ID)
+				return coded("conflict", "%s conflicts with %s", man.ID, o.change.ID)
 			}
 		}
 	}
 	return nil
+}
+
+func locked(locks []Lock, library, lang string) bool {
+	return slices.ContainsFunc(locks, func(l Lock) bool { return l.Library == library && l.Lang == lang })
 }
 
 func (l Lock) name() string {
@@ -1184,6 +1251,14 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				RunApproved: c.FullAccess && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
 				InstalledAt: now, UpdatedAt: now}
 			rec.Linked = it.linked
+			if old != nil && old.Manifest == rec.Manifest && rec.Entry != nil {
+				// Keep the libraries of languages another program sharing the folder runs.
+				for _, l := range old.Requires {
+					if l.Library != "" && l.Lang != rec.Entry.Lang && !locked(rec.Requires, l.Library, l.Lang) {
+						rec.Requires = append(rec.Requires, l)
+					}
+				}
+			}
 			// Whose data it uses.
 			n := newcomer{c.ID, it.origin, c.Signer, trust, it.Package}
 			takeOver := c.Takeover != nil && slices.Contains(a.TakeOver, c.ID)

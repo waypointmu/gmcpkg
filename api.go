@@ -308,7 +308,10 @@ func apiError(err error) *APIError {
 	e := &APIError{Code: "failed", Message: err.Error()}
 	var key *KeyChangedError
 	var used *InUseError
+	var specific *codeError
 	switch {
+	case errors.As(err, &specific):
+		e.Code = specific.code
 	case errors.As(err, &key):
 		e.Code, e.Details = "key_changed", map[string]string{"origin": key.Origin, "id": key.ID, "old": key.Old, "new": key.New}
 	case errors.As(err, &used):

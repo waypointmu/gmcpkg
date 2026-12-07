@@ -29,6 +29,9 @@ import (
 
 // Config is what a host is and allows.
 type Config struct {
+	// SideBySide keeps several versions of read-only content (rules.json
+	// side_by_side_kinds) when another is installed. A request may also ask for it.
+	SideBySide   bool
 	Dir          string   // the data folder
 	Roots        []Object // the root chain built into the host, oldest first; may be empty
 	Platform     string   // for example "waypointmu-engine"

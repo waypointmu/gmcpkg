@@ -718,3 +718,48 @@ func TestManagementAPI(t *testing.T) {
 		t.Fatal(state)
 	}
 }
+
+func TestReferencePacksSideBySide(t *testing.T) {
+	b := newBench(t)
+	b.cfg.Platform, b.cfg.Languages = "studio", nil
+	b.reopen()
+	pack := func(version string) []byte {
+		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/mudlet-api","kind":"reference","version":"`+version+`","title":"API"}`,
+			map[string]string{"reference.json": `{"format":1,"v":"` + version + `"}`}))
+	}
+	const id = "waypointmu/mudlet-api"
+	b.add("main", b.repo("", 1, nil, false, pack("1.0.0"), pack("2.0.0")), SourceConfig{})
+	versions := func() string {
+		var out []string
+		for _, r := range must(b.m.Versions("", id)) {
+			out = append(out, r.Version)
+		}
+		return strings.Join(out, " ")
+	}
+	b.install(Request{ID: id, Version: "1.0.0"}, Approval{})
+	b.install(Request{ID: id, SideBySide: true}, Approval{})
+	b.install(Request{ID: id, Version: "1.0.0", SideBySide: true}, Approval{}) // already there
+	if versions() != "2.0.0 1.0.0" {
+		t.Fatal(versions())
+	}
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		l := must(b.m.LoadVersion("", id, v))
+		if got := must(os.ReadFile(filepath.Join(l.Dir, "reference.json"))); !strings.Contains(string(got), v) {
+			t.Fatal(v, string(got))
+		}
+	}
+	if err := b.m.RemoveVersion("", id, "9.0.0", RemoveOptions{}); err == nil {
+		t.Fatal("removed a version that is not there")
+	}
+	if err := b.m.RemoveVersion("", id, "2.0.0", RemoveOptions{}); err != nil || versions() != "1.0.0" {
+		t.Fatal(err, versions())
+	}
+	// Without being asked, a new version replaces; code never sits side by side.
+	b.install(Request{ID: id, Version: "2.0.0"}, Approval{})
+	if versions() != "2.0.0" {
+		t.Fatal(versions())
+	}
+	if err := b.m.RemoveVersion("", id, "2.0.0", RemoveOptions{}); err != nil || b.ids() != "" {
+		t.Fatal(err, b.ids())
+	}
+}

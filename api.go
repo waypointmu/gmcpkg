@@ -191,6 +191,7 @@ type apiParams struct {
 	Unverified bool  `json:"unverified"`
 	NoActivate bool  `json:"no_activate"`
 	Pin        bool  `json:"pin"`
+	SideBySide bool  `json:"side_by_side"`
 }
 
 // Call runs one method and always returns a Response in JSON.
@@ -288,7 +289,12 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		}
 		return m.Active(p.World)
 	case "info":
+		if p.Version != "" {
+			return m.LoadVersion(p.World, p.ID, p.Version)
+		}
 		return m.Load(p.World, p.ID)
+	case "versions":
+		return m.Versions(p.World, p.ID)
 	case "search":
 		items, warnings, err := m.Search(ctx, p.Query)
 		return Found{items, warnings}, err
@@ -338,7 +344,7 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 
 	case "plan.install":
 		return planned(m.PrepareInstall(ctx, Request{ID: p.ID, Version: p.Version, Source: p.From, World: p.World,
-			NoActivate: p.NoActivate, Pin: p.Pin}))
+			NoActivate: p.NoActivate, Pin: p.Pin, SideBySide: p.SideBySide}))
 	case "plan.update":
 		return planned(m.PrepareUpdate(ctx, p.World, p.ID))
 	case "plan.files":
@@ -349,6 +355,9 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 		return a.apply(p.Plan, p.Approval)
 
 	case "remove":
+		if p.Version != "" {
+			return done(m.RemoveVersion(p.World, p.ID, p.Version, RemoveOptions{KeepData: p.KeepData}))
+		}
 		if a.Runner != nil {
 			_ = a.Runner.Stop(p.World, p.ID)
 		}

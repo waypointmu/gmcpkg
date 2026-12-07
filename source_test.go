@@ -1,6 +1,9 @@
 package gmcpkg
 
 import (
+	"archive/zip"
+	"bytes"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -84,4 +87,43 @@ func TestSpecSourceFixtures(t *testing.T) {
 	if e := CheckManifest(valid); len(e) != 0 {
 		t.Fatal(e)
 	}
+}
+
+func TestMudletFormats(t *testing.T) {
+	manifest := `{"format":1,"id":"a/healer","kind":"package","version":"1.2.0","title":"Healer \"x\"",
+		"publisher":{"name":"Me"},"description":"two\nlines",
+		"targets":[{"platform":"mudlet","versions":">=4.17"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`
+	dir := source(t, manifest, map[string]string{"main.lua": "return {}"})
+	_, _, err := ExportMudlet(dir, MudletOptions{})
+	refused(t, err, "no Mudlet XML")
+	name, b, err := ExportMudlet(dir, MudletOptions{Loader: true})
+	if err != nil || name != "healer" {
+		t.Fatal(name, err)
+	}
+	z := must(zip.NewReader(bytes.NewReader(b), int64(len(b))))
+	got := map[string]string{}
+	for _, f := range z.File {
+		r := must(f.Open())
+		got[f.Name] = string(must(io.ReadAll(r)))
+	}
+	if !strings.Contains(got["config.lua"], `title = "Healer \"x\""`) || !strings.Contains(got["config.lua"], `description = "two\010lines"`) ||
+		!strings.Contains(got["healer.xml"], "<MudletPackage") || got["main.lua"] == "" || got["manifest.json"] != "" {
+		t.Fatal(got)
+	}
+	_, _, err = ExportMudlet(source(t, strings.Replace(manifest, `"platform":"mudlet"`, `"platform":"qmud"`, 1),
+		map[string]string{"main.lua": "x"}), MudletOptions{Loader: true})
+	refused(t, err, "does not target mudlet")
+
+	s := newSolo(t)
+	man := Manifest{ID: "waypointmu/healer", Version: "1.2.0", Title: "Healer"}
+	packed := must(WrapMpackage(b, "My Healer (1).mpackage", man, &s.everyday, s.cert, t0))
+	p := must(Open(packed))
+	if p.Manifest.Kind != "mpackage" || len(p.Files) != 1 || p.Files["My-Healer-1.mpackage"] == nil {
+		t.Fatalf("%+v", p.Manifest)
+	}
+	if got := must(s.client(t0).Verify(p, nil)); got != Sole {
+		t.Fatal(got)
+	}
+	_, err = WrapMpackage([]byte("junk"), "x.mpackage", man, nil, nil, t0)
+	refused(t, err, "not a .mpackage")
 }

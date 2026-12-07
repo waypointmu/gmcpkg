@@ -277,6 +277,11 @@ func PackFolder(dir string, signer Key, cert Object, now time.Time, records map[
 	if err != nil {
 		return nil, err
 	}
+	return sign(mb, t.payload, signer, cert, now, records)
+}
+
+// sign adds the author record and writes the archive.
+func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, now time.Time, records map[string]Object) ([]byte, error) {
 	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
 		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
 	if cert != nil {
@@ -292,5 +297,5 @@ func PackFolder(dir string, signer Key, cert Object, now time.Time, records map[
 		}
 		all[name] = r
 	}
-	return writeArchive(mb, t.payload, all)
+	return writeArchive(mb, payload, all)
 }

@@ -56,11 +56,13 @@ type Installed struct {
 	AutoStart  *bool                      `json:"auto_start,omitempty"` // the player's choice; wins
 	Options    map[string]json.RawMessage `json:"options,omitempty"`    // the host's own
 
-	Yanked      string     `json:"yanked,omitempty"`
-	Failed      []string   `json:"failed,omitempty"` // releases that were rolled back
-	Previous    *Installed `json:"previous,omitempty"`
-	InstalledAt string     `json:"installed_at"`
-	UpdatedAt   string     `json:"updated_at"`
+	Yanked   string     `json:"yanked,omitempty"`
+	Failed   []string   `json:"failed,omitempty"` // releases that were rolled back
+	Previous *Installed `json:"previous,omitempty"`
+	// Kept are other versions installed side by side (read-only content only).
+	Kept        []Installed `json:"kept,omitempty"`
+	InstalledAt string      `json:"installed_at"`
+	UpdatedAt   string      `json:"updated_at"`
 }
 
 // Activation is the player's choice for one world.
@@ -160,6 +162,9 @@ func (m *Manager) collect() error {
 		used := map[string]bool{}
 		for _, r := range d.Installed {
 			used[r.Dir] = true
+			for _, k := range r.Kept {
+				used[k.Dir] = true
+			}
 			if r.Previous != nil {
 				used[r.Previous.Dir] = true
 			}
@@ -445,6 +450,102 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 	}
 	out.Manifest, out.Dir = pkg.Manifest, dir
 	return out, nil
+}
+
+// Versions returns every installed version of an id a world sees, newest first.
+func (m *Manager) Versions(world, id string) ([]Installed, error) {
+	r, err := m.Get(world, id)
+	if err != nil {
+		return nil, err
+	}
+	all := append(slices.Clone(r.Kept), r)
+	all[len(all)-1].Kept = nil
+	slices.SortStableFunc(all, func(a, b Installed) int {
+		if newer(a.Version, b.Version) {
+			return -1
+		}
+		if newer(b.Version, a.Version) {
+			return 1
+		}
+		return 0
+	})
+	return all, nil
+}
+
+// LoadVersion is Load for one particular installed version.
+func (m *Manager) LoadVersion(world, id, version string) (Loaded, error) {
+	cur, err := m.Get(world, id)
+	if err != nil {
+		return Loaded{}, err
+	}
+	if cur.Version == version {
+		return m.Load(world, id)
+	}
+	for _, r := range cur.Kept {
+		if r.Version != version {
+			continue
+		}
+		// Kept versions are content: their files are checked, and nothing of theirs runs.
+		pkg, dir, err := m.stored(&r)
+		if err != nil {
+			return Loaded{}, err
+		}
+		return Loaded{Record: r, Manifest: pkg.Manifest, Dir: dir, Why: "content only"}, nil
+	}
+	return Loaded{}, fmt.Errorf("%s %s is not installed", id, version)
+}
+
+// RemoveVersion removes one version. Removing the only one removes the package.
+func (m *Manager) RemoveVersion(world, id, version string, o RemoveOptions) error {
+	d, err := m.load()
+	if err != nil {
+		return err
+	}
+	r := d.Installed[recordKey(world, id)]
+	switch {
+	case r == nil:
+		return fmt.Errorf("%s is not installed there", id)
+	case r.Version == version && len(r.Kept) == 0:
+		_, err := m.Uninstall(world, id, o)
+		return err
+	}
+	err = m.update(func(d *disk) error {
+		key := recordKey(world, id)
+		r := d.Installed[key]
+		if r == nil || r.Version == version && len(r.Kept) == 0 {
+			return ErrStale
+		}
+		if r.Version != version {
+			n := len(r.Kept)
+			r.Kept = withoutVersion(r.Kept, version)
+			if len(r.Kept) == n {
+				return fmt.Errorf("%s %s is not installed", id, version)
+			}
+			return nil
+		}
+		best := 0
+		for i := range r.Kept {
+			if newer(r.Kept[i].Version, r.Kept[best].Version) {
+				best = i
+			}
+		}
+		next := r.Kept[best]
+		for _, user := range d.dependents(key) {
+			for _, l := range user.Requires {
+				if recordKey(l.World, l.ID) == key && !satisfies(l, Manifest{Version: next.Version}) {
+					return &InUseError{id, []string{user.ID}}
+				}
+			}
+		}
+		next.Kept = withoutVersion(r.Kept, next.Version)
+		next.Explicit, next.Default, next.Disabled, next.Pinned = r.Explicit, r.Default, r.Disabled, r.Pinned
+		d.Installed[key] = &next
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return m.collect()
 }
 
 // change applies fn to the record a world sees.

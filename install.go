@@ -46,6 +46,7 @@ type Change struct {
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
 	Dependency bool   `json:"dependency,omitempty"`
+	Alongside  bool   `json:"alongside,omitempty"` // the installed version stays
 
 	Trust     Path   `json:"trust,omitempty"` // why its code may run, or "data only"
 	Signer    string `json:"signer,omitempty"`
@@ -111,6 +112,7 @@ type Pending struct {
 	before     map[string]string // record key -> manifest hash seen when planning
 	noActivate bool
 	pin        bool
+	side       bool
 }
 
 // Request says what to install from the sources.
@@ -121,6 +123,7 @@ type Request struct {
 	World      string `json:"world,omitempty"`   // "" installs into the shared library
 	NoActivate bool   `json:"no_activate,omitempty"`
 	Pin        bool   `json:"pin,omitempty"`
+	SideBySide bool   `json:"side_by_side,omitempty"` // keep the installed version too
 }
 
 func recordKey(world, id string) string { return world + "\x00" + id }
@@ -195,7 +198,7 @@ func (m *Manager) PrepareInstall(ctx context.Context, req Request) (*Pending, er
 		return nil, errors.Join(err, asError(s.warnings))
 	}
 	p := m.pending(s)
-	p.noActivate, p.pin = req.NoActivate, req.Pin
+	p.noActivate, p.pin, p.side = req.NoActivate, req.Pin, req.SideBySide
 	for _, pl := range r.out {
 		it := &item{planned: pl, origin: pl.src.pin, listed: pl.src.certified, explicit: pl.Package.Manifest.ID == req.ID}
 		if err := m.describe(s.d, p, r, it); err != nil {
@@ -687,6 +690,12 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		default:
 			c.Action = ActionReinstall
 		}
+		if (m.cfg.SideBySide || p.side) && slices.Contains(rules.SideBySide, man.Kind) && rec.Version != man.Version {
+			c.Alongside = true
+			if slices.ContainsFunc(rec.Kept, func(k Installed) bool { return k.Manifest == it.Package.SHA }) {
+				return nil
+			}
+		}
 		if rec.Source != "" && rec.Source != it.Source {
 			p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%s moves away from source %s", man.ID, rec.Source))
 		}
@@ -741,6 +750,9 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 	for _, it := range p.items {
 		man := it.Package.Manifest
 		key := recordKey(it.change.World, man.ID)
+		if it.change.Alongside {
+			continue // nothing already installed moves away
+		}
 		if rec := d.Installed[key]; rec != nil && rec.Pinned && rec.Manifest != it.Package.SHA && man.ID != asked {
 			return fmt.Errorf("%s is pinned at %s", man.ID, rec.Version)
 		}
@@ -922,6 +934,10 @@ func (m *Manager) intact(dir string, pkg *Package) error {
 	return err
 }
 
+func withoutVersion(list []Installed, version string) []Installed {
+	return slices.DeleteFunc(slices.Clone(list), func(k Installed) bool { return k.Version == version })
+}
+
 // Commit puts the plan in place as the player approved it: all of it, or nothing. Run the
 // "install" or "upgrade" event afterwards, and call Revert if it fails.
 func (p *Pending) Commit(a Approval) ([]Installed, error) {
@@ -986,7 +1002,20 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				Autorun:     man.Autorun == nil || *man.Autorun,
 				RunApproved: slices.Contains(a.Run, c.ID) || slices.Contains(a.TrustFile, c.ID), InstalledAt: now, UpdatedAt: now}
 			rec.Linked = it.linked
-			if old != nil {
+			if old != nil && c.Alongside {
+				if !newer(man.Version, old.Version) {
+					// The newer one stays current; this joins it.
+					old.Kept = append(withoutVersion(old.Kept, man.Version), *rec)
+					old.Explicit = true
+					continue
+				}
+				prior := *old
+				prior.Kept, prior.Previous = nil, nil
+				rec.Kept = append(withoutVersion(old.Kept, man.Version), prior)
+				rec.Default, rec.Order, rec.Worlds, rec.Pinned, rec.Options = old.Default, old.Order, old.Worlds, old.Pinned, old.Options
+				rec.Explicit, rec.InstalledAt = old.Explicit || it.explicit, old.InstalledAt
+			} else if old != nil {
+				rec.Kept = withoutVersion(old.Kept, man.Version)
 				// The player's choices outlive the version.
 				rec.Disabled, rec.DisabledBy, rec.Default, rec.Order, rec.Worlds = old.Disabled, old.DisabledBy, old.Default, old.Order, old.Worlds
 				rec.Pinned, rec.Options, rec.Failed, rec.InstalledAt = old.Pinned || rec.Pinned, old.Options, old.Failed, old.InstalledAt

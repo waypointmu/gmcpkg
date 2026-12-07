@@ -58,6 +58,7 @@ var rules = func() (r struct {
 	} `json:"limits"`
 	KnownLanguages []string            `json:"known_languages"`
 	ClientOnly     []string            `json:"client_only_languages"`
+	SideBySide     []string            `json:"side_by_side_kinds"`
 	SettingTypes   []string            `json:"setting_types"`
 	Members        []string            `json:"manifest_members"`
 	Kinds          map[string]kindRule `json:"kinds"`
@@ -70,10 +71,11 @@ var rules = func() (r struct {
 }()
 
 var (
-	nameRe   = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	langRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,31}$`)
-	idRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
-	semverRe = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
+	regexpUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	nameRe       = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	langRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9+._-]{0,31}$`)
+	idRe         = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
+	semverRe     = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`)
 )
 
 var platformRe = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,31})/[^\s]+$`)

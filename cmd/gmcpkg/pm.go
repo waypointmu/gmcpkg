@@ -20,12 +20,13 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+-contained, -features, -permissions, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
   gmcpkg search [TEXT]            gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
   gmcpkg link FOLDER              [-copy]                  (developer mode)
   gmcpkg update [ID]              gmcpkg updates           gmcpkg rollback ID     gmcpkg repair ID
-  gmcpkg remove ID                [-keep-data]
+  gmcpkg remove ID                [-keep-data] [-version V]
+  gmcpkg versions ID              (help, reference and guide may be kept side by side: install -side-by-side)
   gmcpkg enable|disable|pin|unpin ID
   gmcpkg activate|deactivate ID -in WORLD [-order N]
   gmcpkg autorun ID on|off|default
@@ -40,11 +41,13 @@ Nothing that adds trust happens without -yes. Running code outside a sandbox als
 permissions -grant NAME,NAME or -grant all, and trusting an opened file's author -trust-file.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"search", "list", "info", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
 type options struct {
+	sideBySide                                                                                         bool
+	features, permissions                                                                              string
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
@@ -62,6 +65,8 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.lang, "lang", "lua,js", "")
 	f.StringVar(&o.contained, "contained", "", "")
 	f.StringVar(&o.world, "world", "", "")
+	f.StringVar(&o.features, "features", "", "")
+	f.StringVar(&o.permissions, "permissions", "", "")
 	f.StringVar(&o.in, "in", "", "")
 	f.StringVar(&o.rng, "version", "", "")
 	f.StringVar(&o.source, "source", "", "")
@@ -69,6 +74,7 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.where, "where", "", "")
 	f.StringVar(&o.fingerprint, "fingerprint", "", "")
 	f.BoolVar(&o.json, "json", false, "")
+	f.BoolVar(&o.sideBySide, "side-by-side", false, "")
 	f.BoolVar(&o.yes, "yes", false, "")
 	f.BoolVar(&o.run, "run", false, "")
 	f.BoolVar(&o.trustFile, "trust-file", false, "")
@@ -266,7 +272,11 @@ func manage(cmd string, args []string, out io.Writer) error {
 	if o.data == "" {
 		return errors.New("-data or $GMCPKG_DATA names the data folder")
 	}
-	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained)}
+	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
+		Features: list(o.features), Permissions: map[string]bool{}}
+	for _, p := range list(o.permissions) {
+		cfg.Permissions[p] = false
+	}
 	for _, p := range list(o.roots) {
 		r, err := readObject(p)
 		if err != nil {
@@ -308,11 +318,11 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return c.do(cmd, params{})
 	case "grants":
 		return c.do("grants.list", params{})
-	case "info", "enable", "disable", "repair":
+	case "info", "versions", "enable", "disable", "repair":
 		if err := need(1); err != nil {
 			return err
 		}
-		return c.do(cmd, at(nil))
+		return c.do(cmd, at(params{"version": o.rng}))
 	case "install":
 		if err := need(1); err != nil {
 			return err
@@ -331,7 +341,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 			}
 			return c.approve("plan.files", params{"paths": paths, "world": o.world, "unverified": o.unverified, "no_activate": o.noActivate})
 		}
-		return c.approve("plan.install", at(params{"version": o.rng, "source": o.source, "no_activate": o.noActivate}))
+		return c.approve("plan.install", at(params{"version": o.rng, "source": o.source, "no_activate": o.noActivate, "side_by_side": o.sideBySide}))
 	case "link":
 		if err := need(1); err != nil {
 			return err
@@ -362,7 +372,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 		if err := need(1); err != nil {
 			return err
 		}
-		return c.do("remove", at(params{"keep_data": o.keepData}))
+		return c.do("remove", at(params{"keep_data": o.keepData, "version": o.rng}))
 	case "pin", "unpin":
 		if err := need(1); err != nil {
 			return err

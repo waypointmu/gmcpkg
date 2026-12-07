@@ -159,6 +159,12 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 			return r.lockOf(p, n, "", ""), nil
 		}
 	}
+	for _, s := range r.sourced(id) {
+		if len(s.releases[id]) > 0 {
+			return Lock{}, fmt.Errorf("%w: %s %s: source %s has it, but no release fits this host, that range and what has not failed before",
+				errMissing, id, n.Version, s.Name)
+		}
+	}
 	return Lock{}, fmt.Errorf("%w: %s %s", errMissing, id, n.Version)
 }
 

@@ -119,6 +119,7 @@ type item struct {
 	listed   bool
 	newKey   string // an opened file's trusted key moves to this one by rotation
 	linked   string // a developer folder run in place
+	local    bool   // the player's own file or folder on this machine
 	filePin  string // pinned when committed, not when only looked at
 }
 
@@ -273,7 +274,10 @@ func (m *Manager) prepareInstall(ctx context.Context, req Request, update bool) 
 			return nil, err
 		}
 	}
-	return p, m.checkSet(s.d, p, req.ID)
+	if err := m.checkSet(s.d, p, req.ID); err != nil {
+		return p, err
+	}
+	return p, m.warnLinks(s.d, p)
 }
 
 func asError(warnings []string) error {
@@ -557,6 +561,7 @@ func (m *Manager) openFile(ctx context.Context, s *session, path string, req Fil
 	}
 	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b}}, origin: "file", explicit: true}
 	it.change.File = path
+	it.local = !strings.Contains(path, "://")
 	id := pkg.Manifest.ID
 	if req.Unverified {
 		it.Path, it.origin = Developer, "unverified:file"
@@ -622,6 +627,7 @@ func (m *Manager) PrepareFolder(ctx context.Context, dir, world string, link boo
 	}
 	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: Developer}}, origin: "unverified:folder", explicit: true}
 	it.change.File = dir
+	it.local = true
 	if link {
 		it.linked = dir
 	}
@@ -758,6 +764,7 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 func (m *Manager) planGiven(s *session, world, game string, items []*item, refused []Change, noActivate bool) (*Pending, error) {
 	r := m.resolverFor(s, world)
 	r.game = game
+	r.own = s.d.Developer && !slices.ContainsFunc(items, func(it *item) bool { return !it.local })
 	byPackage := map[*planned]*item{}
 	for _, it := range items {
 		r.offered = append(r.offered, it.planned)
@@ -813,7 +820,7 @@ func (m *Manager) planGiven(s *session, world, game string, items []*item, refus
 	if err := m.checkSet(s.d, p, ""); err != nil {
 		return nil, err
 	}
-	return p, nil
+	return p, m.warnLinks(s.d, p)
 }
 
 // contained reports whether the host runs this package's code in a sandbox.
@@ -923,7 +930,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		switch {
 		case rec.Manifest == it.Package.SHA:
 			c.Action = ActionReinstall
-			if rec.Path == it.Path && rec.Archive == Hash(it.Archive) && rec.Linked == it.linked {
+			if rec.Path == it.Path && rec.Archive == Hash(it.Archive) && rec.Linked == it.linked && (rec.Local || !it.local) {
 				if it.explicit && !rec.Explicit {
 					break // it becomes something the player asked for
 				}
@@ -1370,7 +1377,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				Autorun:     man.Autorun == nil || *man.Autorun,
 				RunApproved: c.FullAccess && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
 				InstalledAt: now, UpdatedAt: now}
-			rec.Linked = it.linked
+			rec.Linked, rec.Local = it.linked, it.local
 			if old != nil && old.Manifest == rec.Manifest && rec.Entry != nil {
 				// Keep the libraries of languages another program sharing the folder runs.
 				for _, l := range old.Requires {

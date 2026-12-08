@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/waypointmu/gmcpkg"
@@ -22,8 +23,8 @@ const usage = `usage:
   gmcpkg renew-root -key ROOTKEY -root root-1.json[,root-2.json...] [-revocations-url URL]
                     [-min-cert-version N] -out root-2.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
-  gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
-  gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] [-art-pack DIR,...] SRC     check a source folder, list what ships
+  gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json] [-with BASE.mudcpk,...]
+  gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] [-art-pack DIR,...] [-with BASE.mudcpk,...] [-key KEY] SRC     check a source folder, list what ships
   gmcpkg build   -dir SRC -out NAME.mudcpk                                  unsigned, for developer mode
   gmcpkg --version
   gmcpkg open    -out DIR [-root R] FILE.mudcpk|FILE.wpkz        write it out as a source folder (installs nothing)
@@ -128,6 +129,7 @@ func run(args []string) error {
 		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
 		artPacks = f.String("art-pack", "", "art library folders to check names against, comma separated")
+		with     = f.String("with", "", "releases of dependencies in the same namespace, to check they link, comma separated")
 		keepXML  = f.Bool("keep-xml", false, "ship a GMCP+ package's XML beside the compiled files")
 		asJSON   = f.Bool("json", false, "machine-readable output")
 		pkgVer   = f.String("pkg-version", "", "package version")
@@ -156,7 +158,38 @@ func run(args []string) error {
 	if *out == "" && cmd != "verify" && cmd != "check" {
 		return errors.New("-out is required")
 	}
-	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore, KeepXML: *keepXML, ArtPacks: list(*artPacks)}
+	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore, KeepXML: *keepXML, ArtPacks: list(*artPacks), LinkWith: list(*with)}
+	// signing describes who signs, for the link check; the public key needs no passphrase.
+	signing := func() (*gmcpkg.Signing, error) {
+		if *keyPath == "" {
+			return nil, nil
+		}
+		info, err := gmcpkg.InspectKeyFile(*keyPath)
+		if err != nil {
+			return nil, err
+		}
+		s := &gmcpkg.Signing{Public: info.Public, Now: now}
+		if *certPath != "" {
+			if s.Cert, err = readObject(*certPath); err != nil {
+				return nil, err
+			}
+		}
+		if *rotation != "" {
+			if s.Rotation, err = readObject(*rotation); err != nil {
+				return nil, err
+			}
+		}
+		if *rootPath != "" {
+			built, err := roots()
+			if err != nil {
+				return nil, err
+			}
+			if s.Chain, err = gmcpkg.VerifyChain(built[0], built[1:]...); err != nil {
+				return nil, err
+			}
+		}
+		return s, nil
+	}
 
 	switch cmd {
 	case "keygen":
@@ -265,6 +298,18 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if opts.Signing, err = signing(); err != nil {
+			return err
+		}
+		report, err := gmcpkg.CheckSource(*dir, opts)
+		if err != nil {
+			return err
+		}
+		for _, w := range report.Warnings {
+			if strings.HasPrefix(w.Code, "link_") {
+				fmt.Fprintln(os.Stderr, "warning:", w.File, w.Code, w.Message)
+			}
+		}
 		return os.WriteFile(*out, b, 0o644)
 	case "build":
 		b, err := gmcpkg.Build(*dir, opts)
@@ -275,6 +320,10 @@ func run(args []string) error {
 	case "check":
 		if f.NArg() == 1 {
 			*dir = f.Arg(0)
+		}
+		var err error
+		if opts.Signing, err = signing(); err != nil {
+			return err
 		}
 		r, err := gmcpkg.CheckSource(*dir, opts)
 		if err != nil {

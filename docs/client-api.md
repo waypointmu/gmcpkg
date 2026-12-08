@@ -284,3 +284,51 @@ which applies the name checks, and `String()`; `ParseArtRef`, `SplitArtPath`, `V
 filters already applied.
 
 Publisher checks: `BuildOptions.ArtPacks` (`gmcpkg check -art-pack DIR,...`), `gmcpplus.CompileWith`, `CheckWith`.
+
+## Linked packages (gmcpkg part III 7.8, GMCP+ SPEC.3 3.2.25)
+
+For the engine. The manager says whether two packages are linked; the host does the sharing.
+
+| Name | What it is |
+|---|---|
+| `Manager.Links(world, id)` | `[]Link`, one for each package `id` requires by id, checked now. It answers even when `Load` fails for a missing or damaged dependency. |
+| `Loaded.Links` | The same, filled by every `Manager.Load` (and so in `info`). |
+| `Link` | `Dependent`, `ID`, `Version`, `World` (where the dependency is installed), `Optional`, `Linked`, `Reason`, `Warning`. |
+
+Share only where `Linked` is true, and only one way: the dependent uses the dependency (and `UI`, as 3.2.25 says). Ask
+again on every load and after anything changes: installs, updates, removal, switching on or off, developer mode,
+revocations. Whether the dependency's code may run is a separate answer, `Load(world, link.ID).RunsCode`.
+
+`Reason` is empty when linked, else one of these stable codes:
+
+| `LinkReason` | Code | Meaning |
+|---|---|---|
+| `LinkOtherNamespace` | `other_namespace` | Never linked |
+| `LinkMissing` | `missing` | Not installed where this world sees it |
+| `LinkInactive` | `inactive` | One of the two is disabled or switched off in the world |
+| `LinkVersion` | `version` | The installed release is outside the required range |
+| `LinkBroken` | `broken` | The dependency's files do not verify |
+| `LinkUnsigned` | `unsigned` | One has no author signature, or was installed unverified |
+| `LinkBadSignature` | `bad_signature` | A signature or certificate is wrong, revoked or no longer valid |
+| `LinkNotCertified` | `not_certified` | A certified or reserved namespace, and one is not certified for it |
+| `LinkOtherPublisher` | `other_publisher` | Different keys with no hand-over between them |
+
+**Telling the player.** `Link.Warning` is set when two packages of one namespace are not linked (not for an art library,
+which is drawn from either way). Show it as plain text. Install plans carry the same sentence in `warnings` when the
+publishers do not match.
+
+**The rules applied.** The same author key, or a rotation record from one key to the other, carried by the release
+signed with the **new** key. One step only. In a certified or reserved namespace, both signed under a certificate path
+the chain allows for them, whatever the keys. In developer mode, two unsigned (or unverified) packages the player
+opened from files or folders on this machine (`Installed.Local`) also link; never one that came from a game, a
+repository or a web address, and never an unsigned one with a signed one. Hosts must therefore call `plan.files` and
+`plan.folder` only with paths the player chose, not with files a game or script wrote.
+
+**Never shared.** Permissions, grants, settings, secrets, storage and files stay with their own package id: `Allowed`,
+`SettingFor`, `Storage` and `Overlay` do not follow a link, and a host must not either. Do not let a package publish the
+value of a secret setting.
+
+**Publisher check.** `BuildOptions.LinkWith` (the packed releases of same-namespace dependencies) and
+`BuildOptions.Signing` (`Signing{Public, Cert, Rotation, Chain, Now}`) make `CheckSource` warn with `link_unchecked`,
+`link_version` or `link_<reason>`. On the command line: `gmcpkg check -with basic.mudcpk -key my.key`, and the same
+`-with` on `pack`, with `-root` to check certificates.

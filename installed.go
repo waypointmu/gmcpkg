@@ -26,8 +26,10 @@ type Installed struct {
 	Archive  string `json:"archive_sha256"`
 	Dir      string `json:"dir"` // under the data folder
 	// Space keeps this record's data apart from another owner's of the same id ("" or "~x").
-	Space       string `json:"space,omitempty"`
-	Linked      string `json:"linked,omitempty"`
+	Space  string `json:"space,omitempty"`
+	Linked string `json:"linked,omitempty"`
+	// Local says the player opened it from a file or folder on this machine.
+	Local       bool   `json:"local,omitempty"`
 	Kind        string `json:"kind"`
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
@@ -332,6 +334,8 @@ type Loaded struct {
 	Why       string    `json:"why_not,omitempty"` // why code does not run
 	FromGame  bool      `json:"from_game"`
 	Libraries []Library `json:"libraries,omitempty"`
+	// Links are what it requires by id, and whether each is linked now (see Manager.Links).
+	Links []Link `json:"links,omitempty"`
 }
 
 // stored reads and verifies a record's release as it is on disk.
@@ -514,6 +518,9 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 		return Loaded{}, err
 	}
 	out.Manifest, out.Dir = pkg.Manifest, dir
+	if out.Links, err = m.links(d, world, rec, pkg); err != nil {
+		return Loaded{}, err
+	}
 	m.chooseEntry(&out, deny)
 	out.Record.Core = out.Record.World == "" && m.isCore(out.Record.ID)
 	m.coreModules(world, &out)

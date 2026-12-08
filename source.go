@@ -41,6 +41,11 @@ type BuildOptions struct {
 	// ArtPacks are folders of art libraries, to check the names a package or a skin takes
 	// from them.
 	ArtPacks []string
+	// LinkWith are packed releases (or source folders) of dependencies in the package's own
+	// namespace, and Signing is who the package will be signed by: together they check that
+	// the pairs would link.
+	LinkWith []string
+	Signing  *Signing
 }
 
 type ignoreRule struct {
@@ -228,6 +233,9 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 	if err := t.checkArt(m, packs); err != nil {
 		return nil, err
 	}
+	if err := t.checkLinks(m, o); err != nil {
+		return nil, err
+	}
 	return t, addDocsIndex(man, t.payload)
 }
 
@@ -311,7 +319,7 @@ type SourceReport struct {
 	Errors   FieldErrors `json:"errors,omitempty"`
 	Files    []File      `json:"files"`              // what would ship
 	Excluded []string    `json:"excluded,omitempty"` // what is left out
-	// Warnings are the GMCP+ checks that do not stop packing.
+	// Warnings are the GMCP+ and link checks that do not stop packing.
 	Warnings []gmcpplus.Issue `json:"warnings,omitempty"`
 }
 

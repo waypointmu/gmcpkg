@@ -48,6 +48,7 @@ type resolver struct {
 	caps      map[string]string // nil: capabilities are not checked
 	abi       map[string]int
 	game      string          // the requiring game's origin
+	own       bool            // developer mode, and only the player's own files and folders
 	refresh   map[string]bool // ids to take from the sources even if installed
 	skip      map[string]bool // manifest hashes not to choose (they failed before)
 	only      map[string]*Source
@@ -68,8 +69,12 @@ func (r *resolver) lockOf(p *planned, n Need, lib, lang string) Lock {
 }
 
 // usable says whether an installed package may serve this requirer: a game's library serves
-// only that game's packages (part III, section 4.2).
+// only that game's packages (part III, section 4.2). The player's own unverified work serves
+// more of the same, so that a folder can require a folder.
 func (r *resolver) usable(h have) bool {
+	if r.own && h.rec.Local && strings.HasPrefix(h.origin, "unverified:") {
+		return true
+	}
 	return !strings.HasPrefix(h.origin, "game:") && !strings.HasPrefix(h.origin, "unverified:") || h.origin == r.game
 }
 

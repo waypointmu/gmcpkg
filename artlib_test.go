@@ -1,8 +1,11 @@
 package gmcpkg
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/waypointmu/gmcpkg/gmcpplus"
 )
 
 const packID = "waypointmu/ship-art"
@@ -103,4 +106,89 @@ func TestOptionalConflictDoesNotRefuse(t *testing.T) {
 		t.Error("an update left an optional user without its pictures")
 	}
 	want(t, must(b.m.Get("", packID)).Version, "1.2.0")
+}
+
+func TestHostFindsPackArtAndSkinsReplaceIt(t *testing.T) {
+	b := newBench(t)
+	b.cfg.Accepts = []string{"*"}
+	b.reopen()
+	pack := b.pack(t, artPack(t, packID, "1.0.0", map[string]string{"scout.mudart": drawingJSON, "hauler.mudart": drawingJSON,
+		"unknown.mudart": drawingJSON, "station.mudart": drawingJSON, "pics/a.png": "p"}))
+	skin := func(id, name string) []byte {
+		return b.pack(t, source(t, `{"format":1,"id":"`+id+`","kind":"skin","version":"1.0.0","title":"Skin"}`,
+			map[string]string{"art-packs/" + packID + "/" + name: drawingJSON, "art-packs/" + packID + "/station.mudart": drawingJSON}))
+	}
+	app := b.release(pkgSpec{id: appID, version: "1.0.0",
+		extra: `,"profiles":{"gmcp-plus":{"file":"gmcp.xml"}},"requires":[{"id":"` + packID + `","version":"^1.0","optional":true}]`,
+		files: map[string]string{"gmcp.xml": `<gmcp><art-pack alias="ships" id="` + packID + `"/></gmcp>`, "art/own.mudart": drawingJSON}})
+	dir := b.repo("", 1, nil, false, app, skin("waypointmu/red", "scout.mudart"), skin("waypointmu/blue", "hauler.mudart"))
+	b.add("main", dir, SourceConfig{})
+	b.install(Request{ID: appID}, Approval{})
+	for _, id := range []string{"waypointmu/red", "waypointmu/blue"} {
+		b.install(Request{ID: id}, Approval{})
+	}
+
+	// Without the pack: unavailable, and the file of the package still works.
+	a := must(b.m.Art("", appID))
+	if len(a.Unavailable) != 1 || a.Unavailable[0] != packID || len(a.Aliases) != 1 {
+		t.Fatal("aliases:", a.Aliases, a.Unavailable)
+	}
+	scout := must(gmcpplus.ParseArtRef("@ships/scout.mudart", false))
+	own := gmcpplus.ArtRef{File: "art/own.mudart"}
+	f, ok, reports := a.Draw(&scout, &own, nil, nil, nil)
+	if !ok || f.Package != appID || len(reports) != 1 || reports[0] != (ArtReport{gmcpplus.ArtMissing, "@ships/scout.mudart"}) {
+		t.Fatal(f, ok, reports)
+	}
+
+	// The pack arrives later and is found.
+	b.repo(dir, 2, nil, false, app, pack, skin("waypointmu/red", "scout.mudart"), skin("waypointmu/blue", "hauler.mudart"))
+	b.install(Request{ID: packID}, Approval{})
+	a = must(b.m.Art("", appID))
+	red, blue := must(b.m.ArtSkin("", "waypointmu/red")), must(b.m.ArtSkin("", "waypointmu/blue"))
+	from := func(name string, look, place *ArtSkin) string {
+		t.Helper()
+		f, err := a.Find("@ships/"+name+".mudart", look, place)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := must(f.Read()); string(got) != drawingJSON {
+			t.Fatal("read", string(got))
+		}
+		if _, err := os.Stat(f.File()); err != nil {
+			t.Fatal(err)
+		}
+		return f.Package
+	}
+	want(t, from("scout", nil, nil), packID)
+	want(t, from("scout", nil, red), "waypointmu/red")
+	want(t, from("scout", blue, red), "waypointmu/red") // the look lacks it: the place theme
+	want(t, from("hauler", blue, red), "waypointmu/blue")
+	want(t, from("station", blue, red), "waypointmu/blue") // both have it: the player's look
+	want(t, from("unknown", blue, red), packID)
+
+	f = must(a.Find("@ships/scout.mudart", nil, nil))
+	if _, err := f.Beside("pics/a.png"); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"../mudpackage.json", "/etc/passwd", "pics/../../x", "PICS/a.png"} {
+		if _, err := f.Beside(bad); err == nil {
+			t.Error("beside", bad)
+		}
+	}
+	for _, bad := range []string{"@ships/../mudpackage.json", "@ships/../../x.mudart", "@ships/..%2f.mudart", "@ships//etc/x.mudart",
+		"@ships/Scout.mudart", "@ships/SCOUT.mudart", "@sneak/scout.mudart", "@nobody/scout.mudart", "../" + appID + "/art/own.mudart",
+		"/etc/passwd", "art/../art/own.mudart", "@ships/art-packs/x.mudart", ""} {
+		if f, err := a.Find(bad, blue, red); err == nil {
+			t.Errorf("%q found %s", bad, f.File())
+		}
+	}
+	chosen := must(gmcpplus.ParseArtRef("@ships/{@Char.Status:v}.mudart", false))
+	fallback := must(gmcpplus.ParseArtRef("@ships/unknown.mudart", false))
+	f, ok, reports = a.Draw(&chosen, &fallback, func(gmcpplus.Value) (string, bool) { return "../secret", true }, nil, nil)
+	if !ok || f.Path != "unknown.mudart" || len(reports) != 1 || reports[0] != (ArtReport{gmcpplus.ArtNameRefused, "@ships/{@Char.Status:v}.mudart"}) {
+		t.Fatal(f, ok, reports)
+	}
+	if _, err := b.m.ArtSkin("", appID); err == nil {
+		t.Error("a package is not a skin")
+	}
 }

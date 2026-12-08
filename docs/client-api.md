@@ -259,3 +259,28 @@ These are not methods, because a script must not supply them:
 6. Per-package leftovers are in `Options`: `auto_add`, `needs`, and `world:<name>` (`priority`, `module_sync`,
    `adopted_from`, `needs`). Declined game offers are in `HostData("waypointmu/offers/<world>")`; switches for the
    engine's own libraries in `HostData("waypointmu/activations")`.
+
+## Shared art (GMCP+ SPEC.3 3.2.24)
+
+For the program that draws. Scripts get none of this.
+
+| Name | What it is |
+|---|---|
+| `Manager.Art(world, id)` | `*Art` for a package or skin: `Aliases` (alias to pack id), `Unavailable` (report each as `missing_dependency`). |
+| `Manager.ArtSkin(world, id)` | `*ArtSkin`, a skin's replacements under `art-packs/<pack id>/` (`SkinArtFolder`). |
+| `Art.Draw(art, fallback, value, look, place)` | The drawing a compiled reference names now, else its fallback; whether there is one; `[]ArtReport` to report once per subject. |
+| `Art.Find(ref, look, place)` | One name: `@alias/path.mudart` or a file of the package. `ErrArtMissing` or `gmcpplus.ErrArtName`. |
+| `ArtFile` | `Package`, `Version`, `Path`, `Replaced`, `File()`, `Read()`, `Beside(name)` for the pictures and fonts of a drawing. |
+
+Order for a pack name: `look` (the skin of the look the player named), then `place` (the skin of the theme suggested for
+the place), then the pack. Either skin may be nil. With the `look` setting `auto`, pass nil as `look` and the theme in
+use as `place`. A file of the package is never replaced. `Art` and `ArtSkin` are snapshots: take them again after
+packages change.
+
+In `gmcpplus`: `GMCP.ArtPacks`; `Layout.Drawing()` and `Def.Drawing()` (`Art` holds only a file of the package,
+`ArtPack` a pack reference), `ArtFallback` on both, `Part.Art` and `Part.ArtFallback`; `ArtRef` with `Path(value)`,
+which applies the name checks, and `String()`; `ParseArtRef`, `SplitArtPath`, `ValidAlias`; `ArtMissing`,
+`ArtNameRefused`. `value` receives each placeholder (`Bound`, `PropRef` or `RowRef`) and returns its text with the
+filters already applied.
+
+Publisher checks: `BuildOptions.ArtPacks` (`gmcpkg check -art-pack DIR,...`), `gmcpplus.CompileWith`, `CheckWith`.

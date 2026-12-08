@@ -100,8 +100,9 @@ func AfterCycle(ts []Transition) string {
 
 type checker struct {
 	file  string
-	line  int // of what is being checked
-	skin  bool
+	line  int  // of what is being checked
+	skin  bool // it may have no code
+	look  bool // it declares a look, so "show" may name a view that is not its own
 	views []string
 	pack  packCheck
 	out   []Issue
@@ -174,7 +175,7 @@ func (c *checker) actions(as []Action) {
 				c.err("set_package", "set writes %q; only UI may be written", a.Set)
 			}
 		}
-		if a.Show != nil && !c.skin && c.views != nil {
+		if a.Show != nil && !c.look && c.views != nil {
 			if s, ok := a.Show.Str(); ok && !slices.Contains(c.views, s) {
 				c.err("unknown_view", "show names %q, which is not a view", s)
 			}
@@ -359,6 +360,34 @@ func (c *checker) art(files fs.FS, art string, artLine int, refs []artRef) {
 	}
 }
 
+// mayCall reports whether the manifest lets a package with a look name functions: it is a world
+// package, or requires a package of its own namespace to link to (section 3.2.25).
+func mayCall(files fs.FS, g *GMCP) bool {
+	if files == nil {
+		return false
+	}
+	b, err := readFile(files, "mudpackage.json")
+	if err != nil {
+		return false
+	}
+	var m struct {
+		ID, Kind string
+		Requires []struct{ ID string }
+	}
+	if json.Unmarshal(b, &m) != nil {
+		return false
+	}
+	ns, _, _ := strings.Cut(m.ID, "/")
+	return m.Kind == "world" || slices.ContainsFunc(m.Requires, func(n struct{ ID string }) bool {
+		for _, pack := range g.ArtPacks {
+			if pack == n.ID {
+				return false // an art library has no functions
+			}
+		}
+		return ns != "" && strings.HasPrefix(n.ID, ns+"/")
+	})
+}
+
 // Set is a package's GMCP+ files, read.
 type Set struct {
 	GMCP      *GMCP
@@ -379,7 +408,10 @@ func CheckWith(s Set, files fs.FS, packs Packs) []Issue {
 	if g == nil {
 		return nil
 	}
-	c.skin = g.Look != nil
+	// A look makes a skin, unless the manifest says the package is a world package: a linked
+	// pack with its own code declares a look too (section 3.2.25).
+	c.look = g.Look != nil
+	c.skin = c.look && !mayCall(files, g)
 	c.pack.aliases = g.ArtPacks
 	c.artPacks(g, files)
 	c.file, c.line = "gmcp", 0

@@ -1,6 +1,7 @@
 package gmcpkg
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -227,6 +228,12 @@ func TestOwnUnsignedWorkLinksInDeveloperMode(t *testing.T) {
 	b.open(Approval{}, must(Pack(face(t, "game/signed", needBase), must(NewKey()), nil, t0)))
 	b.want("game/signed", LinkUnsigned)
 
+	// A signed file opened unverified is still signed, so it is no part of such a pair.
+	opened := filepath.Join(t.TempDir(), "u.mudcpk")
+	os.WriteFile(opened, must(Pack(face(t, "game/claimed", needBase), must(NewKey()), nil, t0)), 0o600)
+	must(must(b.m.PrepareFiles(ctx, FileRequest{Paths: []string{opened}, Unverified: true})).Commit(Approval{}))
+	b.want("game/claimed", LinkUnsigned)
+
 	b.m.SetDeveloper(false)
 	b.want("game/red", LinkUnsigned)
 	b.m.SetDeveloper(true)
@@ -291,5 +298,171 @@ func TestPublisherIsWarnedOfUnlinkedPairs(t *testing.T) {
 	}
 	if got := codes(`{"id":"else/basic","version":"^1.0"}`, nil, &owner, nil); got != "" {
 		t.Error("another namespace:", got)
+	}
+}
+
+func TestLinkedCode(t *testing.T) {
+	b := newLinkBench(t)
+	k := must(NewKey())
+	basic := pkgSpec{id: "game/basic", version: "1.0.0",
+		files: map[string]string{"lib/draw.lua": "return 1\n", "lib/draw.js": "1\n", "data.txt": "private\n"},
+		extra: `,"permissions":[{"name":"send","reason":"to act"}]`}.app(t)
+	need := needBase + `,{"id":"game/other","version":"^1.0","optional":true}`
+	coded := pkgSpec{id: "game/coded", version: "1.0.0", extra: `,"requires":[` + needBase + `]`}.app(t)
+	b.open(Approval{TrustFile: []string{"game/basic", "game/coded"}, Grant: map[string][]string{"game/basic": {"send"}}},
+		must(Pack(basic, k, nil, t0)), must(Pack(face(t, "game/red", need), k, nil, t0)), must(Pack(coded, k, nil, t0)))
+	b.open(Approval{}, must(Pack(face(t, "game/evil", needBase), must(NewKey()), nil, t0)))
+
+	// A code-free dependent may call, and loads nothing.
+	code := must(b.m.LinkedCode("", "game/red", "game/basic"))
+	if !code.RunsCode || code.Entry == nil || code.Entry.File != "main.lua" || code.Loads || len(code.Modules) > 0 {
+		t.Fatalf("%+v", code)
+	}
+	if _, _, err := code.Module("lib/draw"); err == nil {
+		t.Fatal("a skin loaded code")
+	}
+	// One with code loads modules of its entry's language, and nothing else.
+	code = must(b.m.LinkedCode("", "game/coded", "game/basic"))
+	if !code.Loads || strings.Join(code.Modules, " ") != "lib/draw.lua main.lua" {
+		t.Fatalf("%+v", code)
+	}
+	if file, src, err := code.Module("lib/draw"); err != nil || file != "lib/draw.lua" || string(src) != "return 1\n" {
+		t.Fatal(file, string(src), err)
+	}
+	for _, path := range []string{"data", "data.txt", "lib/draw.lua", "../../state", "mudpackage", "lib/../main"} {
+		if _, _, err := code.Module(path); err == nil {
+			t.Fatal("loaded", path)
+		}
+	}
+	for _, who := range []string{"game/red", "game/coded"} {
+		if must(b.m.Allowed("", who, "send")) || must(b.m.Storage("", who)).Dir == must(b.m.Storage("", "game/basic")).Dir {
+			t.Fatal("using the code gave", who, "the base's rights or storage")
+		}
+	}
+
+	why := func(dependent, dependency string, want LinkReason) {
+		t.Helper()
+		var not *NotLinkedError
+		if _, err := b.m.LinkedCode("", dependent, dependency); !errors.As(err, &not) || not.Reason != want {
+			t.Fatalf("%s -> %s: want %s, got %v", dependent, dependency, want, err)
+		}
+	}
+	why("game/evil", "game/basic", LinkOtherPublisher)
+	why("game/red", "game/other", LinkMissing)
+	why("game/basic", "game/red", LinkNotDeclared) // one way only
+
+	// A base whose code may not run gives none.
+	if err := b.m.ForgetFileTrust("game/basic"); err != nil {
+		t.Fatal(err)
+	}
+	code = must(b.m.LinkedCode("", "game/coded", "game/basic"))
+	if code.RunsCode || code.Why == "" || code.Entry != nil || code.Loads || len(code.Modules) > 0 {
+		t.Fatalf("%+v", code)
+	}
+}
+
+func TestLinkedNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"@game/basic":                    "game/basic|",
+		"@game/basic/scripts/lua/format": "game/basic|scripts/lua/format",
+		"game/basic":                     "",
+		"@game":                          "",
+		"@game/basic/":                   "",
+		"@game/basic/../x":               "",
+		"@game/basic//x":                 "",
+	} {
+		id, path, ok := ParseLinkedName(name)
+		got := ""
+		if ok {
+			got = id + "|" + path
+		}
+		if got != want {
+			t.Errorf("%s: want %q, got %q", name, want, got)
+		}
+	}
+}
+
+// empire is a linked pack with code of its own that declares a look.
+func empire(t *testing.T, kind, target string, requires ...string) string {
+	if requires == nil {
+		requires = []string{needBase}
+	}
+	entries := `"entries":[{"lang":"lua","file":"main.lua","priority":1}],"permissions":[{"name":"send","reason":"to hail"}],`
+	files := map[string]string{
+		"main.lua":                         "-- empire\n",
+		"gmcp.xml":                         `<gmcp><look id="red"/><views><view name="console"><layout><screen id="s"><textport/><button text="{fn:hail}"/></screen></layout></view></views></gmcp>`,
+		"art-packs/art/ships/scout.mudart": `{"format":1,"source":"s.svg","source_sha256":"` + strings.Repeat("0", 64) + `","viewBox":[0,0,1,1],"layers":[]}`,
+	}
+	if kind == "skin" {
+		entries = ""
+		delete(files, "main.lua")
+	}
+	return source(t, `{"format":1,"id":"game/empire","kind":"`+kind+`","version":"1.0.0","title":"Empire",`+entries+`
+		"targets":[`+target+`],"profiles":{"gmcp-plus":{"file":"gmcp.xml"}},
+		"requires":[`+requires[0]+`]}`, files)
+}
+
+func TestWorldPackWithALook(t *testing.T) {
+	const mudlet = `{"platform":"mudlet","versions":">=4.17","sandbox":"enforced"}`
+	codes := func(r SourceReport) string {
+		var out []string
+		for _, w := range r.Warnings {
+			out = append(out, w.Code)
+		}
+		return strings.Join(out, " ")
+	}
+	// A world package may declare a look and call functions, and so may a skin with a base to
+	// link to; a skin on its own may not.
+	world := must(CheckSource(empire(t, "world", mudlet), BuildOptions{}))
+	if len(world.Errors) > 0 {
+		t.Fatal(world.Errors)
+	}
+	if skin := must(CheckSource(empire(t, "skin", mudlet), BuildOptions{})); len(skin.Errors) > 0 {
+		t.Fatal("a linked skin may call its base:", skin.Errors)
+	}
+	if skin := must(CheckSource(empire(t, "skin", mudlet, `{"id":"else/basic","version":"^1.0"}`), BuildOptions{})); len(skin.Errors) == 0 || !strings.Contains(skin.Errors[0].Message, "skin_code") {
+		t.Fatal("a skin called a function:", skin.Errors)
+	}
+	if !strings.Contains(codes(world), "art_names_unchecked") {
+		t.Fatal("its art replacements were not looked at:", codes(world))
+	}
+
+	k := must(NewKey())
+	released := filepath.Join(t.TempDir(), "basic.mudcpk")
+	os.WriteFile(released, must(Pack(baseOf(t, "game/basic", "1.0.0"), k, nil, t0)), 0o600)
+	gnext := `{"platform":"gnext","versions":"1","sandbox":"enforced"}`
+	r := must(CheckSource(empire(t, "world", gnext), BuildOptions{LinkWith: []string{released}, Signing: &Signing{Public: k.Public(), Now: t0}}))
+	if !strings.Contains(codes(r), "link_feature") {
+		t.Fatal(codes(r))
+	}
+
+	b := newLinkBench(t)
+	p := filepath.Join(t.TempDir(), "empire.mudcpk")
+	os.WriteFile(p, must(Pack(empire(t, "world", mudlet), k, nil, t0)), 0o600)
+	api := NewAPI(b.m)
+	reply := string(api.Call(ctx, "plan.files", []byte(`{"paths":["`+filepath.ToSlash(released)+`","`+filepath.ToSlash(p)+`"]}`)))
+	if !strings.Contains(reply, "game/empire uses the code of game/basic, which runs with the rights of game/basic.") || !strings.Contains(reply, `"uses_code_of":["game/basic"]`) {
+		t.Fatal(reply)
+	}
+	b.open(Approval{TrustFile: []string{"game/basic", "game/empire"}, Grant: map[string][]string{"game/basic": {"send"}}},
+		must(os.ReadFile(released)), must(os.ReadFile(p)))
+	b.want("game/empire", "")
+	if l := must(b.m.Load("", "game/empire")); !l.RunsCode {
+		t.Fatal(l.Why)
+	}
+	if used := must(b.m.Get("", "game/empire")).UsesCodeOf; strings.Join(used, " ") != "game/basic" {
+		t.Fatal("the list does not say it:", used)
+	}
+	if code := must(b.m.LinkedCode("", "game/empire", "game/basic")); !code.Loads || len(code.Modules) == 0 {
+		t.Fatalf("%+v", code)
+	}
+	if must(b.m.Allowed("", "game/empire", "send")) {
+		t.Fatal("the base's grant served the empire's code")
+	}
+	if _, err := b.m.ArtSkin("", "game/empire"); err != nil {
+		t.Fatal("a world package with a look dresses art:", err)
+	}
+	if _, err := b.m.ArtSkin("", "game/basic"); err == nil {
+		t.Fatal("a package with no look is no skin")
 	}
 }

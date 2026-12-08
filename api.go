@@ -383,6 +383,10 @@ func (a *API) dispatch(ctx context.Context, method string, p apiParams) (any, er
 			} else if t := c.Takeover; t != nil {
 				notes += fmt.Sprintf(" The installed %s %s came from %s: its data, settings and permissions are kept apart unless you hand them over.", c.ID, t.Version, t.From)
 			}
+			if len(c.UsesCodeOf) > 0 {
+				base := strings.Join(c.UsesCodeOf, " and ")
+				notes += fmt.Sprintf(" %s uses the code of %s, which runs with the rights of %s.", c.ID, base, base)
+			}
 			if c.CanClientWide {
 				notes += fmt.Sprintf(" %s can run for the whole client; it will not unless you allow it.", c.ID)
 			}

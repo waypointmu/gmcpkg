@@ -112,10 +112,16 @@ func artDrawing(b []byte, files map[string][]byte) []string {
 	return out
 }
 
+// declaresLook reports a compiled gmcp.json that names a look (section 3.2.19).
+func declaresLook(b []byte) bool {
+	var g gmcpplus.GMCP
+	return b != nil && gmcpplus.Decode(b, &g) == nil && g.Look != nil
+}
+
 // checkArt checks the drawings of an art library and of a skin's replacements.
 func (t *sourceTree) checkArt(m Manifest, packs gmcpplus.Packs) error {
 	library := m.IsArtLibrary()
-	if !library && m.Kind != "skin" {
+	if !library && m.Kind != "skin" && !(m.Kind == "world" && declaresLook(t.payload[gmcpplus.JSONFile])) {
 		return nil
 	}
 	var bad FieldErrors

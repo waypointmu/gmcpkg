@@ -27,6 +27,7 @@ const (
 	LinkBadSignature   LinkReason = "bad_signature"   // a signature is wrong, revoked or no longer valid
 	LinkNotCertified   LinkReason = "not_certified"   // a certified namespace, and one is not certified for it
 	LinkOtherPublisher LinkReason = "other_publisher" // different keys, with no hand-over between them
+	LinkNotDeclared    LinkReason = "not_declared"    // not required by id; only in a NotLinkedError
 )
 
 // Link is one package that a package requires by id, and whether the two are linked now.
@@ -122,12 +123,12 @@ func releaseOf(r *Installed, pkg *Package) release {
 	return release{pkg, r.Path == Developer || r.Foreign != nil || strings.HasPrefix(r.Origin, "unverified:"), r.Listed, r.Local}
 }
 
-// ownWork is an unsigned (or unverified) release the player loaded from this machine. In
+// ownWork is an unsigned release the player loaded from this machine. In
 // developer mode two of them link, so that authors can try packages before signing them. What
 // a game, a repository or a web address delivered is never one.
 func (r release) ownWork() bool {
 	_, signed := r.pkg.Records["author"]
-	return r.local && (r.unverified || !signed)
+	return r.local && !signed
 }
 
 func (m *Manager) signedAlike(d *disk, c *Client, dependent, dependency release) LinkReason {
@@ -228,7 +229,7 @@ func (m *Manager) links(d *disk, world string, rec *Installed, pkg *Package) ([]
 }
 
 // warnLinks tells the player, before agreeing, of a pair of one namespace that the plan would
-// leave unlinked for want of a common publisher.
+// leave unlinked for want of a common publisher, and notes on a change whose code it would use.
 func (m *Manager) warnLinks(d *disk, p *Pending) error {
 	c, err := m.newClient(d)
 	if err != nil {
@@ -275,6 +276,8 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 			}
 			if why := m.signedAlike(d, c, dependent, dependency); why != "" {
 				p.warn(linkWarning(man.ID, n.ID, why))
+			} else if len(dependency.pkg.Manifest.Entries) > 0 {
+				p.usesCode(recordKey(world, man.ID), n.ID)
 			}
 		}
 	}
@@ -294,4 +297,19 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 		}
 	}
 	return nil
+}
+
+// usesCode notes on a planned change that it would use a linked package's code.
+func (p *Pending) usesCode(key, base string) {
+	note := func(c *Change) {
+		if c.Action != ActionRefused && recordKey(c.World, c.ID) == key && !slices.Contains(c.UsesCodeOf, base) {
+			c.UsesCodeOf = append(c.UsesCodeOf, base)
+		}
+	}
+	for _, it := range p.items {
+		note(&it.change)
+	}
+	for i := range p.Plan.Changes {
+		note(&p.Plan.Changes[i])
+	}
 }

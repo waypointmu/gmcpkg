@@ -324,6 +324,27 @@ opened from files or folders on this machine (`Installed.Local`) also link; neve
 repository or a web address, and never an unsigned one with a signed one. Hosts must therefore call `plan.files` and
 `plan.folder` only with paths the player chose, not with files a game or script wrote.
 
+**Code.** `ParseLinkedName(name)` splits what a dependent's code asks for: `@<id>` (call) or `@<id>/<path>` (load).
+`Manager.LinkedCode(world, dependent, dependency)` then gives `*LinkedCode` only while the link holds, else a
+`*NotLinkedError` with `Reason` (`LinkNotDeclared`, `not_declared`, when the dependent does not require it by id). It
+has `ID`, `Version`, `World`, `RunsCode`, `Why`, `Entry`, `Loads`, `Lang`, `Modules` and `Module(path)`.
+
+| | Calling (`@<id>`, and functions a layout names) | Loading (`@<id>/<path>`) |
+|---|---|---|
+| Allowed when | `RunsCode`; a code-free dependent too | `Loads`: both may run code and the dependent has an entry |
+| Runs | In the base's running entry (`Load(world, code.ID)`), with the base's rights. Copies of data in and out; never `start`. | In the dependent's sandbox with its rights, settings and storage. `Module(path)` gives the file and source; a relative require inside it is another `Module` call. |
+| Else | Fail the require; a node shows its fallback (`missing_function`) | Fail the require |
+
+**Telling the player (a MUST).** A change in a plan has `uses_code_of`, and the API's question and the record
+(`Installed.UsesCodeOf`) carry it on. A host that builds its own dialog says that the package uses that code, which runs
+with the base's rights; one that installs without asking shows it where it lists the package.
+
+**Look packages with code.** A `world` package that declares a look and is linked to the game's package is chosen like a
+skin, and `Manager.ArtSkin` takes it. Starting its entry only while its look is selected is the engine's to do.
+
+**The `linked` target feature.** Put `linked` in `Config.Features` only when the engine implements all of this, so that
+packages that rely on a link fit no client that lacks it.
+
 **Never shared.** Permissions, grants, settings, secrets, storage and files stay with their own package id: `Allowed`,
 `SettingFor`, `Storage` and `Overlay` do not follow a link, and a host must not either. Do not let a package publish the
 value of a secret setting.

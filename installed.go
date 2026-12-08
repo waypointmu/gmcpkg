@@ -29,10 +29,13 @@ type Installed struct {
 	Space  string `json:"space,omitempty"`
 	Linked string `json:"linked,omitempty"`
 	// Local says the player opened it from a file or folder on this machine.
-	Local       bool   `json:"local,omitempty"`
-	Kind        string `json:"kind"`
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
+	Local bool `json:"local,omitempty"`
+	// UsesCodeOf are the linked packages whose code it was said to use when installed; a
+	// host shows it, with their rights, where it lists the package.
+	UsesCodeOf  []string `json:"uses_code_of,omitempty"`
+	Kind        string   `json:"kind"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
 
 	Attributes map[string]any `json:"attributes,omitempty"`
 	Targets    []Target       `json:"targets,omitempty"`

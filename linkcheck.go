@@ -5,6 +5,7 @@ package gmcpkg
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,6 +108,17 @@ func (t *sourceTree) checkLinks(m Manifest, o BuildOptions) error {
 	if err != nil {
 		return err
 	}
+	// What the package declares as art packs, and the art libraries given for their names.
+	var g gmcpplus.GMCP
+	var artPacks []string
+	if b := t.payload[gmcpplus.JSONFile]; b != nil && gmcpplus.Decode(b, &g) == nil {
+		artPacks = slices.Collect(maps.Values(g.ArtPacks))
+	}
+	given, err := linkTargets(o.ArtPacks)
+	if err != nil {
+		return err
+	}
+	artPacks = append(artPacks, slices.Collect(maps.Keys(given))...)
 	for _, n := range m.Requires {
 		if n.ID == "" || n.ID == m.ID || namespaceOf(n.ID) != namespaceOf(m.ID) {
 			continue
@@ -116,21 +128,20 @@ func (t *sourceTree) checkLinks(m Manifest, o BuildOptions) error {
 				Message: n.ID + ": " + fmt.Sprintf(format, a...)})
 		}
 		dep, given := targets[n.ID]
+		art := given && dep.pkg != nil && dep.pkg.Manifest.IsArtLibrary() || slices.Contains(artPacks, n.ID)
+		if art {
+			continue // drawn from without a link
+		}
+		if slices.ContainsFunc(m.Targets, func(t Target) bool { return t.Platform == "gnext" && !slices.Contains(t.Features, "linked") }) {
+			warn("link_feature", `a package that relies on the link lists "linked" in the features of its gnext target`)
+		}
 		switch {
 		case !given:
-			// An art library given for its names is drawn from without a link.
-			if !slices.ContainsFunc(o.ArtPacks, func(dir string) bool {
-				packs, err := linkTargets([]string{dir})
-				_, ok := packs[n.ID]
-				return err == nil && ok
-			}) {
-				warn("link_unchecked", "give its release to check that the two link")
-			}
+			warn("link_unchecked", "give its release to check that the two link")
 		case !InRange(dep.version, n.Version):
 			warn("link_version", "%s is outside the required %s, so the two would not link", dep.version, n.Version)
 		case dep.pkg == nil:
 			warn("link_unchecked", "a source folder shows no signer; give its packed release")
-		case dep.pkg.Manifest.IsArtLibrary():
 		case o.Signing == nil:
 			warn("link_unchecked", "give the key this package will be signed with")
 		default:

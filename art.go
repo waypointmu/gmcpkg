@@ -196,7 +196,7 @@ func (m *Manager) artPack(d *disk, world string, rec *Installed, need Need) *art
 	return nil
 }
 
-// ArtSkin opens a skin's replacements. Pass the result to Find and Draw as the player's look
+// ArtSkin opens the replacements of a skin, or of a world package that declares a look. Pass the result to Find and Draw as the player's look
 // or as the place theme.
 func (m *Manager) ArtSkin(world, id string) (*ArtSkin, error) {
 	d, err := m.load()
@@ -207,15 +207,27 @@ func (m *Manager) ArtSkin(world, id string) (*ArtSkin, error) {
 	if err != nil {
 		return nil, err
 	}
-	if rec.Kind != "skin" {
-		return nil, fmt.Errorf("%s is not a skin", id)
-	}
 	if rec.Disabled {
 		return nil, fmt.Errorf("%s is disabled", id)
 	}
-	src, _, err := m.artSourceOf(rec)
+	src, pkg, err := m.artSourceOf(rec)
 	if err != nil {
 		return nil, err
+	}
+	if rec.Kind != "skin" {
+		look := false
+		if profile, ok := pkg.Manifest.Profiles[gmcpplus.Profile]; ok && rec.Kind == "world" {
+			if err := inRoot(src.dir, func(r *os.Root) error {
+				set, _, err := gmcpplus.Read(r.FS(), profile.File)
+				look = err == nil && set.GMCP.Look != nil
+				return err
+			}); err != nil {
+				return nil, fmt.Errorf("%s: %w", id, err)
+			}
+		}
+		if !look {
+			return nil, fmt.Errorf("%s declares no look", id)
+		}
 	}
 	return &ArtSkin{src}, nil
 }

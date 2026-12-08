@@ -237,6 +237,9 @@ func describe(w io.Writer, v gmcpkg.PlanView) {
 			fmt.Fprintf(w, "          the installed %s came from %s; -take-over hands over its data (%v), settings %v and permissions %v\n",
 				t.Version, t.From, t.Data, t.Settings, t.Permissions)
 		}
+		if len(ch.UsesCodeOf) > 0 {
+			fmt.Fprintf(w, "          uses the code of %s, which runs with its rights\n", strings.Join(ch.UsesCodeOf, ", "))
+		}
 		if ch.CanClientWide {
 			fmt.Fprintln(w, "          could run for the whole client (needs -client-wide)")
 		}

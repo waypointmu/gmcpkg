@@ -44,6 +44,8 @@ type Change struct {
 	Error       string `json:"error,omitempty"`    // why it cannot be installed
 	Code        string `json:"code,omitempty"`     // "not_for_this_client"
 	Provider    string `json:"provider,omitempty"` // a format provider's change
+	// UsesCodeOf are the linked packages whose code this one would use.
+	UsesCodeOf []string `json:"uses_code_of,omitempty"`
 
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
@@ -1377,7 +1379,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				Autorun:     man.Autorun == nil || *man.Autorun,
 				RunApproved: c.FullAccess && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
 				InstalledAt: now, UpdatedAt: now}
-			rec.Linked, rec.Local = it.linked, it.local
+			rec.Linked, rec.Local, rec.UsesCodeOf = it.linked, it.local, c.UsesCodeOf
 			if old != nil && old.Manifest == rec.Manifest && rec.Entry != nil {
 				// Keep the libraries of languages another program sharing the folder runs.
 				for _, l := range old.Requires {

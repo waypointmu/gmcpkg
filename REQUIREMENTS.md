@@ -12,14 +12,14 @@ Decided
 - The root key is a plain key file. No hardware token or second factor required.
 - Package management lives apart from the main repositories (engine, clients, libraries), so that the spec and its
   rules can change with as little code as possible elsewhere. Main repositories only call it.
-- Unfinished specs and package-management code are private. General libraries and wpmu stay public.
+- Unfinished specs are private. This tool, the general libraries and wpmu are public (2026-12-08).
 - A Lua package manager for Mudlet (later MUSHclient and QMud if possible), built on cairn-lua.
 
 ## 1. Signer and package manager
 
 Decided
 - Written in Go.
-- Public tool eventually; this repository is private for now.
+- Public tool (public since 2026-12-08).
 
 Existing
 - `wpmupkg` in the engine (keygen, pub, sign, verify, pack) still writes `.wpk`.

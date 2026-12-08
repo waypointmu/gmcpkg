@@ -1,4 +1,4 @@
-# gmcpkg (private)
+# gmcpkg
 
 Go library and command-line tool for the Generic Mud Client Package Standard (spec: `gmcpkg-std`).
 
@@ -18,6 +18,8 @@ target; the host decides what to do with it. This module neither makes nor edits
 
 Parity with WaypointMU's current package system is tracked in [docs/parity.md](docs/parity.md).
 
+Licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
+
 ## Rule for everything here
 
 One developer must be able to publish alone: an offline root key grants a *sole signer* certificate to an everyday
@@ -28,7 +30,7 @@ later must not change the package format.
 
 The repository root is the Go package a host imports (`github.com/waypointmu/gmcpkg`); `cmd/gmcpkg` is the
 command-line tool (run it with no arguments for usage). It needs no cgo. Inside the `squat` go.work tree, build with
-`GOWORK=off`. As a private module, importers need `GOPRIVATE=github.com/waypointmu/*`. The Lua package manager is in
+`GOWORK=off`. The Lua package manager is in
 `gmcpkg-lua`.
 
 ```sh

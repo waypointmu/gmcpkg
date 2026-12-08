@@ -1,17 +1,17 @@
 # WaypointMU package system: parity checklist
 
-Read-only inventory of `/Users/rock/mush/squat`. Nothing was edited, built or run, so every line comes from reading source.
+Read-only inventory of the WaypointMU repositories, checked out side by side. Nothing was edited, built or run, so every line comes from reading source.
 
 Path prefixes used in the tables:
 
 | Prefix | Directory |
 |---|---|
-| `W/` | `/Users/rock/mush/squat/waypointmu/` |
+| `W/` | `waypointmu/` |
 | `M/` | `W/pkg/mpkg/` |
-| `C/` | `/Users/rock/mush/squat/waypointmu-client/` |
+| `C/` | `waypointmu-client/` |
 | `F/` | `C/frontend/src/components/` |
-| `T/` | `/Users/rock/mush/squat/wpmu/internal/client/` |
-| `L/` | `/Users/rock/mush/squat/waypointmu-libs/` |
+| `T/` | `wpmu/internal/client/` |
+| `L/` | `waypointmu-libs/` |
 
 "U" = user facing, "A" = package-author facing. Section 18 lists what exists in code but is not wired up. Read it before treating any row as working behaviour.
 

@@ -18,7 +18,7 @@ target; the host decides what to do with it. This module neither makes nor edits
 
 Parity with WaypointMU's current package system is tracked in [docs/parity.md](docs/parity.md).
 
-Licensed under GPL-3.0-or-later (see [LICENSE](LICENSE)).
+Licensed under the MIT License (see [LICENSE](LICENSE)).
 
 ## Rule for everything here
 

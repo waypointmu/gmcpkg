@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/waypointmu/gmcpkg/gmcpplus"
+	"github.com/waypointmu/gmcpkg/mud3d"
 )
 
 // IgnoreFile, in a source folder, lists what does not ship: one pattern a line, "#" for
@@ -207,6 +208,12 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 	if len(secrets) > 0 {
 		return nil, secrets
 	}
+	// 3D models ship compiled (experimental, mud3d/FORMAT.md): <name>.mud3d is the project's source.
+	if !o.NoDefaults {
+		if err := t.compileModels(); err != nil {
+			return nil, err
+		}
+	}
 	// An SVG that has been compiled stays at home: clients load <name>.mudart (document 14).
 	if !o.NoDefaults {
 		for name := range t.payload {
@@ -237,6 +244,39 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 		return nil, err
 	}
 	return t, addDocsIndex(man, t.payload)
+}
+
+// compileModels replaces every <name>.mud3d with <name>.m3b compiled from it, so a .m3b left over
+// from an earlier source never ships. A .m3b that has no source is checked and kept.
+func (t *sourceTree) compileModels() error {
+	var bad FieldErrors
+	var names []string
+	for name := range t.payload {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if stem, ok := strings.CutSuffix(name, mud3d.SourceExt); ok {
+			b, err := mud3d.Convert(t.payload[name])
+			if err != nil {
+				bad.add(name, "%v", err)
+				continue
+			}
+			delete(t.payload, name)
+			t.excluded = append(t.excluded, name)
+			t.payload[stem+mud3d.Ext] = b
+		} else if stem, ok := strings.CutSuffix(name, mud3d.Ext); ok {
+			if _, source := t.payload[stem+mud3d.SourceExt]; !source {
+				if _, err := mud3d.Decode(t.payload[name]); err != nil {
+					bad.add(name, "%v", err)
+				}
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return bad
+	}
+	return nil
 }
 
 // compileGMCP gives a GMCP+ package its compiled forms (SPEC.3 3.2.22): gmcp.json and the

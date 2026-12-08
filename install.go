@@ -126,6 +126,7 @@ type item struct {
 type Pending struct {
 	Plan       Plan
 	asked      string // the id the player named
+	updating   bool   // planned by PrepareUpdate
 	m          *Manager
 	items      []*item
 	before     map[string]string // record key -> manifest hash seen when planning
@@ -258,7 +259,8 @@ func (m *Manager) prepareInstall(ctx context.Context, req Request, update bool) 
 		return nil, m.explain(s, req.ID, err)
 	}
 	p := m.pending(s)
-	p.noActivate, p.pin, p.side = req.NoActivate, req.Pin, req.SideBySide
+	p.noActivate, p.pin, p.side, p.updating = req.NoActivate, req.Pin, req.SideBySide, update
+	p.Plan.Warnings = append(p.Plan.Warnings, r.unmet...)
 	for _, pl := range r.out {
 		it := &item{planned: pl, origin: pl.src.pin, listed: pl.src.certified, explicit: pl.Package.Manifest.ID == req.ID}
 		// Only what was asked for is judged; a dependency follows what needs it.
@@ -305,7 +307,7 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 	if rec.Kind == "library" {
 		rng = lineRange(rec.Version) // another line comes only when needed or asked for
 	}
-	if len(d.dependents(recordKey(world, id))) > 0 || len(rec.Kept) > 0 {
+	if len(d.users(recordKey(world, id))) > 0 || len(rec.Kept) > 0 {
 		// Take the newest release everything that needs it can use.
 		s, err := m.session(ctx)
 		if err != nil {
@@ -437,7 +439,7 @@ func (m *Manager) newestFor(s *session, rec *Installed) (to, beyond string, hold
 	for _, h := range rec.Failed {
 		r.skip[h] = true
 	}
-	users := s.d.dependents(recordKey(rec.World, rec.ID))
+	users := s.d.users(recordKey(rec.World, rec.ID))
 	library := rec.Kind == "library"
 	for _, rel := range r.releases(src, rec.ID, "") {
 		if !newer(rel.Version, rec.Version) || m.unobtainable(r, rel.Requires) != "" {
@@ -797,6 +799,7 @@ func (m *Manager) planGiven(s *session, world, game string, items []*item, refus
 	}
 	p := m.pending(s)
 	p.noActivate = noActivate
+	p.Plan.Warnings = append(p.Plan.Warnings, r.unmet...)
 	for _, pl := range r.out {
 		it := byPackage[pl]
 		if it == nil { // a dependency from a source
@@ -1009,9 +1012,10 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 	for _, it := range p.items {
 		replacing[recordKey(it.change.World, it.change.ID)] = it
 	}
-	for _, it := range p.items {
+	for _, it := range slices.Clone(p.items) {
 		man := it.Package.Manifest
 		key := recordKey(it.change.World, man.ID)
+		dropped := false
 		if it.change.Alongside && man.Kind != "library" {
 			continue // nothing already installed moves away
 		}
@@ -1020,11 +1024,26 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 		}
 		for _, k := range sortedKeys(d.Installed) {
 			other := d.Installed[k]
+			if dropped {
+				break
+			}
 			if replacing[k] != nil {
 				continue
 			}
 			for _, l := range other.Requires {
 				if recordKey(l.World, l.ID) == key && !survives(d.Installed[key], man, l) {
+					// An update, unlike an install, is held back for optional users as well.
+					if l.Optional && !p.updating {
+						// Left unmet, not refused (rule 8). What was fetched only to meet
+						// optional requirements gives way to what is installed.
+						if !it.explicit && p.onlyOptional(key) {
+							p.leave(key, fmt.Sprintf("%s: optional dependency %s %s is not met: %s needs %s", man.ID, man.ID, man.Version, other.ID, l.Range))
+							dropped = true
+						} else {
+							p.warn(fmt.Sprintf("%s: %s %s is outside the %s it can use, so it does without", other.ID, man.ID, man.Version, l.Range))
+						}
+						continue
+					}
 					return coded("conflict", "%s %s would break %s, which needs %s %s", man.ID, man.Version, other.ID, l.name(), l.Range)
 				}
 			}
@@ -1040,6 +1059,38 @@ func (m *Manager) checkSet(d *disk, p *Pending, asked string) error {
 		}
 	}
 	return nil
+}
+
+// onlyOptional reports whether everything in the plan that wants key can do without it.
+func (p *Pending) onlyOptional(key string) bool {
+	wanted := false
+	for _, it := range p.items {
+		for _, l := range it.deps {
+			if recordKey(l.World, l.ID) == key {
+				if !l.Optional {
+					return false
+				}
+				wanted = true
+			}
+		}
+	}
+	return wanted
+}
+
+// leave takes a package out of the plan, with the optional requirements that wanted it.
+func (p *Pending) leave(key, why string) {
+	p.items = slices.DeleteFunc(p.items, func(it *item) bool { return recordKey(it.change.World, it.change.ID) == key })
+	p.Plan.Changes = slices.DeleteFunc(p.Plan.Changes, func(c Change) bool { return c.Action != ActionRefused && recordKey(c.World, c.ID) == key })
+	for _, it := range p.items {
+		it.deps = slices.DeleteFunc(it.deps, func(l Lock) bool { return recordKey(l.World, l.ID) == key })
+	}
+	p.warn(why)
+}
+
+func (p *Pending) warn(w string) {
+	if !slices.Contains(p.Plan.Warnings, w) {
+		p.Plan.Warnings = append(p.Plan.Warnings, w)
+	}
 }
 
 func locked(locks []Lock, library, lang string) bool {

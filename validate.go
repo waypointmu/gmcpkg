@@ -97,8 +97,12 @@ func (m Manifest) problems() FieldErrors {
 		m.Scope != "" && m.Scope != "world" && m.Scope != "global" {
 		e.add("scope", "bad scope: world, global or both")
 	}
+	art := m.IsArtLibrary()
+	if art {
+		m.checkArtLibrary(&e)
+	}
 	if known {
-		if kind.Targets && len(m.Targets) == 0 {
+		if kind.Targets && !art && len(m.Targets) == 0 {
 			e.add("targets", "targets are required")
 		}
 		if !kind.Entries && len(m.Entries) > 0 {
@@ -107,7 +111,7 @@ func (m Manifest) problems() FieldErrors {
 		if !kind.Permissions && len(m.Permissions) > 0 {
 			e.add("permissions", "a %s declares no permissions", m.Kind)
 		}
-		if kind.Provides != (len(m.Provides) > 0) {
+		if !art && kind.Provides != (len(m.Provides) > 0) {
 			e.add("provides", "provides is for libraries, and every library has it")
 		}
 		if want := rules.KindScope[m.Kind]; want != "" && !m.Allows(want) {

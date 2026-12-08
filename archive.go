@@ -63,9 +63,14 @@ var rules = func() (r struct {
 		RepositoryMetadata int `json:"repository_metadata"`
 		Storage            int `json:"storage"`
 	} `json:"limits"`
-	KnownLanguages []string            `json:"known_languages"`
-	ClientOnly     []string            `json:"client_only_languages"`
-	SideBySide     []string            `json:"side_by_side_kinds"`
+	KnownLanguages []string `json:"known_languages"`
+	ClientOnly     []string `json:"client_only_languages"`
+	SideBySide     []string `json:"side_by_side_kinds"`
+	ArtLibrary     struct {
+		Role       string   `json:"role"`
+		Extensions []string `json:"extensions"`
+		Names      []string `json:"names"`
+	} `json:"art_library"`
 	DefaultAccepts map[string][]string `json:"default_accepts"`
 	DocumentRoles  map[string]struct {
 		Default string   `json:"default"`

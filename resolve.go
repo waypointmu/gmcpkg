@@ -53,6 +53,7 @@ type resolver struct {
 	only      map[string]*Source
 	broken    func(*Installed) bool // an installed package whose files cannot be used
 	abiMiss   string                // why a library of the right name did not serve
+	unmet     []string              // optional requirements left unmet, to report
 	chosen    map[string]*planned
 	out       []*planned
 }
@@ -327,7 +328,7 @@ func (r *resolver) fromSources(n Need, lang string, from *Source, trail []string
 			continue // an unverified source serves only its own packages
 		}
 		for _, id := range sortedKeys(s.items) {
-			if s.items[id].Kind != "library" || one != "" && id != one {
+			if s.items[id].Kind != "library" || artRole("library", s.items[id].Attributes) || one != "" && id != one {
 				continue
 			}
 			// The index says what the latest release provides, so a library that does not
@@ -402,17 +403,31 @@ func (r *resolver) add(p *planned, trail []string) error {
 	}
 	trail = append(slices.Clone(trail), m.ID)
 	p.deps, p.entry = nil, nil
-	for _, n := range m.Requires {
+	// What is required first, so that an optional requirement never decides a version that a
+	// required one cannot use (part III, section 7.2, rule 8).
+	needs := slices.Clone(m.Requires)
+	slices.SortStableFunc(needs, func(a, b Need) int {
+		switch {
+		case a.Optional == b.Optional:
+			return 0
+		case a.Optional:
+			return 1
+		}
+		return -1
+	})
+	for _, n := range needs {
 		if n.ID == "" {
 			if r.caps != nil && !n.Optional && !r.capability(n) {
 				return coded("missing_feature", "%w: this host does not have %s %s", errMissing, n.Capability, n.Version)
 			}
 			continue
 		}
+		outs := len(r.out)
 		lock, err := r.need(n, trail)
 		if errors.Is(err, errMissing) {
 			// The requirer may name alternates it accepts; nothing else stands in.
 			for _, alt := range n.Accepts {
+				r.drop(outs)
 				a := n
 				a.ID = alt
 				if lock, err = r.need(a, trail); err == nil {
@@ -421,7 +436,10 @@ func (r *resolver) add(p *planned, trail []string) error {
 			}
 		}
 		if err != nil {
-			if n.Optional && errors.Is(err, errMissing) {
+			var code *codeError
+			if n.Optional && (errors.Is(err, errMissing) || errors.As(err, &code) && code.code == "conflict") {
+				r.drop(outs)
+				r.unmet = append(r.unmet, fmt.Sprintf("%s: optional dependency %s %s is not met: %v", m.ID, n.ID, n.Version, err))
 				continue
 			}
 			return err
@@ -465,6 +483,14 @@ func (r *resolver) add(p *planned, trail []string) error {
 	r.chosen[m.ID] = p
 	r.out = append(r.out, p)
 	return nil
+}
+
+// drop forgets what was planned after the first n steps.
+func (r *resolver) drop(n int) {
+	for _, q := range r.out[n:] {
+		delete(r.chosen, q.Package.Manifest.ID)
+	}
+	r.out = r.out[:n]
 }
 
 func (r *resolver) capability(n Need) bool {

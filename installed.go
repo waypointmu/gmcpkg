@@ -139,6 +139,18 @@ func (d *disk) dependents(key string) []*Installed {
 	return out
 }
 
+// users are the records that use key, whether or not they can do without it.
+func (d *disk) users(key string) []*Installed {
+	var out []*Installed
+	for _, k := range sortedKeys(d.Installed) {
+		r := d.Installed[k]
+		if k != key && slices.ContainsFunc(r.Requires, func(l Lock) bool { return recordKey(l.World, l.ID) == key }) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // dropOrphans removes dependencies nothing refers to any more, counting what a rollback
 // would need. It returns their ids.
 func (d *disk) dropOrphans() []Installed {
@@ -453,6 +465,15 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 					continue
 				}
 				return nil, "", fmt.Errorf("missing dependency %s", l.ID)
+			}
+			if l.Optional {
+				// It is left unmet rather than stopping what can do without it.
+				if d.Installed[recordKey(l.World, l.ID)].Disabled || !satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}) && dep.Manifest != l.Manifest {
+					continue
+				}
+				if _, _, err := m.stored(dep); err != nil {
+					continue
+				}
 			}
 			if d.Installed[recordKey(l.World, l.ID)].Disabled {
 				deny(fmt.Errorf("dependency %s is disabled", dep.ID))
@@ -881,6 +902,7 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 				case dep == nil && l.Optional:
 				case dep == nil:
 					return fmt.Errorf("%s needs %s, which is gone", r.ID, l.ID)
+				case l.Optional && d.Installed[recordKey(l.World, l.ID)].Previous == nil:
 				case !satisfies(l, Manifest{Version: dep.Version, Provides: dep.Provides}):
 					// The update moved a dependency; it goes back too.
 					if err := plan(d.Installed[recordKey(l.World, l.ID)]); err != nil {

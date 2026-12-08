@@ -49,6 +49,9 @@ type Config struct {
 	Features     []string          // feature tokens the host has
 	Capabilities map[string]string // capability -> version, for example "api:mudlet": "4.17"
 	ABI          map[string]int    // host interfaces libraries may bind to
+	// BuiltIn are libraries the program itself carries: ID, Lang, Version and Features of each
+	// (see builtin.go).
+	BuiltIn []Provide
 	// Layers are other platforms the host runs through its own compatibility layer: platform
 	// id to the version it stands in for, for example "mudlet": "4.19.0". Packages that
 	// target one fit this host (part III, section 7.6).

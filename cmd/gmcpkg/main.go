@@ -306,7 +306,7 @@ func run(args []string) error {
 			return err
 		}
 		for _, w := range report.Warnings {
-			if strings.HasPrefix(w.Code, "link_") {
+			if strings.HasPrefix(w.Code, "link_") || w.Code == "bundled_cairn" {
 				fmt.Fprintln(os.Stderr, "warning:", w.File, w.Code, w.Message)
 			}
 		}

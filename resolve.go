@@ -47,6 +47,7 @@ type resolver struct {
 	offered   []*planned
 	caps      map[string]string // nil: capabilities are not checked
 	abi       map[string]int
+	builtIn   []Provide
 	game      string          // the requiring game's origin
 	own       bool            // developer mode, and only the player's own files and folders
 	refresh   map[string]bool // ids to take from the sources even if installed
@@ -366,6 +367,13 @@ func (r *resolver) fromSources(n Need, lang string, from *Source, trail []string
 		if failed != nil {
 			return Lock{}, failed
 		}
+		if v := builtInVersion(r.builtIn, n.ID, lang); v != "" {
+			why := "no source has one that fits"
+			if r.abiMiss != "" {
+				why = r.abiMiss
+			}
+			return Lock{}, coded("missing_library", "%w: library %s %s: this client has %s %s built in, and %s", errMissing, n.ID, n.Version, n.ID, v, why)
+		}
 		if r.abiMiss != "" {
 			return Lock{}, coded("abi_mismatch", "%w: library %s %s: %s", errMissing, n.ID, n.Version, r.abiMiss)
 		}
@@ -457,6 +465,9 @@ func (r *resolver) add(p *planned, trail []string) error {
 		outs, deps := len(r.out), len(p.deps)
 		failed = nil
 		for _, n := range e.Libraries {
+			if builtInMeets(r.builtIn, n, e.Lang) {
+				continue // the program carries it: nothing to install
+			}
 			lock, err := r.library(n, e.Lang, p, trail)
 			if err != nil {
 				if n.Optional && errors.Is(err, errMissing) {

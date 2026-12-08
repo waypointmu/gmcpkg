@@ -450,6 +450,7 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 		deny(errors.New("disabled"))
 	}
 	seen := map[string]bool{}
+	var under []Library // what the libraries themselves require
 	var walk func(r *Installed) (*Package, string, error)
 	walk = func(r *Installed) (*Package, string, error) {
 		pkg, dir, err := m.stored(r)
@@ -500,6 +501,14 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 				if !InRange(dep.Version, l.Range) && dep.Manifest != l.Manifest {
 					deny(fmt.Errorf("%s needs %s %s, and %s is installed", r.ID, l.ID, l.Range, dep.Version))
 				}
+				// A library runs in the package's sandbox, so what it requires is reached there by name.
+				if r.Kind == "library" {
+					for _, p := range depPkg.Manifest.Provides {
+						if p.ID != "" {
+							under = append(under, Library{p.ID, p.Lang, dep.ID, p.Version, depDir, p.Module})
+						}
+					}
+				}
 				continue
 			}
 			met := false
@@ -520,6 +529,11 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, err
 	}
+	for _, l := range under {
+		if !slices.ContainsFunc(out.Libraries, func(have Library) bool { return have.Name == l.Name && have.Lang == l.Lang }) {
+			out.Libraries = append(out.Libraries, l)
+		}
+	}
 	out.Manifest, out.Dir = pkg.Manifest, dir
 	if out.Links, err = m.links(d, world, rec, pkg); err != nil {
 		return Loaded{}, err
@@ -537,15 +551,22 @@ func (m *Manager) chooseEntry(out *Loaded, deny func(error)) {
 		return
 	}
 	r := &resolver{c: m.self(), langs: m.cfg.Languages, features: m.cfg.Features}
+	short := errors.New("nothing is installed for this program to run; install it again")
 	for _, e := range r.entries(out.Manifest) {
-		if slices.ContainsFunc(e.Libraries, func(n Need) bool { return !n.Optional && !locked(out.Record.Requires, n.ID, e.Lang) }) {
+		if i := slices.IndexFunc(e.Libraries, func(n Need) bool {
+			return !n.Optional && !locked(out.Record.Requires, n.ID, e.Lang) && !builtInMeets(m.cfg.BuiltIn, n, e.Lang)
+		}); i >= 0 {
+			n := e.Libraries[i]
+			if v := builtInVersion(m.cfg.BuiltIn, n.ID, e.Lang); v != "" {
+				short = fmt.Errorf("it needs library %s %s, and this client has %s built in; install it again to get a newer one", n.ID, n.Version, v)
+			}
 			continue
 		}
 		out.Record.Entry = e
 		out.Libraries = slices.DeleteFunc(out.Libraries, func(l Library) bool { return l.Lang != e.Lang })
 		return
 	}
-	deny(errors.New("nothing is installed for this program to run; install it again"))
+	deny(short)
 }
 
 // Versions returns every installed version of an id a world sees, newest first.

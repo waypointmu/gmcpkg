@@ -385,6 +385,7 @@ func CheckSource(dir string, o BuildOptions) (SourceReport, error) {
 		return r, nil
 	}
 	r.Manifest, r.Errors = checkObject(t.manifest)
+	r.Warnings = append(r.Warnings, bundled(r.Files, r.Manifest)...)
 	for _, f := range r.Files {
 		if !goodName(f.Path) {
 			r.Errors.add("files", "bad file name %q: letters, digits, . _ - and /", f.Path)

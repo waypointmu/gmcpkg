@@ -183,6 +183,7 @@ func visible(d *disk, world string) []have {
 func (m *Manager) resolverFor(s *session, world string) *resolver {
 	r := s.c.resolver(m.cfg.Languages)
 	r.features, r.caps, r.abi, r.world = m.cfg.Features, m.cfg.Capabilities, m.cfg.ABI, world
+	r.builtIn = m.cfg.BuiltIn
 	r.installed = visible(s.d, world)
 	r.refresh, r.skip, r.only = map[string]bool{}, map[string]bool{}, map[string]*Source{}
 	r.broken = func(rec *Installed) bool {

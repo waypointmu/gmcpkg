@@ -166,7 +166,10 @@ func (r Result) Failed() bool {
 // Compile compiles every GMCP+ source of a package folder: gmcp.xml and the XML files it names.
 // files is the folder's content. A file that is already compiled is left as it is, and checked.
 // Without gmcp.xml, Result has no files and only the checks of what is there.
-func Compile(files fs.FS) (Result, error) {
+func Compile(files fs.FS) (Result, error) { return CompileWith(files, nil) }
+
+// CompileWith is Compile with the art packs the checker resolved.
+func CompileWith(files fs.FS, packs Packs) (Result, error) {
 	r := Result{Files: map[string][]byte{}}
 	fail := func(file, code string, err error) {
 		r.Issues = append(r.Issues, Issue{File: file, Line: ErrorLine(err), Code: code, Message: err.Error()})
@@ -180,7 +183,7 @@ func Compile(files fs.FS) (Result, error) {
 		for _, p := range problems {
 			fail(p.File, "bad_file", p.Err)
 		}
-		r.Issues = append(r.Issues, Check(s, files)...)
+		r.Issues = append(r.Issues, CheckWith(s, files, packs)...)
 		return r, nil
 	}
 	if err != nil {
@@ -252,7 +255,7 @@ func Compile(files fs.FS) (Result, error) {
 			}
 		}
 	}
-	r.Issues = append(r.Issues, Check(set, files)...)
+	r.Issues = append(r.Issues, CheckWith(set, files, packs)...)
 	if err := put(JSONFile, g); err != nil {
 		return r, err
 	}

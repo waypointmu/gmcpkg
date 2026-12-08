@@ -20,15 +20,24 @@ const (
 
 // GMCP is gmcp.json (section 3.3.3).
 type GMCP struct {
-	Format     int      `json:"format"`
-	Kind       string   `json:"kind"`
-	Look       *Look    `json:"look,omitempty"`
-	Subscribe  []string `json:"subscribe,omitempty"`
-	Widgets    string   `json:"widgets,omitempty"`
-	WidgetDefs string   `json:"widgetDefs,omitempty"`
-	Views      []View   `json:"views,omitempty"`
-	Panels     []Panel  `json:"panels,omitempty"`
-	Routes     []Route  `json:"routes,omitempty"`
+	Format    int      `json:"format"`
+	Kind      string   `json:"kind"`
+	Look      *Look    `json:"look,omitempty"`
+	Subscribe []string `json:"subscribe,omitempty"`
+	// ArtPacks are the shared art packs, alias to pack id (section 3.2.24).
+	ArtPacks   map[string]string `json:"artPacks,omitempty"`
+	packLines  map[string]int
+	badPacks   []packDecl
+	Widgets    string  `json:"widgets,omitempty"`
+	WidgetDefs string  `json:"widgetDefs,omitempty"`
+	Views      []View  `json:"views,omitempty"`
+	Panels     []Panel `json:"panels,omitempty"`
+	Routes     []Route `json:"routes,omitempty"`
+}
+
+type packDecl struct {
+	alias string
+	line  int
 }
 
 // Look names a skin's look.
@@ -83,14 +92,18 @@ type Route struct {
 // Layout is a compiled layout.
 type Layout struct {
 	pos
-	artLine     int
-	Format      int               `json:"format"`
-	Kind        string            `json:"kind"`
-	ID          string            `json:"id"`
-	Version     string            `json:"version"`
-	Source      string            `json:"source,omitempty"`
-	SourceFnv   string            `json:"sourceFnv,omitempty"`
-	Art         string            `json:"art,omitempty"`
+	artLine   int
+	Format    int    `json:"format"`
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Version   string `json:"version"`
+	Source    string `json:"source,omitempty"`
+	SourceFnv string `json:"sourceFnv,omitempty"`
+	// Art is the drawing when it is a file of the package, and ArtPack when it is of a shared
+	// pack; the compiled member of both is "art". Drawing gives whichever there is.
+	Art         string            `json:"-"`
+	ArtPack     *ArtRef           `json:"-"`
+	ArtFallback *ArtRef           `json:"artFallback,omitempty"`
 	Tokens      map[string]string `json:"tokens,omitempty"`
 	Palettes    *Palettes         `json:"palettes,omitempty"`
 	Parts       []SVGPart         `json:"parts,omitempty"`
@@ -242,13 +255,16 @@ type Defs struct {
 type Def struct {
 	pos
 	artLine  int
-	ID       string    `json:"id"`
-	Fallback string    `json:"fallback,omitempty"`
-	Art      string    `json:"art"`
-	Props    []DefProp `json:"props,omitempty"`
-	Parts    []Part    `json:"parts,omitempty"`
-	Repeats  []Repeat  `json:"repeats,omitempty"`
-	Hits     []Hit     `json:"hits,omitempty"`
+	ID       string `json:"id"`
+	Fallback string `json:"fallback,omitempty"`
+	// Art and ArtPack are as in Layout; Fallback above is the widget, ArtFallback the drawing.
+	Art         string    `json:"-"`
+	ArtPack     *ArtRef   `json:"-"`
+	ArtFallback *ArtRef   `json:"artFallback,omitempty"`
+	Props       []DefProp `json:"props,omitempty"`
+	Parts       []Part    `json:"parts,omitempty"`
+	Repeats     []Repeat  `json:"repeats,omitempty"`
+	Hits        []Hit     `json:"hits,omitempty"`
 }
 
 // DefProp is a property of a definition.
@@ -262,6 +278,9 @@ type Part struct {
 	pos
 	Ref   string           `json:"ref,omitempty"`
 	Attrs map[string]Value `json:"attrs"`
+	// Art is drawn inside the layer, in place of its own elements (<part art>).
+	Art         *ArtRef `json:"art,omitempty"`
+	ArtFallback *ArtRef `json:"artFallback,omitempty"`
 }
 
 // Repeat draws a layer once per row.

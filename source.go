@@ -38,6 +38,9 @@ type BuildOptions struct {
 	// KeepXML ships a GMCP+ package's XML sources beside the compiled files, for clients that
 	// read only XML (SPEC.3 3.3.3, the transition).
 	KeepXML bool
+	// ArtPacks are folders of art libraries, to check the names a package or a skin takes
+	// from them.
+	ArtPacks []string
 }
 
 type ignoreRule struct {
@@ -210,7 +213,19 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 			}
 		}
 	}
-	if err := t.compileGMCP(dir, o); err != nil {
+	var m Manifest
+	if decode(man, &m) != nil {
+		m = Manifest{} // the manifest's own checks say what is wrong
+	}
+	packs, done, err := t.artPacksFor(m, o.ArtPacks)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if err := t.compileGMCP(dir, o, packs); err != nil {
+		return nil, err
+	}
+	if err := t.checkArt(m, packs); err != nil {
 		return nil, err
 	}
 	return t, addDocsIndex(man, t.payload)
@@ -219,7 +234,7 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 // compileGMCP gives a GMCP+ package its compiled forms (SPEC.3 3.2.22): gmcp.json and the
 // compiled layouts, catalogue and widget definitions replace the XML, and the profile names
 // gmcp.json. A folder that has only compiled files is checked and left alone.
-func (t *sourceTree) compileGMCP(dir string, o BuildOptions) error {
+func (t *sourceTree) compileGMCP(dir string, o BuildOptions, packs gmcpplus.Packs) error {
 	var m Manifest
 	if decode(t.manifest, &m) != nil {
 		return nil // the manifest's own checks say what is wrong
@@ -238,7 +253,7 @@ func (t *sourceTree) compileGMCP(dir string, o BuildOptions) error {
 	if xerr != nil && jerr != nil {
 		return nil // the profile names a missing file, which is reported as such
 	}
-	r, err := gmcpplus.Compile(files)
+	r, err := gmcpplus.CompileWith(files, packs)
 	if err != nil {
 		return FieldErrors{{"profiles." + gmcpplus.Profile, err.Error()}}
 	}

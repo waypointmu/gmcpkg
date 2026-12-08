@@ -7,9 +7,11 @@ import (
 
 const packID = "waypointmu/ship-art"
 
+var drawingJSON = `{"format":1,"source":"a.svg","source_sha256":"` + strings.Repeat("0", 64) + `","viewBox":[0,0,1,1],"layers":[{"id":"hull","box":[0,0,1,1]}]}`
+
 func artPack(t *testing.T, id, version string, files map[string]string) string {
 	if files == nil {
-		files = map[string]string{"scout.mudart": "{}", "unknown.mudart": "{}", "LICENSE": "x", "pics/A.PNG": "p"}
+		files = map[string]string{"scout.mudart": drawingJSON, "unknown.mudart": drawingJSON, "LICENSE": "x", "pics/A.PNG": "p"}
 	}
 	return source(t, `{"format":1,"id":"`+id+`","kind":"library","version":"`+version+`","title":"Ships",
 		"attributes":{"role":"art"}}`, files)
@@ -50,7 +52,7 @@ func TestArtLibraryHoldsNoCode(t *testing.T) {
 		}
 	}
 	// A library of another role is a library as before.
-	dir := source(t, `{"format":1,"id":"`+packID+`","kind":"library","version":"1.0.0","title":"S"}`, map[string]string{"a.mudart": "{}"})
+	dir := source(t, `{"format":1,"id":"`+packID+`","kind":"library","version":"1.0.0","title":"S"}`, map[string]string{"a.mudart": drawingJSON})
 	if r := must(CheckSource(dir, BuildOptions{})); len(r.Errors) == 0 {
 		t.Error("a code library without provides passed")
 	}

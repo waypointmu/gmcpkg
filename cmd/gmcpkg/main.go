@@ -23,7 +23,7 @@ const usage = `usage:
                     [-min-cert-version N] -out root-2.json
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json]
-  gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] SRC     check a source folder, list what ships
+  gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] [-art-pack DIR,...] SRC     check a source folder, list what ships
   gmcpkg build   -dir SRC -out NAME.mudcpk                                  unsigned, for developer mode
   gmcpkg --version
   gmcpkg open    -out DIR [-root R] FILE.mudcpk|FILE.wpkz        write it out as a source folder (installs nothing)
@@ -127,6 +127,7 @@ func run(args []string) error {
 		replace  = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
 		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
+		artPacks = f.String("art-pack", "", "art library folders to check names against, comma separated")
 		keepXML  = f.Bool("keep-xml", false, "ship a GMCP+ package's XML beside the compiled files")
 		asJSON   = f.Bool("json", false, "machine-readable output")
 		pkgVer   = f.String("pkg-version", "", "package version")
@@ -155,7 +156,7 @@ func run(args []string) error {
 	if *out == "" && cmd != "verify" && cmd != "check" {
 		return errors.New("-out is required")
 	}
-	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore, KeepXML: *keepXML}
+	opts := gmcpkg.BuildOptions{Ignore: list(*ignore), NoDefaults: *noIgnore, KeepXML: *keepXML, ArtPacks: list(*artPacks)}
 
 	switch cmd {
 	case "keygen":

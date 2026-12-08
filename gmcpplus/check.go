@@ -103,6 +103,7 @@ type checker struct {
 	line  int // of what is being checked
 	skin  bool
 	views []string
+	pack  packCheck
 	out   []Issue
 }
 
@@ -368,14 +369,20 @@ type Set struct {
 
 // Check applies the publisher's rules. files, which may be nil, is the package's content, to
 // check that the drawings exist.
-func Check(s Set, files fs.FS) []Issue {
-	c := &checker{}
+func Check(s Set, files fs.FS) []Issue { return CheckWith(s, files, nil) }
+
+// CheckWith is Check with the art packs the checker resolved, to check the names taken from
+// them.
+func CheckWith(s Set, files fs.FS, packs Packs) []Issue {
+	c := &checker{pack: packCheck{packs: packs}}
 	g := s.GMCP
 	if g == nil {
 		return nil
 	}
 	c.skin = g.Look != nil
-	c.file = "gmcp"
+	c.pack.aliases = g.ArtPacks
+	c.artPacks(g, files)
+	c.file, c.line = "gmcp", 0
 	c.views = []string{}
 	for _, v := range g.Views {
 		c.views = append(c.views, v.Name)
@@ -393,7 +400,7 @@ func Check(s Set, files fs.FS) []Issue {
 		for _, h := range l.Hits {
 			refs = append(refs, artRef{h.Ref, h.line})
 		}
-		c.art(files, l.Art, l.artLine, refs)
+		c.drawing(files, artUse{l.Drawing(), l.ArtFallback, l.artLine, refs}, false)
 	}
 	for _, v := range g.Views {
 		floor, classed := false, false
@@ -452,7 +459,7 @@ func Check(s Set, files fs.FS) []Issue {
 			if d.Fallback == "" {
 				c.warn("no_fallback", "widget definition %q has no fallback", d.ID)
 			}
-			if d.Art == "" {
+			if d.Drawing() == nil {
 				c.err("missing_file", "widget definition %q has no drawing", d.ID)
 			}
 			var refs []artRef
@@ -463,6 +470,7 @@ func Check(s Set, files fs.FS) []Issue {
 					for _, v := range p.Attrs {
 						c.value(v)
 					}
+					c.drawing(files, artUse{art: p.Art, fallback: p.ArtFallback, line: p.line}, true)
 				}
 			}
 			attrs(d.Parts)
@@ -478,7 +486,7 @@ func Check(s Set, files fs.FS) []Issue {
 				c.line = h.line
 				c.actions(h.On)
 			}
-			c.art(files, d.Art, d.artLine, refs)
+			c.drawing(files, artUse{d.Drawing(), d.ArtFallback, d.artLine, refs}, true)
 		}
 	}
 	return c.out

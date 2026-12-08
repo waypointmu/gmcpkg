@@ -293,7 +293,15 @@ func layout(e *element) *Layout {
 	for _, c := range e.children {
 		switch c.name {
 		case "art":
-			l.Art, l.artLine = artName(c.attr("src")), c.line
+			l.Art, l.ArtPack, l.artLine = "", nil, c.line
+			if r := compileRef(c.attr("src"), false); r != nil {
+				if r.Pack != "" {
+					l.ArtPack = r
+				} else {
+					l.Art = r.File
+				}
+			}
+			l.ArtFallback = compileRef(c.attr("fallback"), false)
 			l.node(c)
 		case "tokens":
 			tokensInto(tokens, c)
@@ -359,9 +367,14 @@ func compileLayout(text []byte, source string, lines bool) (*Layout, error) {
 func defPart(e *element) Part {
 	p := Part{pos: pos{e.line}, Attrs: map[string]Value{}}
 	for _, a := range e.attrs {
-		if a.Name.Local == "ref" {
+		switch a.Name.Local {
+		case "ref":
 			p.Ref = a.Value
-		} else {
+		case "art":
+			p.Art = compileRef(a.Value, true)
+		case "fallback":
+			p.ArtFallback = compileRef(a.Value, true)
+		default:
 			p.Attrs[a.Name.Local] = ParseDefValue(a.Value)
 		}
 	}
@@ -389,7 +402,15 @@ func compileDefs(text []byte, source string, lines bool) (*Defs, error) {
 			switch c.name {
 			case "art":
 				if !art {
-					def.Art, def.artLine, art = artName(c.attr("src")), c.line, true
+					def.artLine, art = c.line, true
+					if r := compileRef(c.attr("src"), true); r != nil {
+						if r.Pack != "" {
+							def.ArtPack = r
+						} else {
+							def.Art = r.File
+						}
+					}
+					def.ArtFallback = compileRef(c.attr("fallback"), true)
 				}
 			case "prop":
 				def.Props = append(def.Props, DefProp{c.attr("name"), c.attr("default")})
@@ -496,6 +517,22 @@ func compileGMCP(text []byte, lines bool) (*GMCP, []string, error) {
 		case "subscribe":
 			if p := c.attr("pkg"); p != "" {
 				g.Subscribe = append(g.Subscribe, p)
+			}
+		case "art-pack":
+			alias, id := c.attr("alias"), c.attr("id")
+			if g.ArtPacks == nil {
+				g.ArtPacks = map[string]string{}
+			}
+			if _, twice := g.ArtPacks[alias]; twice {
+				g.badPacks = append(g.badPacks, packDecl{alias, c.line})
+				continue
+			}
+			g.ArtPacks[alias] = id
+			if c.line > 0 {
+				if g.packLines == nil {
+					g.packLines = map[string]int{}
+				}
+				g.packLines[alias] = c.line
 			}
 		case "widgets":
 			g.Widgets = file(c.attr("file"))

@@ -104,8 +104,10 @@ type checker struct {
 	skin  bool // it may have no code
 	look  bool // it declares a look, so "show" may name a view that is not its own
 	views []string
-	pack  packCheck
-	out   []Issue
+	// listen is gmcp.xml's <listen> list, which a "gmcp:<name>" trigger must be within
+	listen []string
+	pack   packCheck
+	out    []Issue
 }
 
 func (c *checker) err(code, format string, a ...any) {
@@ -213,6 +215,20 @@ func (c *checker) node(n Node) (textports, slots int) {
 	return textports, slots
 }
 
+// triggers checks the gmcp:<name> triggers of an on attribute (section 3.2.17).
+func (c *checker) triggers(on string) {
+	for t := range strings.SplitSeq(on, "|") {
+		t = strings.TrimSpace(t)
+		name, ok := strings.CutPrefix(t, "gmcp:")
+		switch {
+		case strings.HasPrefix(t, "event:"):
+			c.err("unknown_trigger", "%q: a trigger for a game message is gmcp:<name>", t)
+		case ok && !Listened(c.listen, name):
+			c.err("not_listened", "%q: gmcp.xml has no <listen> covering it", t)
+		}
+	}
+}
+
 func (c *checker) layout(l *Layout, widgets bool) {
 	c.line = l.line
 	if l.ID == "" {
@@ -245,6 +261,7 @@ func (c *checker) layout(l *Layout, widgets bool) {
 	for _, a := range l.Animate {
 		c.line = a.line
 		c.opt(a.When)
+		c.triggers(a.On)
 		if !slices.Contains(Effects, a.Effect) {
 			c.err("unknown_effect", "%q", a.Effect)
 		}
@@ -279,6 +296,7 @@ func (c *checker) layout(l *Layout, widgets bool) {
 	for _, t := range l.Transitions {
 		c.line = t.line
 		motion(t.Ref, t.Ease, t.MS, t.To, t.From)
+		c.triggers(t.On)
 		if t.OnFinish != "" && c.skin {
 			c.err("skin_code", "a skin has no on-finish")
 		}
@@ -414,7 +432,18 @@ func CheckWith(s Set, files fs.FS, packs Packs) []Issue {
 	c.skin = c.look && !mayCall(files, g)
 	c.pack.aliases = g.ArtPacks
 	c.artPacks(g, files)
+	c.listen = g.Listen
 	c.file, c.line = "gmcp", 0
+	for i, n := range g.Listen {
+		c.line = 0
+		if i < len(g.listenLines) {
+			c.line = g.listenLines[i]
+		}
+		if !ValidListen(n) {
+			c.err("bad_listen", "%q is not a message name or a prefix ending in \".*\", or is under Core, Char.Login or GNext", n)
+		}
+	}
+	c.line = 0
 	c.views = []string{}
 	for _, v := range g.Views {
 		c.views = append(c.views, v.Name)

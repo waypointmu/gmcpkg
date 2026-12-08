@@ -24,6 +24,10 @@ type GMCP struct {
 	Kind      string   `json:"kind"`
 	Look      *Look    `json:"look,omitempty"`
 	Subscribe []string `json:"subscribe,omitempty"`
+	// Listen are the GMCP messages the package listens for: names, or prefixes ending in ".*"
+	// (section 3.3.3).
+	Listen      []string `json:"listen,omitempty"`
+	listenLines []int
 	// ArtPacks are the shared art packs, alias to pack id (section 3.2.24).
 	ArtPacks   map[string]string `json:"artPacks,omitempty"`
 	packLines  map[string]int

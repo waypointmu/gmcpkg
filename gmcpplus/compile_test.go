@@ -133,7 +133,7 @@ func TestSpecAdditions(t *testing.T) {
 	  <art src="art/x.svg"><transition ref="m" on="show" ms="0" from="opacity:0,y:14" to="fill:@color.a" ease="cubic(0,0,1,1)"/></art>
 	  <screen id="s"><vbox><state ref="b" on="hover" fill="#fff" scale="0.96"/><hit ref="h"><on event="click" sound="ui.select"/></hit></vbox>
 	   <art-state name="damaged" when="{@C:x}" when-in="hurt crit"/><play animation="beacon" when="{fn:calling}"/>
-	   <animate ref="e" effect="pulse" on="event:hit" for="300"/>
+	   <animate ref="e" effect="pulse" on="gmcp:Space.Event.Hit" for="300"/>
 	   <label text="{@C:load|si:W|map:0 W=idle,*=busy}"/></screen></layout>`), "")
 	if err != nil {
 		t.Fatal(err)

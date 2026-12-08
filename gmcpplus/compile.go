@@ -518,6 +518,11 @@ func compileGMCP(text []byte, lines bool) (*GMCP, []string, error) {
 			if p := c.attr("pkg"); p != "" {
 				g.Subscribe = append(g.Subscribe, p)
 			}
+		case "listen":
+			if n := c.attr("name"); n != "" {
+				g.Listen = append(g.Listen, n)
+				g.listenLines = append(g.listenLines, c.line)
+			}
 		case "art-pack":
 			alias, id := c.attr("alias"), c.attr("id")
 			if g.ArtPacks == nil {

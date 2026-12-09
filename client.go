@@ -150,6 +150,9 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		if _, certificated := sig["path"]; certificated {
 			// A certificate path is always verified when present.
 			path := paths(sig)
+			if c.Chain == nil {
+				return nil, coded("uncertified", "repository %s: no root is built in, so its certificate cannot be checked", name)
+			}
 			if len(rm.Scope.Namespaces) == 0 {
 				return nil, fmt.Errorf("repository %s: a certificate with no namespaces certifies nothing", name)
 			}
@@ -169,13 +172,16 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			s.certified = true
 		} else if opt.Fingerprint != id {
 			if err := c.repoRotated(files, rm, opt.Fingerprint, id); err != nil {
-				return nil, err
+				if opt.Fingerprint == "" {
+					return nil, coded("uncertified", "%w", err)
+				}
+				return nil, coded("key_mismatch", "%w", err)
 			}
 			s.RotatedFrom = opt.Fingerprint
 		}
 		expires, err := parseTime(rm.Expires)
 		if err != nil || c.Now().After(expires) {
-			return nil, errors.New("repository manifest has expired")
+			return nil, coded("expired", "repository manifest has expired")
 		}
 		// A certified repository keeps its identity when its key is renewed; any other is
 		// its key. One key may sign several repositories.
@@ -369,7 +375,7 @@ func (c *Client) Verify(p *Package, src *Source) (Path, error) {
 		return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", m.ID)
 	}
 	if r, ok := c.State.Revocations[keyID]; ok {
-		return "", fmt.Errorf("signer is revoked (%s)", r.Reason)
+		return "", coded("blocked", "signer is revoked (%s)", r.Reason)
 	}
 	if src == nil || !src.trusted {
 		return DataOnly, nil

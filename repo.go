@@ -118,6 +118,7 @@ type RepoOptions struct {
 	Now, Expires   time.Time
 	Signer         Key
 	Cert           Object   // nil for a self-hosted repository without a certificate
+	Parents        []Object // the certificates above Cert, when it was issued by an intermediate
 	Roots          []Object // root chain, written to root/<n>.json
 	Revocations    []Object
 	// Rotation, from Rotate, hands a self-hosted repository over from its previous key to
@@ -300,7 +301,7 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 	}
 	sig := Object{"scheme": "ed25519", "key_id": o.Signer.ID(), "public_key": o.Signer.Public(), "signed_at": stamp(o.Now), "repo_sha256": mh}
 	if o.Cert != nil {
-		sig["path"] = []any{o.Cert}
+		sig["path"] = pathOf(o.Cert, o.Parents)
 	}
 	if err := o.Signer.signOne("repo", sig); err != nil {
 		return err

@@ -32,6 +32,13 @@ const usage = `usage:
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
   gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] [-rotation rotation.json] [-replace] FILE.mudcpk...
+  gmcpkg certify ... [-days N] [-attestations sole] [-kinds doc,script]   (the certificate lasts N days, at most 365)
+  gmcpkg sign-record tool-release -key K -cert cert.json -id ID -pkg-version V -sequence N -sums SHA256SUMS -out SHA256SUMS.sig.json [-platforms a,b] [-root R]
+  gmcpkg verify-record tool-release -root R[,R2] -record SHA256SUMS.sig.json -sums SHA256SUMS -id ID [-revocations FILE|-fetch-revocations] [-min-sequence N] [-min-version V]
+  gmcpkg key-check -key K                 (opens a key with GMCPKG_PASSPHRASE and prints its id)
+  gmcpkg key-rekey -key K -out K2         (re-encrypts: GMCPKG_PASSPHRASE old, GMCPKG_NEW_PASSPHRASE new)
+  gmcpkg seal -in F -out F.sealed -label L   (encrypts any file with GMCPKG_PASSPHRASE); gmcpkg unseal -in F.sealed [-out F]
+  gmcpkg cert-check -root R -cert C -key K -id ID [-revocations FILE]
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
 
@@ -104,37 +111,51 @@ func run(args []string) error {
 		fmt.Println("gmcpkg", buildVersion())
 		return nil
 	}
+	if cmd == "key-check" || cmd == "key-rekey" || cmd == "cert-check" || cmd == "seal" || cmd == "unseal" {
+		return keyAdminCommand(cmd, args[1:])
+	}
+	if cmd == "sign-record" || cmd == "verify-record" {
+		return recordCommand(cmd, args[1:])
+	}
+	if cmd == "host" {
+		os.Exit(hostMain(args[1:], os.Stdout, os.Stderr, os.Stdin))
+	}
 	if slices.Contains(managerCommands, cmd) {
 		return manage(cmd, args[1:], os.Stdout)
 	}
 	f := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	var (
-		out      = f.String("out", "", "output")
-		keyPath  = f.String("key", "", "key file")
-		rootPath = f.String("root", "", "root version file(s), comma separated, oldest first")
-		certPath = f.String("cert", "", "certificate")
-		subject  = f.String("subject", "", "key file to certify")
-		ns       = f.String("namespaces", "", "comma separated")
-		dir      = f.String("dir", ".", "source folder")
-		id       = f.String("id", "", "repository id")
-		seq      = f.Int("sequence", 0, "repository sequence, higher every publish")
-		revs     = f.String("revocations", "", "revocation files, comma separated")
-		target   = f.String("target", "", "key id to revoke")
-		revURL   = f.String("revocations-url", "", "https address of the revocation list, kept in the root")
-		minCert  = f.Int("min-cert-version", 0, "refuse certificates of root versions before this one")
-		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
-		rotation = f.String("rotation", "", "rotation record to carry")
-		wpkz     = f.Bool("wpkz", false, "also post tar+zstd renditions")
-		replace  = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
-		ignore   = f.String("ignore", "", "further patterns that do not ship, comma separated")
-		noIgnore = f.Bool("no-default-ignore", false, "ship what is left out by default")
-		artPacks = f.String("art-pack", "", "art library folders to check names against, comma separated")
-		with     = f.String("with", "", "releases of dependencies in the same namespace, to check they link, comma separated")
-		keepXML  = f.Bool("keep-xml", false, "ship a GMCP+ package's XML beside the compiled files")
-		asJSON   = f.Bool("json", false, "machine-readable output")
-		pkgVer   = f.String("pkg-version", "", "package version")
-		data     = f.String("data", os.Getenv("GMCPKG_DATA"), "data folder, for opening from a source")
-		fromSrc  = f.String("from", "", "source name or repository location")
+		out        = f.String("out", "", "output")
+		keyPath    = f.String("key", "", "key file")
+		rootPath   = f.String("root", "", "root version file(s), comma separated, oldest first")
+		certPath   = f.String("cert", "", "certificate, or the path: own certificate first, then each one above it, up to the one the root issued (comma separated)")
+		issuerCert = f.String("issuer-cert", "", "certify/revoke: the issuing key is an intermediate; its own certificate path (comma separated, its own first)")
+		role       = f.String("role", "sole-signer", "certify: sole-signer or intermediate")
+		subject    = f.String("subject", "", "key file to certify")
+		ns         = f.String("namespaces", "", "comma separated")
+		attest     = f.String("attestations", "sole", "certify: attestations granted, comma separated (must include sole)")
+		kinds      = f.String("kinds", "", "certify: narrow the certificate to these package kinds, comma separated")
+		days       = f.Int("days", 365, "certify: days the certificate lasts (at most 365)")
+		dir        = f.String("dir", ".", "source folder")
+		id         = f.String("id", "", "repository id")
+		seq        = f.Int("sequence", 0, "repository sequence, higher every publish")
+		revs       = f.String("revocations", "", "revocation files, comma separated")
+		target     = f.String("target", "", "key id to revoke")
+		revURL     = f.String("revocations-url", "", "https address of the revocation list, kept in the root")
+		minCert    = f.Int("min-cert-version", 0, "refuse certificates of root versions before this one")
+		reason     = f.String("reason", "compromised", "rotated, expired, compromised or retired")
+		rotation   = f.String("rotation", "", "rotation record to carry")
+		wpkz       = f.Bool("wpkz", false, "also post tar+zstd renditions")
+		replace    = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
+		ignore     = f.String("ignore", "", "further patterns that do not ship, comma separated")
+		noIgnore   = f.Bool("no-default-ignore", false, "ship what is left out by default")
+		artPacks   = f.String("art-pack", "", "art library folders to check names against, comma separated")
+		with       = f.String("with", "", "releases of dependencies in the same namespace, to check they link, comma separated")
+		keepXML    = f.Bool("keep-xml", false, "ship a GMCP+ package's XML beside the compiled files")
+		asJSON     = f.Bool("json", false, "machine-readable output")
+		pkgVer     = f.String("pkg-version", "", "package version")
+		data       = f.String("data", os.Getenv("GMCPKG_DATA"), "data folder, for opening from a source")
+		fromSrc    = f.String("from", "", "source name or repository location")
 	)
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -170,7 +191,7 @@ func run(args []string) error {
 		}
 		s := &gmcpkg.Signing{Public: info.Public, Now: now}
 		if *certPath != "" {
-			if s.Cert, err = readObject(*certPath); err != nil {
+			if s.Cert, s.Parents, err = readCerts(*certPath); err != nil {
 				return nil, err
 			}
 		}
@@ -254,17 +275,39 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		r, err := roots()
+		// only the public part of the key being certified is needed: no passphrase for it
+		sub, err := gmcpkg.InspectKeyFile(*subject)
 		if err != nil {
 			return err
 		}
-		sub, err := gmcpkg.LoadKey(*subject, pass)
-		if err != nil {
-			return err
+		if *days < 1 || *days > 365 {
+			return errors.New("-days is from 1 to 365")
 		}
-		o, err := gmcpkg.CertifySole(k, len(r), sub.Public(), list(*ns), now, now.AddDate(1, 0, 0))
-		if err != nil {
-			return err
+		scope := gmcpkg.Scope{Namespaces: list(*ns), Attestations: list(*attest), Kinds: list(*kinds)}
+		var o gmcpkg.Object
+		if *issuerCert != "" {
+			// the issuing key is an intermediate: it issues below its own certificate
+			ic, ip, err := readCerts(*issuerCert)
+			if err != nil {
+				return err
+			}
+			o, err = gmcpkg.CertifyUnder(k, append([]gmcpkg.Object{ic}, ip...), *role, sub.Public, scope, now, now.AddDate(0, 0, *days))
+			if err != nil {
+				return err
+			}
+		} else {
+			r, err := roots()
+			if err != nil {
+				return err
+			}
+			if *role == "intermediate" {
+				o, err = gmcpkg.CertifyIntermediate(k, len(r), sub.Public, scope, now, now.AddDate(0, 0, *days))
+			} else {
+				o, err = gmcpkg.CertifySoleScope(k, len(r), sub.Public, scope, now, now.AddDate(0, 0, *days))
+			}
+			if err != nil {
+				return err
+			}
 		}
 		return writeObject(*out, o)
 	case "revoke":
@@ -272,9 +315,21 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		o, err := gmcpkg.Revoke(k, *target, *reason, now, false)
-		if err != nil {
-			return err
+		var o gmcpkg.Object
+		if *issuerCert != "" {
+			ic, ip, err := readCerts(*issuerCert)
+			if err != nil {
+				return err
+			}
+			o, err = gmcpkg.RevokeUnder(k, append([]gmcpkg.Object{ic}, ip...), *target, *reason, now, false)
+			if err != nil {
+				return err
+			}
+		} else {
+			o, err = gmcpkg.Revoke(k, *target, *reason, now, false)
+			if err != nil {
+				return err
+			}
 		}
 		return writeObject(*out, o)
 	case "pack":
@@ -282,12 +337,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		var cert gmcpkg.Object
-		if *certPath != "" {
-			if cert, err = readObject(*certPath); err != nil {
-				return err
-			}
+		cert, parents, err := readCerts(*certPath)
+		if err != nil {
+			return err
 		}
+		opts.Parents = parents
 		records := map[string]gmcpkg.Object{}
 		if *rotation != "" {
 			if records["rotation"], err = readObject(*rotation); err != nil {
@@ -438,7 +492,7 @@ func run(args []string) error {
 		}
 		if *certPath != "" {
 			o.Role = "registry"
-			if o.Cert, err = readObject(*certPath); err != nil {
+			if o.Cert, o.Parents, err = readCerts(*certPath); err != nil {
 				return err
 			}
 			if o.Roots, err = roots(); err != nil {
@@ -476,6 +530,19 @@ func run(args []string) error {
 			return err
 		}
 		c := gmcpkg.NewClient(chain, "any", "0.0.0")
+		if *revs != "" {
+			var rb [][]byte
+			for _, rp := range strings.Split(*revs, ",") {
+				b, err := os.ReadFile(strings.TrimSpace(rp))
+				if err != nil {
+					return err
+				}
+				rb = append(rb, b)
+			}
+			if err := c.State.Revocations.AddRevocationFiles(chain, rb); err != nil {
+				return fmt.Errorf("-revocations: %w", err)
+			}
+		}
 		for _, p := range f.Args() {
 			b, err := os.ReadFile(p)
 			if err != nil {
@@ -494,4 +561,24 @@ func run(args []string) error {
 		return nil
 	}
 	return errors.New(usage)
+}
+
+// readCerts reads a certificate path given as a comma separated list of files, the signer's own certificate first and
+// the one the root issued last (document 12, section 4). The first is the certificate, the rest its parents.
+func readCerts(spec string) (cert gmcpkg.Object, parents []gmcpkg.Object, err error) {
+	if spec == "" {
+		return nil, nil, nil
+	}
+	for i, f := range strings.Split(spec, ",") {
+		o, err := readObject(strings.TrimSpace(f))
+		if err != nil {
+			return nil, nil, err
+		}
+		if i == 0 {
+			cert = o
+		} else {
+			parents = append(parents, o)
+		}
+	}
+	return cert, parents, nil
 }

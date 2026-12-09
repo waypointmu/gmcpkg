@@ -34,6 +34,9 @@ const SecretKeyMessage = "this is a private key: move it out of the package fold
 
 // BuildOptions adjusts which files of a source folder ship.
 type BuildOptions struct {
+	// Parents are the certificates above Cert when the signer was certified through an intermediate, nearest first,
+	// ending with the one the root issued (document 12, section 4).
+	Parents    []Object
 	Ignore     []string // further patterns, after the ignore file's
 	NoDefaults bool
 	// KeepXML ships a GMCP+ package's XML sources beside the compiled files, for clients that
@@ -448,15 +451,15 @@ func PackFolder(dir string, signer Key, cert Object, now time.Time, records map[
 	if err != nil {
 		return nil, err
 	}
-	return sign(mb, t.payload, signer, cert, now, records)
+	return sign(mb, t.payload, signer, cert, o.Parents, now, records)
 }
 
 // sign adds the author record and writes the archive.
-func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, now time.Time, records map[string]Object) ([]byte, error) {
+func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, parents []Object, now time.Time, records map[string]Object) ([]byte, error) {
 	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
 		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
 	if cert != nil {
-		rec["path"] = []any{cert}
+		rec["path"] = pathOf(cert, parents)
 	}
 	if err := signer.signOne("author", rec); err != nil {
 		return nil, err
@@ -469,4 +472,13 @@ func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, now tim
 		all[name] = r
 	}
 	return writeArchive(mb, payload, all)
+}
+
+// pathOf is the "path" member of a signed record: the signer's certificate, then those above it.
+func pathOf(cert Object, parents []Object) []any {
+	out := []any{cert}
+	for _, p := range parents {
+		out = append(out, p)
+	}
+	return out
 }

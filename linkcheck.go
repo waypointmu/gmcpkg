@@ -16,9 +16,10 @@ import (
 
 // Signing is who a source folder will be signed by (BuildOptions.Signing).
 type Signing struct {
-	Public   string // Key.Public or KeyFileInfo.Public
-	Cert     Object // the certificate it will be packed with, if any
-	Rotation Object // the rotation record it will carry, if any
+	Public   string   // Key.Public or KeyFileInfo.Public
+	Cert     Object   // the certificate it will be packed with, if any
+	Parents  []Object // the certificates above Cert, when it was issued by an intermediate
+	Rotation Object   // the rotation record it will carry, if any
 	// Chain checks certificates. Without it a certificate is taken at its word.
 	Chain *Chain
 	Now   time.Time // the zero value is now
@@ -87,7 +88,7 @@ func wouldLink(id string, s Signing, dependency *Package) LinkReason {
 		return LinkBadSignature
 	}
 	mine := publisher{id: id, key: key, certified: s.Cert != nil, rotation: s.Rotation}
-	if s.Cert != nil && s.Chain != nil && CheckCertificate(s.Chain, nil, s.Cert, s.Public, id, s.Now) != nil {
+	if s.Cert != nil && s.Chain != nil && CheckPath(s.Chain, nil, append([]Object{s.Cert}, s.Parents...), s.Public, id, s.Now) != nil {
 		return LinkBadSignature
 	}
 	certified := s.Chain.Reserved(id) || s.Chain.Reserved(theirs.id)

@@ -182,6 +182,11 @@ func (c *checker) actions(as []Action) {
 				c.err("unknown_view", "show names %q, which is not a view", s)
 			}
 		}
+		if a.Send != "" {
+			if why := BadSend(a.Send); why != "" {
+				c.err("bad_send", "%s", why)
+			}
+		}
 		c.opt(a.To)
 		c.opt(a.Show)
 		c.args(a.Args)

@@ -138,7 +138,7 @@ func compileArgs(raw string) any {
 }
 
 func action(e *element) Action {
-	return Action{pos: pos{e.line}, Event: e.attr("event"), Cmd: e.attr("cmd"), Args: compileArgs(e.attr("args")), Set: e.attr("set"),
+	return Action{pos: pos{e.line}, Event: e.attr("event"), Cmd: e.attr("cmd"), Send: e.attr("send"), Args: compileArgs(e.attr("args")), Set: e.attr("set"),
 		To: optValue(e.attr("to")), Show: optValue(e.attr("show")), Emit: e.attr("emit"), Sound: e.attr("sound")}
 }
 

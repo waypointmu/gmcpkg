@@ -239,6 +239,8 @@ type Action struct {
 	pos
 	Event string `json:"event"`
 	Cmd   string `json:"cmd,omitempty"`
+	// Send is a command line sent as the player would type it (SPEC.3 3.2.6): a literal.
+	Send  string `json:"send,omitempty"`
 	Args  any    `json:"args,omitempty"`
 	Set   string `json:"set,omitempty"`
 	To    *Value `json:"to,omitempty"`

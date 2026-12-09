@@ -63,13 +63,18 @@ func hostFail(w io.Writer, code string, err error) int {
 func hostMain(args []string, realOut, stderr io.Writer, stdin io.Reader) (status int) {
 	collected := &bytes.Buffer{}
 	stdout := io.Writer(collected)
-	var lifelineHit, flushed atomic.Bool
+	var lifelineHit, flushed, lifelineOn atomic.Bool
 	finished := make(chan struct{})
 	lifelineEnv := hostEnv{Contract: gmcpkg.HostContract, Error: &hostErr{Code: "lifeline", Message: "the caller went away (standard input closed), so the command was cancelled"}}
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintln(stderr, "gmcpkg host: internal error:", r)
 			status = 1
+		}
+		if lifelineOn.Load() && !lifelineHit.Load() {
+			// A fast command can finish before the watcher has read an already-closed standard input. Give it a moment, so a
+			// caller that was already gone is reported the same way on every machine.
+			time.Sleep(25 * time.Millisecond)
 		}
 		close(finished)
 		if flushed.CompareAndSwap(false, true) {
@@ -130,6 +135,7 @@ func hostMain(args []string, realOut, stderr io.Writer, stdin io.Reader) (status
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	if *lifeline && stdin != nil {
+		lifelineOn.Store(true)
 		// The caller keeps the write end of a pipe on our standard input. When it dies, the operating system closes that end
 		// on every platform, and this reads EOF (or an error): the caller is gone.
 		go func() {

@@ -35,6 +35,7 @@
     "targets",
     "permissions",
     "autorun",
+    "buildable",
     "attributes",
     "settings",
     "source",

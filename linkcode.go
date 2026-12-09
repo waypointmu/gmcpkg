@@ -77,7 +77,7 @@ func (m *Manager) LinkedCode(world, dependent, dependency string) (*LinkedCode, 
 		return nil, &NotLinkedError{dependent, dependency, LinkNotDeclared}
 	}
 	l := links[i]
-	if !l.Linked {
+	if !l.Linked { // a read-only link (Link.ReadOnly) is not one: no code is shared across publishers
 		return nil, &NotLinkedError{dependent, dependency, l.Reason}
 	}
 	base, err := m.Load(world, dependency)

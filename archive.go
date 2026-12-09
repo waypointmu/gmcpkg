@@ -223,6 +223,10 @@ type Manifest struct {
 	Profiles  map[string]Profile `json:"profiles,omitempty"`
 	Settings  []Setting          `json:"settings,omitempty"`
 	Autorun   *bool              `json:"autorun,omitempty"` // nil means true
+	// Buildable lists the kinds of dependent that another publisher may link to this package
+	// read-only (ADR 0001 of the package standard): "skin", "look" and "art". Absent, it is closed.
+	// Being in the manifest, it is covered by this package's author signature.
+	Buildable []string `json:"buildable,omitempty"`
 	// Attributes describe the package for browsing and placing it in an interface. They
 	// grant nothing and never name a place to write (part II, section 6A).
 	Attributes map[string]any `json:"attributes,omitempty"`

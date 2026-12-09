@@ -46,6 +46,9 @@ type Change struct {
 	Provider    string `json:"provider,omitempty"` // a format provider's change
 	// UsesCodeOf are the linked packages whose code this one would use.
 	UsesCodeOf []string `json:"uses_code_of,omitempty"`
+	// ReadsDataOf are the packages of another publisher it would only read, read-only: their
+	// published data and widget definitions, not their code. The question says so.
+	ReadsDataOf []string `json:"reads_data_of,omitempty"`
 
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`

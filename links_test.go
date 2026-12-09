@@ -466,3 +466,79 @@ func TestWorldPackWithALook(t *testing.T) {
 		t.Fatal("a package with no look is no skin")
 	}
 }
+
+// A base's own signed manifest lets other publishers' codeless packages read it, and only read
+// it (package standard ADR 0001).
+func buildableBase(t *testing.T, id string, kinds string) string {
+	return pkgSpec{id: id, version: "1.0.0", extra: `,
+		"permissions":[{"name":"send","reason":"to act"}],"buildable":` + kinds}.app(t)
+}
+
+func (b linkBench) wantReadOnly(id string) Link {
+	b.t.Helper()
+	l := b.link("", id)
+	if l.Linked || !l.ReadOnly || l.Reason != LinkReadOnly || l.Warning != "" {
+		b.t.Fatalf("%s: want a read-only link, got %+v", id, l)
+	}
+	return l
+}
+
+func TestBuildableBaseLinksOtherPublishersReadOnly(t *testing.T) {
+	b := newLinkBench(t)
+	owner, stranger := must(NewKey()), must(NewKey())
+	b.open(Approval{}, must(Pack(buildableBase(t, "game/basic", `["skin"]`), owner, nil, t0)))
+
+	// a stranger's skin, in the base's namespace or another: read-only, told so, never a code link
+	p := b.open(Approval{}, must(Pack(face(t, "game/theirs", needBase), stranger, nil, t0)))
+	b.wantReadOnly("game/theirs")
+	if !slices.ContainsFunc(p.Plan.Changes, func(c Change) bool { return slices.Contains(c.ReadsDataOf, "game/basic") }) {
+		t.Fatalf("the player was not told it only reads: %+v", p.Plan.Changes)
+	}
+	b.open(Approval{}, must(Pack(face(t, "else/theirs", needBase), stranger, nil, t0)))
+	b.wantReadOnly("else/theirs")
+	if _, err := b.m.LinkedCode("", "game/theirs", "game/basic"); err == nil {
+		t.Fatal("code was shared across publishers")
+	} else if nl := new(NotLinkedError); !errors.As(err, &nl) || nl.Reason != LinkReadOnly {
+		t.Fatalf("%v", err)
+	}
+
+	// the same publisher still links fully
+	b.open(Approval{}, must(Pack(face(t, "game/ours", needBase), owner, nil, t0)))
+	b.want("game/ours", "")
+
+	// a package with code of its own is not a skin: it stays unlinked
+	b.open(Approval{}, must(Pack(pkgSpec{id: "game/coder", version: "1.0.0", extra: `,"requires":[` + needBase + `]`}.app(t), stranger, nil, t0)))
+	b.want("game/coder", LinkOtherPublisher)
+
+	// no signature, no link
+	b.open(Approval{}, must(Build(face(t, "game/plain", needBase), BuildOptions{})))
+	b.want("game/plain", LinkUnsigned)
+}
+
+func TestBaseThatDoesNotListTheKindStaysClosed(t *testing.T) {
+	b := newLinkBench(t)
+	owner, stranger := must(NewKey()), must(NewKey())
+	b.open(Approval{}, must(Pack(buildableBase(t, "game/basic", `["look"]`), owner, nil, t0)))
+	b.open(Approval{}, must(Pack(face(t, "game/theirs", needBase), stranger, nil, t0)))
+	b.want("game/theirs", LinkOtherPublisher) // a skin, and only looks are listed
+	b.open(Approval{}, must(Pack(face(t, "else/theirs", needBase), stranger, nil, t0)))
+	b.want("else/theirs", LinkOtherNamespace)
+}
+
+func TestBuildableIsChecked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		manifest string
+		ok       bool
+	}{
+		"kinds":        {buildableBase(t, "game/basic", `["skin","look","art"]`), true},
+		"unknown kind": {buildableBase(t, "game/basic", `["code"]`), false},
+		"twice":        {buildableBase(t, "game/basic", `["skin","skin"]`), false},
+		"not a base": {source(t, `{"format":1,"id":"game/face","kind":"skin","version":"1.0.0","title":"Face",
+			"targets":[{"platform":"mudlet","versions":">=4.17"}],"buildable":["skin"]}`, map[string]string{"face.txt": "x\n"}), false},
+	} {
+		_, err := Build(tc.manifest, BuildOptions{})
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

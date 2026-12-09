@@ -97,6 +97,16 @@ func (m Manifest) problems() FieldErrors {
 		m.Scope != "" && m.Scope != "world" && m.Scope != "global" {
 		e.add("scope", "bad scope: world, global or both")
 	}
+	if len(m.Buildable) > 0 {
+		switch {
+		case m.Kind != "world" && m.Kind != "library":
+			e.add("buildable", "only a world package or a library may be built on")
+		case !unique(m.Buildable):
+			e.add("buildable", "a kind is listed twice")
+		case slices.ContainsFunc(m.Buildable, func(k string) bool { return !slices.Contains(buildableKinds, k) }):
+			e.add("buildable", "the kinds are %s", strings.Join(buildableKinds, ", "))
+		}
+	}
 	art := m.IsArtLibrary()
 	if art {
 		m.checkArtLibrary(&e)

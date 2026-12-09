@@ -28,19 +28,51 @@ const (
 	LinkNotCertified   LinkReason = "not_certified"   // a certified namespace, and one is not certified for it
 	LinkOtherPublisher LinkReason = "other_publisher" // different keys, with no hand-over between them
 	LinkNotDeclared    LinkReason = "not_declared"    // not required by id; only in a NotLinkedError
+	// LinkReadOnly is a link of another publisher's codeless package to a base that allows it
+	// (Manifest.Buildable). It is not a full link: Linked is false, so a host that does not know
+	// the case shares nothing. See Link.ReadOnly.
+	LinkReadOnly LinkReason = "read_only"
 )
 
 // Link is one package that a package requires by id, and whether the two are linked now.
 type Link struct {
-	Dependent string     `json:"dependent"`
-	ID        string     `json:"id"`                // the dependency, as the manifest names it
-	Version   string     `json:"version,omitempty"` // the installed release
-	World     string     `json:"world,omitempty"`   // where it is installed: "" is the shared library
-	Optional  bool       `json:"optional,omitempty"`
-	Linked    bool       `json:"linked"`
-	Reason    LinkReason `json:"reason,omitempty"`
+	Dependent string `json:"dependent"`
+	ID        string `json:"id"`                // the dependency, as the manifest names it
+	Version   string `json:"version,omitempty"` // the installed release
+	World     string `json:"world,omitempty"`   // where it is installed: "" is the shared library
+	Optional  bool   `json:"optional,omitempty"`
+	Linked    bool   `json:"linked"`
+	// ReadOnly is set, with Linked false and Reason LinkReadOnly, when the dependent is of
+	// another publisher and the base lists its kind in Buildable: it may use the base's published
+	// data, widget definitions, tokens and palettes, and nothing else. No calls to the base's code,
+	// no use of its UI, never its permissions, settings, secrets or storage.
+	ReadOnly bool       `json:"read_only,omitempty"`
+	Reason   LinkReason `json:"reason,omitempty"`
 	// Warning is for the player: set when two packages of one namespace are not linked.
 	Warning string `json:"warning,omitempty"`
+}
+
+// buildableKinds are the values of Manifest.Buildable.
+var buildableKinds = []string{"skin", "look", "art"}
+
+// dependentKind is the kind of dependent a package is for Manifest.Buildable, or "" when it
+// cannot link read-only: only a package with no code of its own can.
+func dependentKind(m Manifest) string {
+	switch {
+	case m.Kind == "skin":
+		return "skin"
+	case m.IsArtLibrary():
+		return "art"
+	case m.Kind == "world" && len(m.Entries) == 0 && len(m.Permissions) == 0:
+		return "look"
+	}
+	return ""
+}
+
+// buildableBy reports whether the base lets this dependent link to it read-only.
+func buildableBy(dependent, base Manifest) bool {
+	k := dependentKind(dependent)
+	return k != "" && slices.Contains(base.Buildable, k)
 }
 
 func namespaceOf(id string) string {
@@ -182,10 +214,19 @@ func (m *Manager) links(d *disk, world string, rec *Installed, pkg *Package) ([]
 			continue
 		}
 		l := Link{Dependent: rec.ID, ID: n.ID, Optional: n.Optional}
-		art := false
+		art, readOnly := false, false
 		why, err := func() (LinkReason, error) {
-			if namespaceOf(n.ID) != namespaceOf(rec.ID) {
-				return LinkOtherNamespace, nil
+			cross := namespaceOf(n.ID) != namespaceOf(rec.ID)
+			if cross {
+				// another namespace links only read-only, to a base that allows it
+				base, err := d.find(world, n.ID)
+				if err != nil {
+					return LinkOtherNamespace, nil
+				}
+				basePkg, _, err := m.stored(base)
+				if err != nil || !buildableBy(pkg.Manifest, basePkg.Manifest) {
+					return LinkOtherNamespace, nil
+				}
 			}
 			dep, err := d.find(world, n.ID)
 			if err != nil {
@@ -214,13 +255,26 @@ func (m *Manager) links(d *disk, world string, rec *Installed, pkg *Package) ([]
 					return "", err
 				}
 			}
-			return m.signedAlike(d, c, releaseOf(rec, pkg), releaseOf(dep, depPkg)), nil
+			why := m.signedAlike(d, c, releaseOf(rec, pkg), releaseOf(dep, depPkg))
+			if cross && why == "" || (why == LinkOtherPublisher || why == LinkNotCertified) && buildableBy(pkg.Manifest, depPkg.Manifest) {
+				// both are signed and valid, but not one publisher's: the base allows this one to read it
+				a, aWhy := publisherOf(c, pkg, releaseOf(rec, pkg).unverified, releaseOf(rec, pkg).listed)
+				b, bWhy := publisherOf(c, depPkg, releaseOf(dep, depPkg).unverified, releaseOf(dep, depPkg).listed)
+				if aWhy == "" && bWhy == "" && a.key != "" && b.key != "" {
+					readOnly = true
+					return LinkReadOnly, nil
+				}
+			}
+			if cross {
+				return LinkOtherNamespace, nil // not read-only: nothing is shared across namespaces
+			}
+			return why, nil
 		}()
 		if err != nil {
 			return nil, err
 		}
-		l.Linked, l.Reason = why == "", why
-		if !art { // an art library is drawn from whether or not it is linked
+		l.Linked, l.Reason, l.ReadOnly = why == "", why, readOnly
+		if !art && !readOnly { // an art library is drawn from whether or not it is linked
 			l.Warning = linkWarning(rec.ID, n.ID, why)
 		}
 		out = append(out, l)
@@ -252,7 +306,14 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 	check := func(dependent release, world string) {
 		man := dependent.pkg.Manifest
 		for _, n := range man.Requires {
-			if n.ID == "" || n.ID == man.ID || namespaceOf(n.ID) != namespaceOf(man.ID) {
+			if n.ID == "" || n.ID == man.ID {
+				continue
+			}
+			if namespaceOf(n.ID) != namespaceOf(man.ID) {
+				// another namespace: read-only, and only to a base that allows it
+				if base := m.baseManifest(d, planned, world, n.ID); base != nil && buildableBy(man, *base) {
+					p.readsData(recordKey(world, man.ID), n.ID)
+				}
 				continue
 			}
 			var dependency release
@@ -274,7 +335,13 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 			if dependency.pkg.Manifest.IsArtLibrary() || !InRange(dependency.pkg.Manifest.Version, n.Version) {
 				continue
 			}
-			if why := m.signedAlike(d, c, dependent, dependency); why != "" {
+			if why := m.signedAlike(d, c, dependent, dependency); why == LinkOtherPublisher || why == LinkNotCertified {
+				if buildableBy(man, dependency.pkg.Manifest) {
+					p.readsData(recordKey(world, man.ID), n.ID) // a read-only link, not a warning
+				} else {
+					p.warn(linkWarning(man.ID, n.ID, why))
+				}
+			} else if why != "" {
 				p.warn(linkWarning(man.ID, n.ID, why))
 			} else if len(dependency.pkg.Manifest.Entries) > 0 {
 				p.usesCode(recordKey(world, man.ID), n.ID)
@@ -297,6 +364,38 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 		}
 	}
 	return nil
+}
+
+// baseManifest is the manifest of a package a plan or the installed set has, or nil.
+func (m *Manager) baseManifest(d *disk, planned map[string]*item, world, id string) *Manifest {
+	if it := planned[recordKey(world, id)]; it != nil {
+		return &it.Package.Manifest
+	}
+	if it := planned[recordKey("", id)]; it != nil {
+		return &it.Package.Manifest
+	}
+	if r, err := d.find(world, id); err == nil {
+		if pkg, _, err := m.stored(r); err == nil {
+			return &pkg.Manifest
+		}
+	}
+	return nil
+}
+
+// readsData notes on a planned change that it would read another publisher's package: its
+// published data, widget definitions, tokens and palettes, and nothing more.
+func (p *Pending) readsData(key, base string) {
+	note := func(c *Change) {
+		if c.Action != ActionRefused && recordKey(c.World, c.ID) == key && !slices.Contains(c.ReadsDataOf, base) {
+			c.ReadsDataOf = append(c.ReadsDataOf, base)
+		}
+	}
+	for _, it := range p.items {
+		note(&it.change)
+	}
+	for i := range p.Plan.Changes {
+		note(&p.Plan.Changes[i])
+	}
 }
 
 // usesCode notes on a planned change that it would use a linked package's code.

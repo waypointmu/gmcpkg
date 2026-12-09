@@ -139,6 +139,10 @@ type VerifiedPackage struct {
 	Manifest string `json:"manifest_sha256"`
 	Files    int    `json:"files"`
 	Unpacked int    `json:"unpacked"`
+	// Profiles and Targets are the manifest's own, so a host can require the marker of its kind of package
+	// (a GMCP+ package has profiles["gmcp-plus"] and a target of platform "gnext").
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	Targets  []Target           `json:"targets,omitempty"`
 }
 
 // HostVerifyResult is the answer of `host verify`. A `bad` verdict is an answer, not an error.
@@ -178,7 +182,8 @@ func HostVerify(b []byte, o HostVerifyOptions) (HostVerifyResult, error) {
 	for _, f := range p.Files {
 		unpacked += len(f)
 	}
-	res.Package = &VerifiedPackage{ID: p.Manifest.ID, Version: p.Manifest.Version, Kind: p.Manifest.Kind, Manifest: p.SHA, Files: len(p.Files), Unpacked: unpacked}
+	res.Package = &VerifiedPackage{ID: p.Manifest.ID, Version: p.Manifest.Version, Kind: p.Manifest.Kind, Manifest: p.SHA, Files: len(p.Files), Unpacked: unpacked,
+		Profiles: p.Manifest.Profiles, Targets: p.Manifest.Targets}
 	if o.ExpectManifest != "" && !strings.EqualFold(o.ExpectManifest, p.SHA) {
 		return bad("The manifest is not the one announced.")
 	}
@@ -483,6 +488,9 @@ type HostFetched struct {
 	Yanked   bool     `json:"yanked"`
 	Requires []string `json:"requires"`
 	Newer    string   `json:"newer"`
+	// Profiles and Targets are the manifest's own (see VerifiedPackage).
+	Profiles map[string]Profile `json:"profiles,omitempty"`
+	Targets  []Target           `json:"targets,omitempty"`
 }
 
 // FetchOne downloads and verifies exactly one release: the first listed repository whose namespaces cover the id, no
@@ -527,6 +535,7 @@ func (c *Client) FetchOne(sources []*Source, id, rng string, maxBytes int) (Host
 	it := src.items[id]
 	res := HostFetched{Package: id, Version: rel.Version, Repo: src.Name, Trust: trust, Signer: keyID,
 		SHA256: Hash(step.Archive), Size: len(step.Archive), Manifest: step.Package.SHA, Kind: step.Package.Manifest.Kind,
+		Profiles: step.Package.Manifest.Profiles, Targets: step.Package.Manifest.Targets,
 		Title: it.Title, Yanked: rel.Yanked, Requires: []string{}}
 	for _, n := range rel.Requires {
 		res.Requires = append(res.Requires, strings.TrimSpace(n.ID+" "+n.Version))

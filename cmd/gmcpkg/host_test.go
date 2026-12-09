@@ -231,3 +231,36 @@ func TestHostCapabilitiesAndLifelineStdin(t *testing.T) {
 		t.Fatalf("-installed - with -lifeline must be bad_flags and exit 2: %d %s", st, out.String())
 	}
 }
+
+// host verify answers with the manifest's profiles and targets, so a game can require the marker of a GMCP+
+// package (profiles["gmcp-plus"] and a target of platform "gnext").
+func TestHostVerifyCarriesProfilesAndTargets(t *testing.T) {
+	t.Setenv("GMCPKG_PASSPHRASE", "")
+	d := t.TempDir()
+	p := func(n string) string { return filepath.Join(d, n) }
+	mustRun(t, "keygen", "-out", p("day.key"))
+	src := filepath.Join(d, "pack")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	man := `{"format":1,"id":"demo/ui","kind":"world","version":"1.0.0","title":"T","description":"d","publisher":{"name":"x"},"license":"MIT",` +
+		`"scope":"world","profiles":{"gmcp-plus":{"file":"gmcp.json"}},` +
+		`"targets":[{"platform":"gnext","versions":"1","features":["gnext-api-1"],"sandbox":"enforced"}]}`
+	for name, body := range map[string]string{"mudpackage.json": man, "gmcp.json": `{"format":1}`} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRun(t, "pack", "-key", p("day.key"), "-dir", src, "-out", p("ui.mudcpk"))
+	o, _ := host(t, "verify", p("ui.mudcpk"))
+	pkg, _ := o.Result["package"].(map[string]any)
+	if pkg == nil || pkg["kind"] != "world" {
+		t.Fatalf("package %s", o.Raw)
+	}
+	if prof, _ := pkg["profiles"].(map[string]any); prof == nil || prof["gmcp-plus"] == nil {
+		t.Fatalf("profiles missing: %s", o.Raw)
+	}
+	if tg, _ := pkg["targets"].([]any); len(tg) != 1 || tg[0].(map[string]any)["platform"] != "gnext" {
+		t.Fatalf("targets missing: %s", o.Raw)
+	}
+}

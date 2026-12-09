@@ -34,6 +34,10 @@ type Config struct {
 	Export bool
 	// Core are libraries this host ships and protects (see core.go). Optional.
 	Core []CoreLibrary
+	// Shipped are the ids of other packages, of any kind, that the host carries and installs with
+	// Seed. Unlike a core library one may be removed, and it updates from the certified source
+	// like any other. Optional.
+	Shipped []string
 	// Accepts is what the host takes: "kind", "kind/role" or "*" (document 08, section 3B).
 	// nil takes the standard's default for the platform, or read-only content only for a
 	// platform it does not name.

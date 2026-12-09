@@ -78,3 +78,30 @@ func TestCoreLibraries(t *testing.T) {
 		t.Fatal("seeded an uncertified release")
 	}
 }
+
+// A host may ship any package, not only a core library: Seed installs it with no source, it may be
+// removed, and it updates from the certified source like one installed from there.
+func TestShippedPackage(t *testing.T) {
+	b := newBench(t)
+	b.cfg.Shipped = []string{appID}
+	b.reopen()
+	ship := func(archive []byte) string {
+		p := filepath.Join(t.TempDir(), "shipped.mudcpk")
+		os.WriteFile(p, archive, 0o600)
+		return p
+	}
+	v1, v2 := b.release(pkgSpec{id: appID, version: "1.0.0"}), b.release(pkgSpec{id: appID, version: "1.1.0"})
+	if got := must(b.m.Seed(ctx, []string{ship(v1)})); len(got) != 1 || got[0].Version != "1.0.0" {
+		t.Fatal(got)
+	}
+	b.add("main", b.repo("", 1, nil, false, v1, v2), SourceConfig{})
+	ups, _, err := b.m.Updates(ctx)
+	if err != nil || len(ups) != 1 || ups[0].To != "1.1.0" {
+		t.Fatalf("%+v %v", ups, err)
+	}
+	// a package the host did not name is not seeded
+	other := b.release(pkgSpec{id: libID, version: "1.0.0"})
+	if _, err := b.m.Seed(ctx, []string{ship(other)}); err == nil {
+		t.Fatal("seeded a package the host does not ship")
+	}
+}

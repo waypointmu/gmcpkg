@@ -55,8 +55,8 @@ func (m *Manager) seedItem(c *Client, b []byte) (*item, error) {
 		return nil, err
 	}
 	man := pkg.Manifest
-	if !m.isCore(man.ID) || man.Kind != "library" {
-		return nil, fmt.Errorf("%s is not one of this client's core libraries", man.ID)
+	if !(m.isCore(man.ID) && man.Kind == "library") && !slices.Contains(m.cfg.Shipped, man.ID) {
+		return nil, fmt.Errorf("%s is not one of this client's core libraries or shipped packages", man.ID)
 	}
 	path, err := c.Verify(pkg, &Source{certified: true})
 	if err != nil {

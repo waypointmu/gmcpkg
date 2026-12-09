@@ -1,0 +1,133 @@
+# Release of the gmcpkg tool. Pushing a tag v* builds every platform WITHOUT secrets, then a separate job signs the
+# SHA256SUMS with the tool release key (a tool-release record, gmcpkg-std docs/12 section 8), then a third job publishes.
+# This is a recorded exception to "automation does not sign" (gmcpkg-std docs/09): see the mitigations in docs/09 and release/README.md.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # No secrets here, ever.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {goos: darwin,  goarch: arm64}
+          - {goos: darwin,  goarch: amd64}
+          - {goos: linux,   goarch: amd64}
+          - {goos: linux,   goarch: arm64}
+          - {goos: windows, goarch: amd64}
+          - {goos: windows, goarch: arm64}
+          - {goos: freebsd, goarch: amd64}
+          - {goos: freebsd, goarch: arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build (static, no cgo)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ext=""; [ "$GOOS" = windows ] && ext=".exe"
+          mkdir dist
+          go build -trimpath -ldflags "-s -w -X main.version=${TAG#v}" -o "dist/gmcpkg-${GOOS}-${GOARCH}${ext}" ./cmd/gmcpkg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    # The secrets live only in this environment, which is limited to main and v* tags. There is no per-run approval (the owner's
+    # decision, recorded in gmcpkg-std docs/09); the guards below and the tag and branch rulesets stand in for it.
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Guards, before any secret is touched
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # a release tag is vMAJOR.MINOR.PATCH and nothing else
+          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release tag: $TAG"; exit 1; }
+          # and it points at a commit that is already on main, so only reviewed code is ever signed
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "the tagged commit is not on main"; exit 1; }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: dist
+      - name: Build the signer from this tag's source
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -o "$RUNNER_TEMP/gmcpkg" ./cmd/gmcpkg
+      - name: Recompute the hashes of the downloaded binaries
+        run: |
+          cd dist
+          sha256sum gmcpkg-* | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+      - name: Sign SHA256SUMS
+        env:
+          GMCPKG_RELEASE_KEY: ${{ secrets.GMCPKG_RELEASE_KEY }}
+          GMCPKG_PASSPHRASE: ${{ secrets.GMCPKG_PASSPHRASE }}
+          TAG: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          umask 077
+          printf '%s' "$GMCPKG_RELEASE_KEY" | base64 -d > "$RUNNER_TEMP/release.key"
+          platforms=$(ls dist | grep '^gmcpkg-' | sed 's/^gmcpkg-//; s/\.exe$//' | paste -sd, -)
+          "$RUNNER_TEMP/gmcpkg" sign-record tool-release \
+            -key "$RUNNER_TEMP/release.key" -cert release/gmcp-release.cert.json -root release/root-1.json \
+            -id gmcp/gmcpkg-tool -pkg-version "${TAG#v}" -sequence "$RUN_NUMBER" -platforms "$platforms" \
+            -sums dist/SHA256SUMS -out dist/SHA256SUMS.sig.json
+          rm -f "$RUNNER_TEMP/release.key"
+      - name: Verify what was signed, as a consumer would (fails closed without the root's revocation list)
+        run: |
+          "$RUNNER_TEMP/gmcpkg" verify-record tool-release -root release/root-1.json \
+            -record dist/SHA256SUMS.sig.json -sums dist/SHA256SUMS -id gmcp/gmcpkg-tool -fetch-revocations
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: |
+            dist/SHA256SUMS
+            dist/SHA256SUMS.sig.json
+          if-no-files-found: error
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*"
+          merge-multiple: true
+          path: dist
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "gmcpkg $TAG" --generate-notes --verify-tag

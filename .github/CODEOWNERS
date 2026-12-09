@@ -1,0 +1,9 @@
+# The release signing path is protected: every change to it needs the owner's review (branch ruleset: "Require review from Code Owners").
+/.github/                       @itsnotyoutoday
+/release/                       @itsnotyoutoday
+/toolrelease.go                 @itsnotyoutoday
+/trust.go                       @itsnotyoutoday
+/cmd/gmcpkg/record.go           @itsnotyoutoday
+/cmd/gmcpkg/keyadmin.go         @itsnotyoutoday
+/go.mod                         @itsnotyoutoday
+/go.sum                         @itsnotyoutoday

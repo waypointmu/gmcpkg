@@ -290,9 +290,14 @@ func (t *sourceTree) compileModels() error {
 
 // bakedViews is <name>.views/views.json: which compiled drawings are views of the model, and from where.
 type bakedViews struct {
-	Alt   string    `json:"alt"`
-	Bake  *m3b.Bake `json:"bake"`
-	Views []struct {
+	Alt  string    `json:"alt"`
+	Bake *m3b.Bake `json:"bake"`
+	// How the mesh is packed (M3B.md, "The mesh section"); the names are the Studio's model_pack_m3b options. A solid
+	// gets a level 0 mesh with smooth normals unless these say otherwise; a planet or a star never gets one.
+	NoMesh    bool `json:"noMesh,omitempty"`    // leave the mesh out
+	MeshLevel int  `json:"meshLevel,omitempty"` // level of detail of the mesh, 0 to 3
+	NoNormals bool `json:"noNormals,omitempty"` // store no normals; a client shades with the crease angle
+	Views     []struct {
 		ID        string  `json:"id"`
 		File      string  `json:"file"`
 		Heading   float64 `json:"heading"`
@@ -321,7 +326,7 @@ func (t *sourceTree) packModel(name string, recipe []byte) error {
 	if err := json.Unmarshal(idx, &bv); err != nil {
 		return fmt.Errorf("%sviews.json: %v", vdir, err)
 	}
-	in := m3b.Input{Recipe: recipe, Alt: bv.Alt, Bake: bv.Bake}
+	in := m3b.Input{Recipe: recipe, Alt: bv.Alt, Bake: bv.Bake, NoMesh: bv.NoMesh, MeshLevel: bv.MeshLevel, NoNormals: bv.NoNormals}
 	used := []string{vdir + "views.json"}
 	for _, v := range bv.Views {
 		file := vdir + path.Clean(v.File)

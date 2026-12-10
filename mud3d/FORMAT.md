@@ -1,4 +1,4 @@
-# .m3b version 1 (experimental)
+# .m3b versions 1 and 2 (experimental)
 
 The compiled form of a `.mud3d` model: what a package ships. Not part of the package standard.
 It grew from the measuring format of the Studio's prototype (a JSON head, then 16-bit arrays),
@@ -12,7 +12,7 @@ All numbers are little-endian. `u8`, `u16`, `u32` unsigned; `i16`, `i32` two's c
 | Offset | Bytes | |
 |---|---|---|
 | 0 | 8 | `89 4D 33 42 0D 0A 1A 0A` (`"\137M3B\r\n\26\n"` in Lua) |
-| 8 | u16 | version, 1. A reader refuses any other |
+| 8 | u16 | version, 1 or 2 (below). A reader of version 1 only refuses a version 2 file |
 | 10 | u16 | flags: 1 = vertices are i32 (else i16). A reader refuses any other bit |
 | 12 | u32 | length of the body (the file's size less 20) |
 | 16 | u32 | CRC-32 (IEEE) of the body. Finds damage, not tampering (the package's signature does that). A reader for which it is dear may skip it |
@@ -88,3 +88,45 @@ source.
 
 `gmcpkg pack` compiles every `<name>.mud3d` to `<name>.m3b` and ships that instead. A host asked
 for a `<name>.mud3d` that is not there loads `<name>.m3b`.
+
+## Version 2: kinds and sections
+
+Version 1 is the faceted model: ships and stations, drawn from faces. Version 2 adds **base art types**, which draw
+from a few parameters instead of facets. A model is version 2 when its source says `"mud3d": 2` and a compiled model is
+version 2 when its header does. Everything above is unchanged and still version 1: a model that uses nothing here is
+written as before, byte for byte. A reader of version 1 only (cairn's, at the time of writing) refuses a version 2
+file cleanly with "not a version 1 model", and never draws it wrong.
+
+The head gains:
+
+| Key | Value |
+|---|---|
+| `kind` | optional: `solid` (the default), `globe`, `vortex`, `field` or `sprite`: what the model mainly is. A tool may use it; a drawing reader draws every section it finds |
+| `globe` | the globe section (below) |
+
+In version 2 the counts `[vertices, normals, faces, corners, nodes]` and the list of `zones` may be 0 when the model has
+a section that draws: such a model has no faces at all. A version 2 model with no section must still have faces.
+
+### The globe
+
+A ball drawn from a grid of colours. A ball of facets is as coarse as its facets and costs about 70 bytes a facet; a
+grid is small, and a reader can sample it per pixel, so the ball is smooth at any size and can be turned.
+
+| Key | Value |
+|---|---|
+| `r` | radius, model units, over 0 |
+| `squash` | optional 0 to 0.5: how much shorter the polar axis is; default 0 |
+| `tilt` | optional -90 to 90 degrees: the axis leans toward the viewer's right at heading 0; default 0 |
+| `rings`, `seg` | cells from pole to pole (1 to 128) and round the equator (1 to 256) |
+| `cells` | `rings * seg` bytes, row by row from the north pole, longitude 0 to 360 degrees left to right, each a **slot number** (index into `slots`), raw deflate, then base64. Exactly that many bytes are inflated; more or fewer refuses the file |
+| `smooth` | optional 0 to 1; default 0.6: 0 draws each cell one flat colour, 1 lets neighbouring cells run into each other |
+| `warp` | optional 0 to 1; default 0: how far, in cells, the edges between cells are made to wander, so they do not run in straight lines |
+| `limb` | optional 0 to 1; default 0.6: how much the edge of the ball darkens |
+| `light` | optional `[azimuth, elevation]` degrees: where the light is, in the model's world. Absent: from the viewer's upper left |
+| `clouds` | optional `{slot, rings, seg, cells}`: a second grid; each byte is how much (0 to 255) of the slot's colour covers that place |
+| `ring` | optional `{inner, outer, slot, bands}`: a flat ring in the equator, `inner` and `outer` in radii of the ball (1 to 20, outer past inner); `bands` is optional base64, 1 to 64 bytes from the inner edge outward, how much of the slot's colour covers each |
+
+A palette recolours a globe as it does a solid (a palette entry replaces the colours of a slot). The globe is lit and
+shaded by the reader, from the slot's highlight, mid and shadow colours. The model's `halo` still rings its edge. A
+globe is drawn first and the model's faces over it; a ring is the globe's own and passes behind and in front of the
+ball as it should. A model may be a globe and have faces too (a star with a beam).

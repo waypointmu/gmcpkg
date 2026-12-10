@@ -36,6 +36,10 @@ const (
 	maxNormal   = 2000
 )
 
+// Kinds are the base art types of a version 2 model: what a model mainly is. Solid is the faceted model of
+// version 1. The others draw from parameters, not facets (FORMAT.md).
+var Kinds = []string{"solid", "globe", "vortex", "field", "sprite"}
+
 // Colour is red, green, blue.
 type Colour [3]uint8
 
@@ -97,6 +101,8 @@ type Node struct {
 
 // Model is a checked model. Treat it as read-only.
 type Model struct {
+	Format             int    // 1: a faceted model only; 2: may have a kind and sections (globe, ...)
+	Kind               string // solid unless the source says
 	Name, Title        string
 	Q                  float64 // vertices are integers to be divided by this
 	Radius             float64 // 0: from the vertices
@@ -105,6 +111,7 @@ type Model struct {
 	Heading, Elevation float64 // the view the model suggests
 	Faction            string  // its own palette, or ""
 	Halo               *Halo
+	Globe              *Globe // a ball drawn from a grid; nil for an ordinary model
 
 	Slots    []Slot    // in the source's order
 	Zones    []string  // damage zones, sorted

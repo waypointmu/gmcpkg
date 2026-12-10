@@ -15,8 +15,9 @@ import (
 	"slices"
 )
 
-// Version of .m3b written, and the only one read.
-const Version = 1
+// Version of .m3b: 1 for a model with faces only, 2 for one with a kind or sections (FORMAT.md). Both are read.
+// A reader of version 1 only refuses a version 2 file.
+const Version = 2
 
 // magic is like PNG's: a byte above 127 and both line endings, so text handling is noticed.
 var magic = []byte("\x89M3B\r\n\x1a\n")
@@ -32,20 +33,22 @@ const (
 func IsBinary(b []byte) bool { return bytes.HasPrefix(b, magic) }
 
 type head struct {
-	Name      string     `json:"name"`
-	Title     string     `json:"title"`
-	Faction   string     `json:"faction,omitempty"`
-	Q         float64    `json:"q"`
-	Radius    float64    `json:"radius,omitempty"`
-	LineWidth float64    `json:"line_width,omitempty"`
-	SizeM     float64    `json:"size_m,omitempty"`
-	View      [2]float64 `json:"view"`
-	Halo      []any      `json:"halo,omitempty"`
-	Slots     [][]string `json:"slots"`
-	Zones     []string   `json:"zones"`
-	Palettes  [][]any    `json:"palettes,omitempty"`
-	Glows     [][]any    `json:"glows,omitempty"`
-	Counts    [5]int     `json:"counts"` // vertices, normals, faces, corners, nodes
+	Name      string         `json:"name"`
+	Title     string         `json:"title"`
+	Faction   string         `json:"faction,omitempty"`
+	Q         float64        `json:"q"`
+	Radius    float64        `json:"radius,omitempty"`
+	LineWidth float64        `json:"line_width,omitempty"`
+	SizeM     float64        `json:"size_m,omitempty"`
+	View      [2]float64     `json:"view"`
+	Kind      string         `json:"kind,omitempty"`
+	Halo      []any          `json:"halo,omitempty"`
+	Globe     map[string]any `json:"globe,omitempty"`
+	Slots     [][]string     `json:"slots"`
+	Zones     []string       `json:"zones"`
+	Palettes  [][]any        `json:"palettes,omitempty"`
+	Glows     [][]any        `json:"glows,omitempty"`
+	Counts    [5]int         `json:"counts"` // vertices, normals, faces, corners, nodes
 }
 
 func hex(c Colour) string { return fmt.Sprintf("#%02x%02x%02x", c[0], c[1], c[2]) }
@@ -66,13 +69,27 @@ func Encode(m *Model) ([]byte, error) {
 	if nc > MaxCorners || len(m.Codes) != nc || nv > MaxVertices || nn > MaxNormals || nf > MaxFaces || nt > MaxNodes {
 		return nil, errors.New("mud3d: the model breaks the format's limits")
 	}
+	if m.Format != 1 && m.Format != 2 {
+		return nil, errors.New("mud3d: the model has no format")
+	}
 	h := head{Name: m.Name, Title: m.Title, Faction: m.Faction, Q: m.Q, Radius: m.Radius, LineWidth: m.LineWidth,
 		SizeM: m.SizeM, View: [2]float64{m.Heading, m.Elevation}, Zones: m.Zones, Counts: [5]int{nv, nn, nf, nc, nt}}
+	if m.Format == 2 && m.Kind != "solid" {
+		h.Kind = m.Kind
+	}
 	if m.Halo != nil {
 		h.Halo = []any{m.Halo.Radius, hex(m.Halo.Colour)}
 	}
-	for _, s := range m.Slots {
+	names := make([]string, len(m.Slots))
+	for i, s := range m.Slots {
 		h.Slots = append(h.Slots, append([]string{s.Name}, ramps(s.Ramp)...))
+		names[i] = s.Name
+	}
+	if !checkGlobe(m) {
+		return nil, errors.New("mud3d: the model's globe breaks the format's rules")
+	}
+	if m.Globe != nil {
+		h.Globe = globeHead(m.Globe, names)
 	}
 	for _, p := range m.Palettes {
 		entries := []any{}
@@ -145,7 +162,7 @@ func Encode(m *Model) ([]byte, error) {
 		return nil, errors.New("mud3d: the compiled model is too large")
 	}
 	copy(b, magic)
-	le.PutUint16(b[8:], Version)
+	le.PutUint16(b[8:], uint16(m.Format))
 	le.PutUint16(b[10:], flags)
 	le.PutUint32(b[12:], uint32(len(b)-headerLen))
 	le.PutUint32(b[16:], crc32.ChecksumIEEE(b[headerLen:]))
@@ -176,7 +193,8 @@ func Decode(b []byte) (m *Model, err error) {
 		return nil, refusal("not a compiled model")
 	}
 	le := binary.LittleEndian
-	if le.Uint16(b[8:]) != Version {
+	version := int(le.Uint16(b[8:]))
+	if version != 1 && version != 2 {
 		return nil, refusal("not a version 1 model")
 	}
 	flags := le.Uint16(b[10:])
@@ -200,7 +218,7 @@ func Decode(b []byte) (m *Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return decode(v, r, flags), nil
+	return decode(v, r, flags, version), nil
 }
 
 // count bounds a count from the file before anything is made that long.
@@ -255,7 +273,7 @@ func pair(v any, what string) (any, any) {
 	return at(v, 0), at(v, 1)
 }
 
-func decodeHead(v any) (*Model, [5]int) {
+func decodeHead(v any, version int) (*Model, [5]int) {
 	o, _ := v.(*object)
 	if o == nil {
 		bad("bad head")
@@ -264,14 +282,25 @@ func decodeHead(v any) (*Model, [5]int) {
 	var n [5]int
 	c := d["counts"]
 	listLen(c, 5, 5, "bad counts")
-	n[0] = count(at(c, 0), 1, MaxVertices, "bad vertices")
-	n[1] = count(at(c, 1), 1, MaxNormals, "bad normals")
-	n[2] = count(at(c, 2), 1, MaxFaces, "bad faces")
+	// a version 2 model with a section that draws may have no faces at all
+	low := 1
+	if version == 2 {
+		low = 0
+	}
+	n[0] = count(at(c, 0), low, MaxVertices, "bad vertices")
+	n[1] = count(at(c, 1), low, MaxNormals, "bad normals")
+	n[2] = count(at(c, 2), low, MaxFaces, "bad faces")
 	n[3] = count(at(c, 3), 0, MaxCorners, "too many corners")
-	n[4] = count(at(c, 4), 1, MaxNodes, "bad bsp")
+	n[4] = count(at(c, 4), low, MaxNodes, "bad bsp")
 
-	m := &Model{Name: text(d["name"], maxName, "bad name"), Title: text(d["title"], maxTitle, "bad title")}
+	m := &Model{Format: version, Kind: "solid", Name: text(d["name"], maxName, "bad name"), Title: text(d["title"], maxTitle, "bad title")}
 	m.Q = number(d["q"], 1, 10000, "bad q")
+	if version == 2 && d["kind"] != nil {
+		m.Kind = text(d["kind"], maxName, "bad kind")
+		if !slices.Contains(Kinds, m.Kind) {
+			bad("bad kind")
+		}
+	}
 	m.Radius = optional(d["radius"], maxCoord, "bad radius")
 	m.LineWidth = optional(d["line_width"], 10, "bad line_width")
 	m.SizeM = optional(d["size_m"], 1e12, "bad size")
@@ -293,7 +322,11 @@ func decodeHead(v any) (*Model, [5]int) {
 		}
 		m.Slots = append(m.Slots, Slot{key(l[0], "bad slot"), r})
 	}
-	for _, z := range items(d["zones"], 1, MaxZones, "bad part") {
+	zlow := 1
+	if version == 2 {
+		zlow = 0
+	}
+	for _, z := range items(d["zones"], zlow, MaxZones, "bad part") {
 		s, ok := z.(string)
 		if !ok || !IsName(s) || (len(m.Zones) > 0 && s <= m.Zones[len(m.Zones)-1]) {
 			bad("bad part")
@@ -336,11 +369,18 @@ func decodeHead(v any) (*Model, [5]int) {
 		}
 		m.Glows = append(m.Glows, Glow{float32(number(r, 0, 10000, "bad glow")), col})
 	}
+	if d["globe"] != nil && version == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Globe = parseGlobe(d["globe"], names)
+	}
 	return m, n
 }
 
-func decode(v any, r *reader, flags uint16) *Model {
-	m, n := decodeHead(v)
+func decode(v any, r *reader, flags uint16, version int) *Model {
+	m, n := decodeHead(v, version)
 	nv, nn, nf, nc, nt := n[0], n[1], n[2], n[3], n[4]
 	le := binary.LittleEndian
 	wide := 2

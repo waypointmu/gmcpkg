@@ -750,7 +750,7 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 		return nil, errors.New("a game's package is world scope and never an extension")
 	}
 	// a game-bound release (L4) is refused unless it is vouched for the address actually connected to
-	vouch, err := checkGameVouch(pkg, origin, time.Now())
+	vouch, err := checkGameVouch(pkg, origin, time.Now(), m.cfg.Pins)
 	if err != nil {
 		return nil, err
 	}

@@ -13,7 +13,7 @@ import (
 // checkGameVouch is the install-time check of a game's release (L4). A release with no origin record is not game-bound
 // and passes unchanged. A game-bound release must verify at the address the client connected to; anything else
 // refuses it. The returned text is what the player is shown ("" when nothing is vouched).
-func checkGameVouch(p *Package, origin string, now time.Time) (string, error) {
+func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins) (string, error) {
 	host, portText, err := net.SplitHostPort(origin)
 	if err != nil {
 		return "", fmt.Errorf("no game address to check the vouch against: %w", err)
@@ -22,12 +22,22 @@ func checkGameVouch(p *Package, origin string, now time.Time) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("no game port to check the vouch against: %w", err)
 	}
-	res, err := VerifyOrigin(p, OriginCheck{Host: host, Port: port, Now: now})
+	pinned := ""
+	if pins != nil {
+		pinned = pins.Pin(origin)
+	}
+	res, err := VerifyOrigin(p, OriginCheck{Host: host, Port: port, Pinned: pinned, Now: now})
 	if err == ErrNotVouched {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("not run: %w", err)
+	}
+	// first contact pins the origin key; a rotation the pinned key signed moves the pin to the new key
+	if pins != nil && res.OriginKey != pinned {
+		if err := pins.SetPin(origin, res.OriginKey); err != nil {
+			return "", fmt.Errorf("the game's origin key could not be pinned: %w", err)
+		}
 	}
 	if res.FirstContact {
 		return "vouched by game:" + origin + " (first contact: the player's trust is asked before its code runs)", nil
@@ -50,5 +60,13 @@ func (m *Manager) CheckVouch(world, id string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return checkGameVouch(pkg, origin, now)
+	return checkGameVouch(pkg, origin, now, m.cfg.Pins)
+}
+
+// OriginPins is the client's store of the origin key each game address was first seen with.
+type OriginPins interface {
+	// Pin is the key id pinned for a host:port, or "" when none is.
+	Pin(origin string) string
+	// SetPin records the key id for a host:port.
+	SetPin(origin, keyID string) error
 }

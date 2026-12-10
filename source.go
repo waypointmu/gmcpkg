@@ -124,16 +124,9 @@ type sourceTree struct {
 	warnings []gmcpplus.Issue
 }
 
-// walkSource reads a source folder's manifest and the files that ship.
-func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
-	mb, err := readLocal(filepath.Join(dir, rules.ManifestFile), rules.Limits.Manifest)
-	if err != nil {
-		return nil, err
-	}
-	man, err := Parse(mb)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rules.ManifestFile, err)
-	}
+// sourceRules are the ignore rules of a source folder: the defaults (but for a default folder the manifest points
+// into), the folder's ignore file and the caller's further patterns.
+func sourceRules(dir string, man Object, o BuildOptions) ([]ignoreRule, error) {
 	var lines []string
 	if !o.NoDefaults {
 		named := referenced(man)
@@ -150,7 +143,34 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 		return nil, err
 	}
 	lines = append(lines, strings.Split(string(own), "\n")...)
-	skip, err := parseRules(append(lines, o.Ignore...))
+	return parseRules(append(lines, o.Ignore...))
+}
+
+// Excluded reports which paths of a source folder packing leaves out: hidden files, signatures/ and what the ignore
+// rules name. A tool that looks over a source folder asks this, so that it sees the files a package would hold. man is
+// the folder's manifest, nil where it cannot be read. rel is a path below dir with forward slashes; a folder that is
+// left out takes everything below it, so ask about folders as they are walked. The manifest itself is not asked about.
+func Excluded(dir string, man Object, o BuildOptions) (func(rel string, isDir bool) bool, error) {
+	skip, err := sourceRules(dir, man, o)
+	if err != nil {
+		return nil, err
+	}
+	return func(rel string, isDir bool) bool {
+		return strings.HasPrefix(path.Base(rel), ".") || (isDir && rel == "signatures") || ignored(skip, rel, isDir)
+	}, nil
+}
+
+// walkSource reads a source folder's manifest and the files that ship.
+func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
+	mb, err := readLocal(filepath.Join(dir, rules.ManifestFile), rules.Limits.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	man, err := Parse(mb)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rules.ManifestFile, err)
+	}
+	skip, err := sourceRules(dir, man, o)
 	if err != nil {
 		return nil, err
 	}
@@ -290,9 +310,14 @@ func (t *sourceTree) compileModels() error {
 
 // bakedViews is <name>.views/views.json: which compiled drawings are views of the model, and from where.
 type bakedViews struct {
-	Alt   string    `json:"alt"`
-	Bake  *m3b.Bake `json:"bake"`
-	Views []struct {
+	Alt  string    `json:"alt"`
+	Bake *m3b.Bake `json:"bake"`
+	// How the mesh is packed (M3B.md, "The mesh section"); the names are the Studio's model_pack_m3b options. A solid
+	// gets a level 0 mesh with smooth normals unless these say otherwise; a planet or a star never gets one.
+	NoMesh    bool `json:"noMesh,omitempty"`    // leave the mesh out
+	MeshLevel int  `json:"meshLevel,omitempty"` // level of detail of the mesh, 0 to 3
+	NoNormals bool `json:"noNormals,omitempty"` // store no normals; a client shades with the crease angle
+	Views     []struct {
 		ID        string  `json:"id"`
 		File      string  `json:"file"`
 		Heading   float64 `json:"heading"`
@@ -321,7 +346,7 @@ func (t *sourceTree) packModel(name string, recipe []byte) error {
 	if err := json.Unmarshal(idx, &bv); err != nil {
 		return fmt.Errorf("%sviews.json: %v", vdir, err)
 	}
-	in := m3b.Input{Recipe: recipe, Alt: bv.Alt, Bake: bv.Bake}
+	in := m3b.Input{Recipe: recipe, Alt: bv.Alt, Bake: bv.Bake, NoMesh: bv.NoMesh, MeshLevel: bv.MeshLevel, NoNormals: bv.NoNormals}
 	used := []string{vdir + "views.json"}
 	for _, v := range bv.Views {
 		file := vdir + path.Clean(v.File)

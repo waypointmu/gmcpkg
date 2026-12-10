@@ -218,7 +218,9 @@ Example, a solid holding a level 0 mesh and 4 views, for a script with WebGL (`C
 A section of kind `mesh` (feature `mesh.baked`, optional, never in `requires`) holds the model's tessellation at one
 level of detail, so a client that has no engine can draw the model from any angle: a Lua or JS script, a terminal
 without ours. Our own clients, which have the Go engine, draw the recipe and never use it. A file may hold a mesh per
-level (up to 4); the packer writes level 0 by default for a solid, and a flag leaves it out. A planet or a star has none:
+level (up to 4); the packer writes level 0 by default for a solid, and a flag leaves it out. In a package source the flags sit in the
+model's `<name>.views/views.json`, named as the Studio's `model_pack_m3b` options are: `"noMesh": true` leaves the mesh
+out, `"meshLevel": 2` picks the level (0 to 3), `"noNormals": true` stores no normals. A planet or a star has none:
 the renderer draws it from its recipe, per pixel, and the views and maps are its other forms. Decals stay out of the mesh in
 this version (they are in the baked views); lights are in it.
 

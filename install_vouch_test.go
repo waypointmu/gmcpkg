@@ -3,6 +3,7 @@
 package gmcpkg
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,12 @@ import (
 func vouchedRelease(t *testing.T, now time.Time, origins []string) []byte {
 	t.Helper()
 	origin, _ := NewKey()
+	return vouchedWith(t, now, origins, origin, nil)
+}
+
+// vouchedWith binds the release to a given origin key, and to a previous key when the root is a rotation.
+func vouchedWith(t *testing.T, now time.Time, origins []string, origin Key, previous *Key) []byte {
+	t.Helper()
 	staff, _ := NewKey()
 	author, _ := NewKey()
 	dir := t.TempDir()
@@ -26,7 +33,7 @@ func vouchedRelease(t *testing.T, now time.Time, origins []string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := NewOriginRoot(origin, now.Add(-time.Hour), now.AddDate(0, 11, 0), nil)
+	root, err := NewOriginRoot(origin, now.Add(-time.Hour), now.AddDate(0, 11, 0), previous)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,17 +64,17 @@ func TestGameVouchAcceptsTheConnectedAddressOnly(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	p := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
 
-	text, err := checkGameVouch(p, "game.example:1791", now)
+	text, err := checkGameVouch(p, "game.example:1791", now, nil)
 	if err != nil {
 		t.Fatalf("the connected address is refused: %v", err)
 	}
 	if !strings.HasPrefix(text, "vouched by game:game.example:1791") {
 		t.Fatalf("the player is not told who vouches: %q", text)
 	}
-	if _, err := checkGameVouch(p, "other.example:1791", now); err == nil {
+	if _, err := checkGameVouch(p, "other.example:1791", now, nil); err == nil {
 		t.Fatal("a release vouched for another host was accepted")
 	}
-	if _, err := checkGameVouch(p, "game.example:1792", now); err == nil {
+	if _, err := checkGameVouch(p, "game.example:1792", now, nil); err == nil {
 		t.Fatal("a release vouched for another port was accepted")
 	}
 }
@@ -76,7 +83,7 @@ func TestGameVouchAcceptsTheConnectedAddressOnly(t *testing.T) {
 func TestGameVouchRefusesWhatHasExpired(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	p := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
-	if _, err := checkGameVouch(p, "game.example:1791", now.AddDate(1, 0, 0)); err == nil {
+	if _, err := checkGameVouch(p, "game.example:1791", now.AddDate(1, 0, 0), nil); err == nil {
 		t.Fatal("an expired vouch was accepted")
 	}
 }
@@ -92,8 +99,63 @@ func TestGameVouchLeavesUnboundReleasesAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := checkGameVouch(openBytes(t, b), "game.example:1791", now)
+	text, err := checkGameVouch(openBytes(t, b), "game.example:1791", now, nil)
 	if err != nil || text != "" {
 		t.Fatalf("an unbound release: %q, %v", text, err)
+	}
+}
+
+// memPins is an in-memory OriginPins for the tests.
+type memPins struct {
+	m   map[string]string
+	set int
+}
+
+func (p *memPins) Pin(origin string) string { return p.m[origin] }
+func (p *memPins) SetPin(origin, keyID string) error {
+	if p.m == nil {
+		p.m = map[string]string{}
+	}
+	p.m[origin] = keyID
+	p.set++
+	return nil
+}
+
+// First contact pins the origin key; the same key later passes; another key is refused; a rotation signed by the pinned
+// key moves the pin to the new key.
+func TestGameVouchPinsTheOriginKey(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	const addr = "game.example:1791"
+	keyA, _ := NewKey()
+	pa := openBytes(t, vouchedWith(t, now, []string{addr}, keyA, nil))
+	pins := &memPins{}
+
+	if _, err := checkGameVouch(pa, addr, now, pins); err != nil {
+		t.Fatalf("first contact refused: %v", err)
+	}
+	if pins.Pin(addr) != keyA.ID() {
+		t.Fatalf("first contact did not pin the origin key: %q", pins.Pin(addr))
+	}
+	if _, err := checkGameVouch(pa, addr, now, pins); err != nil {
+		t.Fatalf("the pinned key refused: %v", err)
+	}
+
+	// another origin key, with no rotation from the pinned one: refused
+	keyB, _ := NewKey()
+	pb := openBytes(t, vouchedWith(t, now, []string{addr}, keyB, nil))
+	if _, err := checkGameVouch(pb, addr, now, pins); !errors.Is(err, ErrOriginKeyChanged) {
+		t.Fatalf("a changed origin key was accepted: %v", err)
+	}
+	if pins.Pin(addr) != keyA.ID() {
+		t.Fatal("a refused key moved the pin")
+	}
+
+	// a rotation signed by the pinned key: accepted, and the pin moves
+	pr := openBytes(t, vouchedWith(t, now, []string{addr}, keyB, &keyA))
+	if _, err := checkGameVouch(pr, addr, now, pins); err != nil {
+		t.Fatalf("a rotation from the pinned key refused: %v", err)
+	}
+	if pins.Pin(addr) != keyB.ID() {
+		t.Fatalf("the rotation did not move the pin: %q", pins.Pin(addr))
 	}
 }

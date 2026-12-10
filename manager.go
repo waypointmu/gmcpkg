@@ -45,6 +45,9 @@ type Config struct {
 	// SideBySide keeps several versions of read-only content (rules.json
 	// side_by_side_kinds) when another is installed. A request may also ask for it.
 	SideBySide   bool
+	// Pins keeps the origin key of each game address (L4): first contact pins it, and a different key later is refused
+	// unless a rotation signed by the pinned key says so. Optional: nil keeps no pins.
+	Pins OriginPins
 	Dir          string   // the data folder
 	Roots        []Object // the root chain built into the host, oldest first; may be empty
 	Platform     string   // for example "waypointmu-engine"

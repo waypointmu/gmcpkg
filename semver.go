@@ -130,3 +130,6 @@ func newer(a, b string) bool {
 	y, _ := parseVersion(b)
 	return compareVersions(x, y) > 0
 }
+
+// Newer reports whether version a is later than version b, in the order an update uses.
+func Newer(a, b string) bool { return newer(a, b) }

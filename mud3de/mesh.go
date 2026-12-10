@@ -217,3 +217,13 @@ func (b *builder) finalise(d *Doc, level int) *Mesh {
 func key(p vec) [3]int32 {
 	return [3]int32{int32(math.RoundToEven(p[0] * 200)), int32(math.RoundToEven(p[1] * 200)), int32(math.RoundToEven(p[2] * 200))}
 }
+
+// PaletteNamesOf lists the factions a model can wear, sorted.
+func (m *Mesh) PaletteNamesOf() []string {
+	var out []string
+	for k := range m.Palette {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

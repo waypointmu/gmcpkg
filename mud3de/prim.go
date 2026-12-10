@@ -496,7 +496,8 @@ func tubePolys(a args, seg, lod int) [][]vec {
 		path[i] = v3(r)
 	}
 	rad := make([]float64, len(path))
-	if l := a.list("radius"); l != nil {
+	// the radius is one number or one for each point of the path (the format says both)
+	if l, isList := a.m["radius"].([]any); isList {
 		f := a.floatsOf("radius", l)
 		if len(f) != len(path) {
 			a.fail("radius", "one radius, or one for each point of the path")

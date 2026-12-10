@@ -24,11 +24,12 @@ func dderidex(t testing.TB) *Doc {
 	return d
 }
 
-// The prototype expander (mud3de.py) makes 1,254 faces (1,780 triangles) at level 0 and 4,019 (6,320) at level 2
-// before it cuts them for a draw order. The port makes the same ones.
+// The prototype expander (mud3de.py) made 1,254 faces (1,780 triangles) at level 0 and 4,019 (6,320) at level 2 from the
+// first D'deridex before it cuts them for a draw order, and the port made the same ones. The bow head is now joined to
+// its booms (a collar ring, booms run into the head): 70 faces more at level 0 and 226 more at level 2.
 func TestDderidexMatchesPrototype(t *testing.T) {
 	d := dderidex(t)
-	for _, c := range []struct{ lod, faces, tris int }{{0, 1254, 1780}, {2, 4019, 6320}} {
+	for _, c := range []struct{ lod, faces, tris int }{{0, 1324, 1892}, {2, 4245, 6736}} {
 		m, err := d.Tessellate(c.lod)
 		if err != nil {
 			t.Fatal(err)
@@ -215,5 +216,32 @@ func TestMirrorAndAround(t *testing.T) {
 	}
 	if minY > -4 || maxY < 4 {
 		t.Errorf("the mirrored pod is missing: y runs %.1f to %.1f", minY, maxY)
+	}
+}
+
+// A tube's radius is one number, or one for each point of the path.
+func TestTubeRadius(t *testing.T) {
+	doc := func(radius string) string {
+		return `{"mud3de":1,"name":"t","size_m":10,"slots":{"hull":["#cccccc","#999999","#444444","#eeeeee"]},"parts":[["tube","pipe","hull","hull",{"path":[[0,0,0],[4,0,0],[8,2,0]],"radius":` + radius + `}]]}`
+	}
+	for _, r := range []string{"1.5", "[1,1.5,2]"} {
+		d, err := Parse([]byte(doc(r)))
+		if err != nil {
+			t.Fatalf("radius %s: %v", r, err)
+		}
+		m, err := d.Tessellate(1)
+		if err != nil {
+			t.Fatalf("radius %s: %v", r, err)
+		}
+		if len(m.Faces) == 0 {
+			t.Fatalf("radius %s: no faces", r)
+		}
+	}
+	if _, err := Parse([]byte(doc("[1,2]"))); err == nil {
+		if d, _ := Parse([]byte(doc("[1,2]"))); d != nil {
+			if _, err := d.Tessellate(1); err == nil {
+				t.Error("two radii for three points were taken")
+			}
+		}
 	}
 }

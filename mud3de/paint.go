@@ -357,14 +357,27 @@ func (b *builder) paint(a args) {
 	}
 	slot := a.str("slot", "")
 	facing := a.num("facing", .12)
+	// the bounds of the shape: a face wholly outside them is not touched, which is nearly every face of a big surface
+	sx0, sx1, sy0, sy1 := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+	for _, p := range shape {
+		sx0, sx1, sy0, sy1 = math.Min(sx0, p[0]), math.Max(sx1, p[0]), math.Min(sy0, p[1]), math.Max(sy1, p[1])
+	}
 	for si, fs := range b.solids {
 		if !targets[b.parts[b.grpOfSolid[si]][0]] {
 			continue
 		}
-		var out []poly
+		out := make([]poly, 0, len(fs)+len(fs)/4) // the list is about as long as the faces: no growing by doubling
 		changed := false
 		for _, f := range fs {
 			if !targets[b.parts[f.Grp][0]] || sign*f.N[w] < facing {
+				out = append(out, f)
+				continue
+			}
+			fx0, fx1, fy0, fy1 := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+			for _, p := range f.P {
+				fx0, fx1, fy0, fy1 = math.Min(fx0, p[u]), math.Max(fx1, p[u]), math.Min(fy0, p[v]), math.Max(fy1, p[v])
+			}
+			if fx1 < sx0-eps || fx0 > sx1+eps || fy1 < sy0-eps || fy0 > sy1+eps {
 				out = append(out, f)
 				continue
 			}

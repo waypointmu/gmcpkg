@@ -12,6 +12,8 @@ import (
 	"encoding/base64"
 	"io"
 	"math"
+	"slices"
+	"sort"
 )
 
 // GlobeFallbackZone names the faces a reader that draws the globe leaves out.
@@ -37,8 +39,18 @@ type Globe struct {
 	Warp   float64 // 0 to 1: how far the grid's edges wander, in cells, so they do not run in straight lines
 	Limb   float64 // 0 to 1: how much the edge of the ball darkens
 	Light  *[2]float64
+	Unlit  bool // true: no light and shadow; the ball is lit all over (a star)
+	Corona *GlobeCorona
 	Clouds *GlobeClouds
 	Ring   *GlobeRing
+}
+
+// GlobeCorona is the glow round the ball: Size is how far it reaches, in radii of the ball (over 1), Strength how
+// bright it is at the edge, 0 to 1, in the colours of the slot Slot.
+type GlobeCorona struct {
+	Slot     uint16
+	Size     float64
+	Strength float64
 }
 
 // GlobeClouds is a second grid: how much of the slot Slot covers each place, 0 to 255.
@@ -125,6 +137,19 @@ func parseGlobe(v any, names []string) *Globe {
 	g.Warp = opt(o, "warp", 0, 1, 0, "bad globe")
 	g.Limb = opt(o, "limb", 0, 1, 0.6, "bad globe")
 	g.Rings, g.Seg, g.Cells = grid(o, names, len(names), "bad globe")
+	if v, ok := o.m["unlit"]; ok {
+		b, isBool := v.(bool)
+		if !isBool {
+			bad("bad globe")
+		}
+		g.Unlit = b
+	}
+	if c, ok := o.m["corona"].(*object); ok {
+		g.Corona = &GlobeCorona{Slot: slotNumber(names, c.m["slot"], "bad globe corona"), Size: number(c.m["size"], 1.01, 20, "bad globe corona"),
+			Strength: number(c.m["strength"], 0, 1, "bad globe corona")}
+	} else if o.m["corona"] != nil {
+		bad("bad globe corona")
+	}
 	if l := o.m["light"]; l != nil {
 		if listLen(l, 2, 2, "bad globe") != 2 {
 			bad("bad globe")
@@ -167,6 +192,12 @@ func round(x float64) float64 { return math.Round(x*1e6) / 1e6 }
 func globeHead(g *Globe, names []string) map[string]any {
 	h := map[string]any{"r": round(g.Radius), "rings": g.Rings, "seg": g.Seg, "cells": deflate(g.Cells),
 		"squash": round(g.Squash), "tilt": round(g.Tilt), "smooth": round(g.Smooth), "warp": round(g.Warp), "limb": round(g.Limb)}
+	if g.Unlit {
+		h["unlit"] = true
+	}
+	if c := g.Corona; c != nil {
+		h["corona"] = map[string]any{"slot": names[c.Slot], "size": round(c.Size), "strength": round(c.Strength)}
+	}
 	if g.Light != nil {
 		h["light"] = []float64{round(g.Light[0]), round(g.Light[1])}
 	}
@@ -197,6 +228,9 @@ func checkGlobe(m *Model) bool {
 			return false
 		}
 	}
+	if c := g.Corona; c != nil && (int(c.Slot) >= len(m.Slots) || !(c.Size > 1)) {
+		return false
+	}
 	if c := g.Clouds; c != nil && (int(c.Slot) >= len(m.Slots) || c.Rings < 1 || c.Rings > MaxGlobeRings || c.Seg < 1 || c.Seg > MaxGlobeSeg || len(c.Cells) != c.Rings*c.Seg) {
 		return false
 	}
@@ -204,4 +238,60 @@ func checkGlobe(m *Model) bool {
 		return false
 	}
 	return true
+}
+
+// parseShading reads the shading of a source or a head. zones are the model's zone names, sorted.
+func parseShading(v any, zones []string) *Shading {
+	o, _ := v.(*object)
+	if o == nil {
+		bad("bad shading")
+	}
+	sh := &Shading{Crease: opt(o, "crease", 1, 180, 50, "bad shading")}
+	switch z := o.m["smooth"].(type) {
+	case string:
+		if z != "all" {
+			bad("bad shading")
+		}
+		sh.All = true
+	case []any:
+		for _, e := range z {
+			name, _ := e.(string)
+			i := -1
+			for k, n := range zones {
+				if n == name {
+					i = k
+				}
+			}
+			if i < 0 {
+				bad("bad shading")
+			}
+			sh.Zones = append(sh.Zones, name)
+		}
+		if len(sh.Zones) == 0 {
+			bad("bad shading")
+		}
+		sort.Strings(sh.Zones)
+		sh.Zones = slices.Compact(sh.Zones)
+	default:
+		bad("bad shading")
+	}
+	return sh
+}
+
+func shadingHead(sh *Shading) map[string]any {
+	h := map[string]any{"crease": round(sh.Crease)}
+	if sh.All {
+		h["smooth"] = "all"
+	} else {
+		h["smooth"] = sh.Zones
+	}
+	return h
+}
+
+// SmoothZone reports whether the zone with this index is shaded smoothly.
+func (m *Model) SmoothZone(zone int) bool {
+	if m.Shading == nil {
+		return false
+	}
+	return m.Shading.All || (zone >= 0 && zone < len(m.Zones) && slices.Contains(m.Shading.Zones, m.Zones[zone]))
 }

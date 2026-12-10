@@ -376,6 +376,9 @@ func build(v any) *Model {
 		}
 		m.Globe = parseGlobe(g, names)
 	}
+	if sh := d["shading"]; sh != nil && format == 2 {
+		m.Shading = parseShading(sh, m.Zones)
+	}
 	m.Heading, m.Elevation = 35, 28
 	if a, ok := at(d["view"], 0).(float64); ok {
 		if b, ok := at(d["view"], 1).(float64); ok {

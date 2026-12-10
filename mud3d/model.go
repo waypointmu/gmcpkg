@@ -40,6 +40,15 @@ const (
 // version 1. The others draw from parameters, not facets (FORMAT.md).
 var Kinds = []string{"solid", "globe", "vortex", "field", "sprite"}
 
+// Shading says which zones are shaded smoothly, as a rounded surface: each corner takes the average normal of the
+// faces of its zone that meet there within Crease degrees, and the shade runs across the face. Without it every face is
+// one flat shade, as in version 1. A version 2 setting only.
+type Shading struct {
+	All    bool
+	Zones  []string // in Model.Zones, sorted, when not All
+	Crease float64  // degrees, 1 to 180; default 50
+}
+
 // Colour is red, green, blue.
 type Colour [3]uint8
 
@@ -111,7 +120,8 @@ type Model struct {
 	Heading, Elevation float64 // the view the model suggests
 	Faction            string  // its own palette, or ""
 	Halo               *Halo
-	Globe              *Globe // a ball drawn from a grid; nil for an ordinary model
+	Globe              *Globe   // a ball drawn from a grid; nil for an ordinary model
+	Shading            *Shading // smooth shading of rounded zones; nil: flat faces
 
 	Slots    []Slot    // in the source's order
 	Zones    []string  // damage zones, sorted

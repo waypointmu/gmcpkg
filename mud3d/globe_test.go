@@ -132,3 +132,34 @@ func TestGlobeDamaged(t *testing.T) {
 		}
 	}
 }
+
+func TestShading(t *testing.T) {
+	box := string(file(t, "box.mud3d"))
+	src := strings.Replace(box, `{"mud3d":1,`, `{"mud3d":2,"shading":{"smooth":["hull"],"crease":40},`, 1)
+	m, err := ParseSource([]byte(src))
+	if err != nil || m.Shading == nil || m.Shading.All || len(m.Shading.Zones) != 1 || m.Shading.Crease != 40 || !m.SmoothZone(0) || m.SmoothZone(1) {
+		t.Fatalf("%v %+v", err, m.Shading)
+	}
+	b, err := Encode(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(b); err != nil || !reflect.DeepEqual(got, m) {
+		t.Fatalf("%v", err)
+	}
+	all := strings.Replace(box, `{"mud3d":1,`, `{"mud3d":2,"shading":{"smooth":"all"},`, 1)
+	if m, err := ParseSource([]byte(all)); err != nil || !m.Shading.All || m.Shading.Crease != 50 || !m.SmoothZone(1) {
+		t.Fatalf("%v", err)
+	}
+	for name, bad := range map[string]string{
+		"unknown zone": `"shading":{"smooth":["nope"]}`, "empty": `"shading":{"smooth":[]}`, "bad word": `"shading":{"smooth":"some"}`,
+		"crease": `"shading":{"smooth":"all","crease":0}`, "not an object": `"shading":3`} {
+		if _, err := ParseSource([]byte(strings.Replace(box, `{"mud3d":1,`, `{"mud3d":2,`+bad+`,`, 1))); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// version 1 ignores it, as it ignores any key it does not know
+	if m, err := ParseSource([]byte(strings.Replace(box, `{"mud3d":1,`, `{"mud3d":1,"shading":{"smooth":"all"},`, 1))); err != nil || m.Shading != nil {
+		t.Errorf("version 1: %v", err)
+	}
+}

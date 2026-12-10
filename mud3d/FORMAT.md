@@ -103,6 +103,7 @@ The head gains:
 |---|---|
 | `kind` | optional: `solid` (the default), `globe`, `vortex`, `field` or `sprite`: what the model mainly is. A tool may use it; a drawing reader draws every section it finds |
 | `globe` | the globe section (below) |
+| `shading` | optional `{smooth, crease}`: `smooth` is `"all"` or a list of zone names; faces in those zones are shaded smoothly, as a rounded surface (below). Default: flat faces |
 
 In version 2 the counts `[vertices, normals, faces, corners, nodes]` and the list of `zones` may be 0 when the model has
 a section that draws: such a model has no faces at all. A version 2 model with no section must still have faces.
@@ -123,6 +124,8 @@ grid is small, and a reader can sample it per pixel, so the ball is smooth at an
 | `warp` | optional 0 to 1; default 0: how far, in cells, the edges between cells are made to wander, so they do not run in straight lines |
 | `limb` | optional 0 to 1; default 0.6: how much the edge of the ball darkens |
 | `light` | optional `[azimuth, elevation]` degrees: where the light is, in the model's world. Absent: from the viewer's upper left |
+| `unlit` | optional `true`: the ball is lit all over and has no shadow side, as a star is; the light's direction is not used. Default `false` |
+| `corona` | optional `{slot, size, strength}`: a glow round the ball in the colours of the slot, reaching `size` radii (over 1) from the centre, `strength` 0 to 1 bright at the edge |
 | `clouds` | optional `{slot, rings, seg, cells}`: a second grid; each byte is how much (0 to 255) of the slot's colour covers that place |
 | `ring` | optional `{inner, outer, slot, bands}`: a flat ring in the equator, `inner` and `outer` in radii of the ball (1 to 20, outer past inner); `bands` is optional base64, 1 to 64 bytes from the inner edge outward, how much of the slot's colour covers each |
 
@@ -130,3 +133,11 @@ A palette recolours a globe as it does a solid (a palette entry replaces the col
 shaded by the reader, from the slot's highlight, mid and shadow colours. The model's `halo` still rings its edge. A
 globe is drawn first and the model's faces over it; a ring is the globe's own and passes behind and in front of the
 ball as it should. A model may be a globe and have faces too (a star with a beam).
+
+### Smooth shading
+
+A model of faces is drawn with each face one flat shade. `shading` lets rounded parts (a saucer, a nacelle, a dome) shade
+smoothly. A reader gives each corner of a face in a smooth zone the average normal of the faces of that zone that meet at
+the corner's vertex and lie within `crease` degrees (1 to 180, default 50) of the face's own normal, and lets the shade run across the
+face from those. Panel lines and creases of a smooth face are not drawn; its silhouette is. Edges sharper than `crease` stay sharp.
+A reader that does not do smooth shading draws flat faces, which is a version 1 look and always correct.

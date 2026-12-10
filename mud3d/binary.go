@@ -44,6 +44,7 @@ type head struct {
 	Kind      string         `json:"kind,omitempty"`
 	Halo      []any          `json:"halo,omitempty"`
 	Globe     map[string]any `json:"globe,omitempty"`
+	Shading   map[string]any `json:"shading,omitempty"`
 	Slots     [][]string     `json:"slots"`
 	Zones     []string       `json:"zones"`
 	Palettes  [][]any        `json:"palettes,omitempty"`
@@ -90,6 +91,12 @@ func Encode(m *Model) ([]byte, error) {
 	}
 	if m.Globe != nil {
 		h.Globe = globeHead(m.Globe, names)
+	}
+	if m.Shading != nil {
+		if m.Format != 2 || (!m.Shading.All && len(m.Shading.Zones) == 0) {
+			return nil, errors.New("mud3d: the model's shading breaks the format's rules")
+		}
+		h.Shading = shadingHead(m.Shading)
 	}
 	for _, p := range m.Palettes {
 		entries := []any{}
@@ -368,6 +375,9 @@ func decodeHead(v any, version int) (*Model, [5]int) {
 			bad("bad glow")
 		}
 		m.Glows = append(m.Glows, Glow{float32(number(r, 0, 10000, "bad glow")), col})
+	}
+	if d["shading"] != nil && version == 2 {
+		m.Shading = parseShading(d["shading"], m.Zones)
 	}
 	if d["globe"] != nil && version == 2 {
 		names := make([]string, len(m.Slots))

@@ -3,6 +3,7 @@ package gmcpkg
 // Source folders: what ships, checking it, and building it signed or unsigned.
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"github.com/waypointmu/gmcpkg/gmcpplus"
+	"github.com/waypointmu/gmcpkg/m3b"
 	"github.com/waypointmu/gmcpkg/mud3d"
+	"github.com/waypointmu/gmcpkg/mud3de"
 )
 
 // IgnoreFile, in a source folder, lists what does not ship: one pattern a line, "#" for
@@ -249,8 +252,10 @@ func walkSource(dir string, o BuildOptions) (*sourceTree, error) {
 	return t, addDocsIndex(man, t.payload)
 }
 
-// compileModels replaces every <name>.mud3d with <name>.m3b compiled from it, so a .m3b left over
-// from an earlier source never ships. A .m3b that has no source is checked and kept.
+// compileModels packs the 3D models. A <name>.mud3de that has baked views beside it (<name>.views/views.json and the
+// compiled drawings it lists) becomes <name>.m3b, the one file a client uses: the recipe, the views, a thumbnail and the
+// maps a planet names (M3B.md). A <name>.mud3de without views, and a <name>.mud3d, ship as they are after being read, so
+// a model that no client could load is refused here. A .m3b already in the source is read as a client would.
 func (t *sourceTree) compileModels() error {
 	var bad FieldErrors
 	var names []string
@@ -259,26 +264,104 @@ func (t *sourceTree) compileModels() error {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if stem, ok := strings.CutSuffix(name, mud3d.SourceExt); ok {
-			b, err := mud3d.Convert(t.payload[name])
-			if err != nil {
+		b := t.payload[name]
+		switch {
+		case strings.HasSuffix(name, mud3d.SourceExt):
+			if _, err := mud3d.ParseSource(b); err != nil {
 				bad.add(name, "%v", err)
-				continue
 			}
-			delete(t.payload, name)
-			t.excluded = append(t.excluded, name)
-			t.payload[stem+mud3d.Ext] = b
-		} else if stem, ok := strings.CutSuffix(name, mud3d.Ext); ok {
-			if _, source := t.payload[stem+mud3d.SourceExt]; !source {
-				if _, err := mud3d.Decode(t.payload[name]); err != nil {
-					bad.add(name, "%v", err)
-				}
+		case strings.HasSuffix(name, ".mud3de"):
+			if err := t.packModel(name, b); err != nil {
+				bad.add(name, "%v", err)
+			}
+		case strings.HasSuffix(name, m3b.Ext):
+			if f, err := m3b.Parse(b); err != nil {
+				bad.add(name, "%v", err)
+			} else if err := f.Check(); err != nil {
+				bad.add(name, "%v", err)
 			}
 		}
 	}
 	if len(bad) > 0 {
 		return bad
 	}
+	return nil
+}
+
+// bakedViews is <name>.views/views.json: which compiled drawings are views of the model, and from where.
+type bakedViews struct {
+	Alt   string    `json:"alt"`
+	Bake  *m3b.Bake `json:"bake"`
+	Views []struct {
+		ID        string  `json:"id"`
+		File      string  `json:"file"`
+		Heading   float64 `json:"heading"`
+		Elevation float64 `json:"elevation"`
+		Palette   string  `json:"palette"`
+		Width     int     `json:"width"`
+		Height    int     `json:"height"`
+		Locked    bool    `json:"locked"`
+	} `json:"views"`
+}
+
+// packModel makes <stem>.m3b of <stem>.mud3de when views are baked beside it, and checks the recipe either way.
+func (t *sourceTree) packModel(name string, recipe []byte) error {
+	doc, err := mud3de.Parse(recipe)
+	if err != nil {
+		return err
+	}
+	stem := strings.TrimSuffix(name, ".mud3de")
+	dir := path.Dir(name)
+	vdir := stem + ".views/"
+	idx, ok := t.payload[vdir+"views.json"]
+	if !ok {
+		return nil // no views: the recipe ships as it is
+	}
+	var bv bakedViews
+	if err := json.Unmarshal(idx, &bv); err != nil {
+		return fmt.Errorf("%sviews.json: %v", vdir, err)
+	}
+	in := m3b.Input{Recipe: recipe, Alt: bv.Alt, Bake: bv.Bake}
+	used := []string{vdir + "views.json"}
+	for _, v := range bv.Views {
+		file := vdir + path.Clean(v.File)
+		art, ok := t.payload[file]
+		if !ok || strings.Contains(v.File, "..") {
+			return fmt.Errorf("the view %q names %s, which the package does not hold", v.ID, file)
+		}
+		used = append(used, file)
+		in.Views = append(in.Views, m3b.View{ID: v.ID, Heading: v.Heading, Elevation: v.Elevation, Palette: v.Palette, Width: v.Width,
+			Height: v.Height, Locked: v.Locked, Art: art})
+	}
+	if th, ok := t.payload[vdir+"thumbnail.png"]; ok {
+		in.Thumbnail = th
+		used = append(used, vdir+"thumbnail.png")
+	}
+	if doc.Body != nil {
+		for _, m := range []string{doc.Body.Maps.Albedo, doc.Body.Maps.Clouds, doc.Body.Maps.Lights, doc.Body.Maps.Height} {
+			if m == "" {
+				continue
+			}
+			file := path.Join(dir, m)
+			data, ok := t.payload[file]
+			if !ok {
+				return fmt.Errorf("the recipe names the map %s, which the package does not hold", file)
+			}
+			in.Maps = append(in.Maps, m3b.Map{Path: m, Data: data})
+			used = append(used, file)
+		}
+	}
+	packed, err := m3b.Write(in)
+	if err != nil {
+		return err
+	}
+	for _, u := range append(used, name) {
+		if _, ok := t.payload[u]; ok {
+			delete(t.payload, u)
+			t.excluded = append(t.excluded, u)
+		}
+	}
+	t.payload[stem+m3b.Ext] = packed
 	return nil
 }
 

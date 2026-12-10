@@ -141,8 +141,8 @@ func TestUnknownIsRefusedWhenRequired(t *testing.T) {
 	refused(t, "negative minor", mk(func(m *Manifest, _ func(Section, []byte) int) { m.Minor = -1 }), "minor")
 	refused(t, "too many names", mk(func(m *Manifest, _ func(Section, []byte) int) { m.Optional = make([]string, MaxNames+1) }), "names")
 	refused(t, "empty name", mk(func(m *Manifest, _ func(Section, []byte) int) { m.Optional = []string{""} }), "feature")
-	refused(t, "later required flag", future(t, 0x0004, func(*Manifest, func(Section, []byte) int) {}), "header flag")
-	refused(t, "a required flag the registry plans", future(t, FlagBodyZstd, func(*Manifest, func(Section, []byte) int) {}), "body-zstd")
+	refused(t, "later required flag", future(t, 0x0004, func(*Manifest, func(Section, []byte) int) {}), "header flag 0x0004 (not defined)")
+	refused(t, "a required flag the registry plans", future(t, FlagBodyZstd, func(*Manifest, func(Section, []byte) int) {}), "header flag 0x0001 (body-zstd)")
 
 	// a later major version changes the layout: refused whatever else is true
 	major := future(t, 0, func(*Manifest, func(Section, []byte) int) {})

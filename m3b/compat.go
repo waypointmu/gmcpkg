@@ -32,17 +32,18 @@ const requiredFlagsKnown uint16 = 0
 
 func flagNames(mask uint16) string {
 	var out []string
+	rest := mask
 	for _, f := range []struct {
 		bit  uint16
 		name string
 	}{{FlagBodyZstd, "body-zstd"}, {FlagEncrypted, "encrypted"}} {
-		if mask&f.bit != 0 {
+		if rest&f.bit != 0 {
 			out = append(out, f.name)
-			mask &^= f.bit
+			rest &^= f.bit
 		}
 	}
-	if mask != 0 {
-		out = append(out, fmt.Sprintf("%#04x", mask))
+	if rest != 0 {
+		out = append(out, "not defined")
 	}
 	return fmt.Sprintf("%#04x (%s)", mask, strings.Join(out, ", "))
 }

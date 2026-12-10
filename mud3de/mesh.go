@@ -39,6 +39,7 @@ type Face struct {
 	First, Count int32
 	N            [3]float32
 	Part, Slot   int32
+	Grp          int32 // the part it was made as: a mark painted on a part has a Part of its own and the part's Grp
 }
 
 // MeshPart is a named piece of the model and the damage zone it belongs to. Crease is the cosine of the angle
@@ -152,7 +153,7 @@ func (b *builder) finalise(d *Doc, level int) *Mesh {
 	for _, fs := range b.solids {
 		for _, f := range fs {
 			fi := int32(len(m.Faces))
-			face := Face{First: int32(len(m.Corners)), Count: int32(len(f.P)), N: [3]float32{float32(f.N[0]), float32(f.N[1]), float32(f.N[2])}, Part: int32(f.Part), Slot: slotOf(f.Slot)}
+			face := Face{First: int32(len(m.Corners)), Count: int32(len(f.P)), N: [3]float32{float32(f.N[0]), float32(f.N[1]), float32(f.N[2])}, Part: int32(f.Part), Grp: int32(f.Grp), Slot: slotOf(f.Slot)}
 			for _, p := range f.P {
 				v := vid(p)
 				k := [2]int32{int32(f.Grp), v}

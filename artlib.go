@@ -19,6 +19,10 @@ func artRole(kind string, attributes map[string]any) bool {
 // attributes.role "art".
 func (m Manifest) IsArtLibrary() bool { return artRole(m.Kind, m.Attributes) }
 
+// ArtLibraryFile reports whether an art library may hold a file: compiled art, pictures, 3D models, fonts and
+// metadata, nothing that runs.
+func ArtLibraryFile(name string) bool { return artFile(name) }
+
 // artFile reports whether an art library may hold a file.
 func artFile(name string) bool {
 	base := path.Base(name)
@@ -44,7 +48,7 @@ func (m Manifest) checkArtLibrary(e *FieldErrors) {
 	}
 	for i, f := range m.Files {
 		if !artFile(f.Path) {
-			e.add(fmt.Sprintf("files[%d].path", i), "%s is not allowed in an art library: only compiled art, pictures, fonts and metadata", f.Path)
+			e.add(fmt.Sprintf("files[%d].path", i), "%s is not allowed in an art library: only compiled art, models, pictures, fonts and metadata", f.Path)
 		}
 	}
 }

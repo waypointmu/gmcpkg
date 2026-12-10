@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -23,10 +24,15 @@ import (
 	"github.com/waypointmu/gmcpkg/mud3de"
 )
 
-// Ext is the file extension; Version is the version of the format in the header.
+// Ext is the file extension. Version is the container's major version, the one in the header: a reader refuses a
+// higher one. Minor is the highest minor version this code writes and knows: a reader accepts a higher minor and
+// ignores what it does not know (see "Versions" in M3B.md). RenderAPI is the version of the renderer interface the
+// file's "render" hints are written for (wp-mudart-render's RENDER_API_VERSION).
 const (
-	Ext     = ".m3b"
-	Version = 1
+	Ext       = ".m3b"
+	Version   = 1
+	Minor     = 0
+	RenderAPI = 1
 )
 
 // Limits, so a hostile or broken file costs bounded time and memory.
@@ -37,6 +43,9 @@ const (
 	MaxSection  = 8 << 20 // one section, decoded
 	MaxViews    = 64
 	MaxMaps     = 64
+	MaxNames    = 64 // features a manifest lists, requires and optional each
+	MaxName     = 80 // bytes in a feature name
+	MaxRender   = 16 // techniques in the render hints
 )
 
 // Kinds of section.
@@ -85,6 +94,9 @@ type Section struct {
 	Raw    uint32 `json:"raw"`    // as it is when read
 	SHA256 string `json:"sha256"` // of the bytes as they are when read
 
+	Version  int  `json:"version,omitempty"`  // of the kind's own format; 0 is 1
+	Optional bool `json:"optional,omitempty"` // a reader that does not understand this section may skip it
+
 	// a view
 	Heading   float64 `json:"heading,omitempty"`   // degrees: 0 sees the model from ahead, 90 from starboard
 	Elevation float64 `json:"elevation,omitempty"` // 90 from above
@@ -92,6 +104,9 @@ type Section struct {
 	Width     int     `json:"width,omitempty"`     // the drawing's size in its own units
 	Height    int     `json:"height,omitempty"`
 	Locked    bool    `json:"locked,omitempty"` // drawn by hand: a bake must not replace it
+
+	// Extra holds the fields this code does not know, kept so that a rewrite loses nothing a newer writer put there.
+	Extra map[string]json.RawMessage `json:"-"`
 }
 
 // Level is what one level of detail of the recipe makes.
@@ -112,21 +127,28 @@ type Bake struct {
 
 // Manifest is what the file says about itself, before any section is read.
 type Manifest struct {
-	Format   string     `json:"format"` // "m3b"
-	Version  int        `json:"version"`
-	Name     string     `json:"name"`
-	Title    string     `json:"title,omitempty"`
-	Alt      string     `json:"alt,omitempty"` // for a client that shows text only
-	Kind     string     `json:"kind"`          // "solid", "planet" or "star"
-	Faction  string     `json:"faction,omitempty"`
-	SizeM    float64    `json:"size_m,omitempty"`
-	View     [2]float64 `json:"view"` // the heading and elevation the model is first shown from
-	Zones    []string   `json:"zones"`
-	Palettes []string   `json:"palettes"`
-	Slots    []string   `json:"slots"`
-	Levels   []Level    `json:"levels,omitempty"`
-	Bake     *Bake      `json:"bake,omitempty"`
-	Sections []Section  `json:"sections"`
+	Format   string          `json:"format"` // "m3b"
+	Version  int             `json:"version"`
+	Minor    int             `json:"minor"`            // additive revisions of this version; a reader accepts a higher one
+	Requires []string        `json:"requires"`         // features a reader must understand to read the file at all, "name" or "name@since"
+	Optional []string        `json:"optional"`         // features a reader may ignore
+	Render   map[string]Hint `json:"render,omitempty"` // per technique, the renderer interface it was written for
+	Name     string          `json:"name"`
+	Title    string          `json:"title,omitempty"`
+	Alt      string          `json:"alt,omitempty"` // for a client that shows text only
+	Kind     string          `json:"kind"`          // "solid", "planet" or "star"
+	Faction  string          `json:"faction,omitempty"`
+	SizeM    float64         `json:"size_m,omitempty"`
+	View     [2]float64      `json:"view"` // the heading and elevation the model is first shown from
+	Zones    []string        `json:"zones"`
+	Palettes []string        `json:"palettes"`
+	Slots    []string        `json:"slots"`
+	Levels   []Level         `json:"levels,omitempty"`
+	Bake     *Bake           `json:"bake,omitempty"`
+	Sections []Section       `json:"sections"`
+
+	// Extra holds the fields this code does not know, kept so that a rewrite loses nothing a newer writer put there.
+	Extra map[string]json.RawMessage `json:"-"`
 }
 
 // View is a baked view to put in a file.
@@ -180,7 +202,7 @@ func Write(in Input) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	man := Manifest{Format: "m3b", Version: Version, Name: doc.Name, Title: doc.Title, Alt: in.Alt, Kind: doc.Kind, Faction: doc.Faction,
+	man := Manifest{Format: "m3b", Version: Version, Minor: Minor, Requires: []string{}, Name: doc.Name, Title: doc.Title, Alt: in.Alt, Kind: doc.Kind, Faction: doc.Faction,
 		SizeM: doc.SizeM, View: doc.View, Zones: []string{}, Palettes: []string{}, Slots: []string{}, Bake: in.Bake}
 	if man.Kind == "" {
 		man.Kind = "solid"
@@ -222,6 +244,7 @@ func Write(in Input) ([]byte, error) {
 				stored, s.Codec = z.Bytes(), CodecZlib
 			}
 		}
+		s.Version, s.Optional = 1, s.Kind != KindRecipe
 		s.Offset, s.Length, s.Raw, s.SHA256 = uint32(blob.Len()), uint32(len(stored)), uint32(len(data)), sum(data)
 		blob.Write(stored)
 		man.Sections = append(man.Sections, s)
@@ -261,6 +284,12 @@ func Write(in Input) ([]byte, error) {
 			return nil, err
 		}
 	}
+	man.Optional, man.Render = describe(man)
+	return seal(Version, 0, man, blob.Bytes())
+}
+
+// seal puts a header, the manifest, the sections' bytes and the hash of it all together.
+func seal(version uint16, flags uint16, man Manifest, blob []byte) ([]byte, error) {
 	mb, err := json.Marshal(man)
 	if err != nil {
 		return nil, err
@@ -268,15 +297,15 @@ func Write(in Input) ([]byte, error) {
 	var out bytes.Buffer
 	out.Write(magic)
 	var h [8]byte
-	binary.LittleEndian.PutUint16(h[0:], Version)
-	binary.LittleEndian.PutUint16(h[2:], 0)
+	binary.LittleEndian.PutUint16(h[0:], version)
+	binary.LittleEndian.PutUint16(h[2:], flags)
 	binary.LittleEndian.PutUint32(h[4:], uint32(len(mb)))
 	out.Write(h[:])
 	var c [4]byte
 	binary.LittleEndian.PutUint32(c[:], crc32.ChecksumIEEE(mb))
 	out.Write(c[:])
 	out.Write(mb)
-	out.Write(blob.Bytes())
+	out.Write(blob)
 	all := sha256.Sum256(out.Bytes())
 	out.Write(all[:])
 	if out.Len() > MaxBytes {
@@ -288,24 +317,32 @@ func Write(in Input) ([]byte, error) {
 // File is a .m3b that has been read: the manifest, and the sections to be opened one at a time.
 type File struct {
 	Manifest Manifest
-	Size     int // bytes in the file
+	Size     int    // bytes in the file
+	Flags    uint16 // the header's flags (advisory bits this reader does not know are kept)
 	data     []byte
+	skipped  map[int]string // sections this reader does not understand and may skip, and why
 }
 
-// Parse reads a .m3b: the header, the manifest and where every section is. It checks the hash of the whole file, so a
-// damaged file is refused here.
-func Parse(b []byte) (f *File, err error) {
+// Parse reads a .m3b as this code understands it: the header, the manifest and where every section is. It checks the
+// hash of the whole file, so a damaged file is refused here. See "Versions" in M3B.md for what it accepts and refuses.
+func Parse(b []byte) (*File, error) { return ParseWith(b, Understands) }
+
+// ParseWith is Parse for a reader that understands the features understands says it does (given a feature's name
+// without its "@since"). A reader that only draws baked views understands fewer than one that draws 3D; the container
+// rules are the same.
+func ParseWith(b []byte, understands func(feature string) bool) (f *File, err error) {
 	if len(b) > MaxBytes {
 		return nil, bad("the file is %d bytes; the limit is %d", len(b), MaxBytes)
 	}
 	if len(b) < headerLen+32 || !IsContainer(b) {
 		return nil, bad("not a .m3b file")
 	}
-	if v := binary.LittleEndian.Uint16(b[8:]); v != Version {
-		return nil, bad("version %d; this reader knows version %d", v, Version)
+	version, flags := binary.LittleEndian.Uint16(b[8:]), binary.LittleEndian.Uint16(b[10:])
+	if version != Version {
+		return nil, bad("container version %d; this reader knows version %d (a different major version changes the layout: use a reader written for it)", version, Version)
 	}
-	if fl := binary.LittleEndian.Uint16(b[10:]); fl != 0 {
-		return nil, bad("flags %#x are not known", fl)
+	if need := flags & FlagRequiredMask &^ requiredFlagsKnown; need != 0 {
+		return nil, bad("needs header flag %s", flagNames(need))
 	}
 	mlen := int(binary.LittleEndian.Uint32(b[12:]))
 	if mlen <= 0 || mlen > MaxManifest || headerLen+mlen+32 > len(b) {
@@ -326,11 +363,18 @@ func Parse(b []byte) (f *File, err error) {
 	if man.Format != "m3b" || man.Version != Version {
 		return nil, bad("the manifest says %q version %d", man.Format, man.Version)
 	}
+	if man.Minor < 0 {
+		return nil, bad("minor version %d", man.Minor)
+	}
+	if err := checkFeatures(man, understands); err != nil {
+		return nil, err
+	}
 	blobLen := len(body) - headerLen - mlen
 	if len(man.Sections) == 0 || len(man.Sections) > MaxSections {
 		return nil, bad("%d sections", len(man.Sections))
 	}
-	recipes, views, maps := 0, 0, 0
+	skipped := map[int]string{}
+	recipes, newerRecipes, views, nMaps := 0, 0, 0, 0
 	for i, s := range man.Sections {
 		if int64(s.Offset)+int64(s.Length) > int64(blobLen) {
 			return nil, bad("section %d (%s %q) reaches past the end of the file", i, s.Kind, s.Name)
@@ -338,8 +382,27 @@ func Parse(b []byte) (f *File, err error) {
 		if s.Raw > MaxSection {
 			return nil, bad("section %d is %d bytes; the limit is %d", i, s.Raw, MaxSection)
 		}
-		if s.Codec != "" && s.Codec != CodecZlib {
-			return nil, bad("section %d: codec %q is not known", i, s.Codec)
+		// a section this reader cannot use is skipped when the writer said it may be, and is a refusal when not
+		why := ""
+		switch {
+		case !knownKind(s.Kind):
+			why = fmt.Sprintf("kind %q", s.Kind)
+		case s.Version > 1:
+			why = fmt.Sprintf("%s version %d", s.Kind, s.Version)
+		case s.Version < 0:
+			return nil, bad("section %d has version %d", i, s.Version)
+		case s.Codec != "" && s.Codec != CodecZlib:
+			why = fmt.Sprintf("codec %q", s.Codec)
+		}
+		if why != "" {
+			if !s.Optional {
+				return nil, bad("needs section %s (section %d, %q)", why, i, s.Name)
+			}
+			skipped[i] = why
+			if s.Kind == KindRecipe {
+				newerRecipes++
+			}
+			continue
 		}
 		switch s.Kind {
 		case KindRecipe:
@@ -350,22 +413,32 @@ func Parse(b []byte) (f *File, err error) {
 				return nil, bad("view %q has no angle", s.Name)
 			}
 		case KindMap:
-			maps++
+			nMaps++
 		}
 	}
-	if recipes != 1 {
+	if recipes > 1 || recipes+newerRecipes == 0 {
 		return nil, bad("a file holds one recipe, not %d", recipes)
 	}
-	if views > MaxViews || maps > MaxMaps {
-		return nil, bad("%d views and %d maps", views, maps)
+	if views > MaxViews || nMaps > MaxMaps {
+		return nil, bad("%d views and %d maps", views, nMaps)
 	}
-	return &File{Manifest: man, Size: len(b), data: b[headerLen+mlen : len(body)]}, nil
+	return &File{Manifest: man, Size: len(b), Flags: flags, data: b[headerLen+mlen : len(body)], skipped: skipped}, nil
 }
+
+func knownKind(k string) bool {
+	return k == KindRecipe || k == KindView || k == KindThumbnail || k == KindMap
+}
+
+// Skipped lists the sections this reader does not understand and passed over, with the reason.
+func (f *File) Skipped() map[int]string { return maps.Clone(f.skipped) }
 
 // Open reads section i as it is (decompressed, and checked against its hash).
 func (f *File) Open(i int) ([]byte, error) {
 	if i < 0 || i >= len(f.Manifest.Sections) {
 		return nil, bad("no section %d", i)
+	}
+	if why, ok := f.skipped[i]; ok {
+		return nil, bad("section %d is not understood by this reader (%s)", i, why)
 	}
 	s := f.Manifest.Sections[i]
 	raw := f.data[s.Offset : s.Offset+s.Length]
@@ -392,7 +465,7 @@ func (f *File) Open(i int) ([]byte, error) {
 
 func (f *File) find(kind, name string) int {
 	for i, s := range f.Manifest.Sections {
-		if s.Kind == kind && (name == "" || s.Name == name) {
+		if _, skip := f.skipped[i]; !skip && s.Kind == kind && (name == "" || s.Name == name) {
 			return i
 		}
 	}
@@ -400,7 +473,13 @@ func (f *File) find(kind, name string) int {
 }
 
 // Recipe is the .mud3de, for a client with a renderer.
-func (f *File) Recipe() ([]byte, error) { return f.Open(f.find(KindRecipe, "")) }
+func (f *File) Recipe() ([]byte, error) {
+	i := f.find(KindRecipe, "")
+	if i < 0 {
+		return nil, bad("the recipe is in a form this reader does not understand")
+	}
+	return f.Open(i)
+}
 
 // Thumbnail is the PNG, or nil when the file has none.
 func (f *File) Thumbnail() ([]byte, error) {
@@ -414,8 +493,8 @@ func (f *File) Thumbnail() ([]byte, error) {
 // Views are the baked views, in the order of the file.
 func (f *File) Views() []Section {
 	var out []Section
-	for _, s := range f.Manifest.Sections {
-		if s.Kind == KindView {
+	for i, s := range f.Manifest.Sections {
+		if _, skip := f.skipped[i]; !skip && s.Kind == KindView {
 			out = append(out, s)
 		}
 	}
@@ -471,6 +550,9 @@ func (f *File) Nearest(heading, elevation float64, palette string) (Section, boo
 // Check reads the file as a client would, every section and the recipe: nothing a client needs is missing or damaged.
 func (f *File) Check() error {
 	for i := range f.Manifest.Sections {
+		if _, skip := f.skipped[i]; skip {
+			continue
+		}
 		if _, err := f.Open(i); err != nil {
 			return err
 		}

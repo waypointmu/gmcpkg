@@ -141,7 +141,7 @@ func TestRefusals(t *testing.T) {
 		"past the end": func(m *Manifest) { m.Sections[1].Length = 1 << 30 },
 		"two recipes":  func(m *Manifest) { m.Sections[1].Kind = KindRecipe },
 		"no sections":  func(m *Manifest) { m.Sections = nil },
-		"codec":        func(m *Manifest) { m.Sections[1].Codec = "lzma" },
+		"codec":        func(m *Manifest) { m.Sections[0].Codec = "lzma" },
 		"huge":         func(m *Manifest) { m.Sections[1].Raw = MaxSection + 1 },
 		"format":       func(m *Manifest) { m.Format = "m3d" },
 	} {

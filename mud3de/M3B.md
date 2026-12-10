@@ -3,6 +3,8 @@
 A `.m3b` is one file that holds a 3D model in every form a client can use:
 
 - the **recipe**, the `.mud3de` itself (live 3D: GPU, the Go depth-buffer renderer, cell rendering in terminals);
+- a **mesh** baked from it (the tessellated polygons, quantised), for a client that has no engine to tessellate the recipe
+  and still wants any angle: a Lua or JS script, with or without WebGL;
 - **views** baked from it, compiled vector art (`.mudart`, document 14 of the standard), for a client without 3D
   (Mudlet and the like), or a terminal showing the model as character art;
 - a **thumbnail** (PNG), the **maps** a planet or star recipe names, and a **manifest** that says what is where.
@@ -34,7 +36,10 @@ All numbers are little-endian.
 
 ```json
 { "format": "m3b", "version": 1, "minor": 0, "requires": [], "optional": ["recipe.mud3de.v1", "views.mudart.v1"],
-  "render": {"3d": {"api": 1}, "mudart": {"api": 1}}, "name": "dderidex", "title": "…", "alt": "text for a client that shows no picture",
+  "render": {"3d": {"api": 1}, "mesh": {"api": 1}, "mudart": {"api": 1}},
+  "styles": {"recipe": {"version": 1}, "mesh": {"version": 1, "levels": [0], "encoding": "quant16-v1"}, "views": {"version": 1, "count": 4},
+             "text": {"alt": true, "thumbnail": true}},
+  "name": "dderidex", "title": "…", "alt": "text for a client that shows no picture",
   "kind": "solid", "faction": "karath", "size_m": 1300, "view": [38, 26],
   "zones": ["bridge", "hull", …], "palettes": ["karath", …], "slots": ["hull", …],
   "levels": [{"level": 0, "faces": 310}, …],
@@ -56,7 +61,8 @@ were made from: when it differs from the recipe's own hash the views are stale. 
 (as is) or `zlib`. `version` is the version of the kind's own format (absent is 1). `optional` says a reader that does
 not understand the section (its kind, its version or its codec) may skip it; when it is false such a reader refuses
 the file.
-Kinds: `recipe` (exactly one, `application/vnd.waypointmu.mud3de+json`), `view` (`…mudart+json`), `thumbnail`
+Kinds: `recipe` (one, `application/vnd.waypointmu.mud3de+json`; a file made for readers of the mesh alone may hold none), `view` (`…mudart+json`), `mesh` (the baked
+polygons of one level of detail, `application/vnd.waypointmu.mud3de-mesh`: see **The mesh section**), `thumbnail`
 (`image/png`), `map` (`name` is the path the recipe names; `image/webp`, `png` or `jpeg`). Pictures are stored as they are.
 A view's `heading` is the engine's azimuth (0 sees the model from ahead, 90 from starboard), `elevation` 90 is from
 above, `palette` is "" for the model's own, `width` and `height` are the drawing's units, and `locked` means it was drawn
@@ -65,10 +71,12 @@ by hand and a rebake must not replace it.
 ## Reading, by what the client can do
 
 1. **Draws 3D**: read the recipe, tessellate it (`mud3de.Parse`, `Tessellate`), draw it. Planets and stars need their maps.
-2. **Draws vector art, no 3D**: ask for the view nearest the heading, elevation and palette wanted (`File.Nearest`),
+2. **A script with no engine, mesh**: read the mesh (`File.Mesh(level)`), put the positions back and draw the triangles
+   with the slot colours of the palette wanted; level 0 only without WebGL.
+3. **Draws vector art, no 3D**: ask for the view nearest the heading, elevation and palette wanted (`File.Nearest`),
    and draw its `.mudart` as any compiled art. A zone is a layer tagged `zone:<name>`: damage recolours or hides it.
-3. **Terminal**: the same view through the art's own character grids (`cells`), or the recipe by cell rendering.
-4. **Neither**: show `alt` and, if the client can, the thumbnail.
+4. **Terminal**: the same view through the art's own character grids (`cells`), or the recipe by cell rendering.
+5. **Neither**: show `alt` and, if the client can, the thumbnail.
 
 ## Versions
 
@@ -101,7 +109,7 @@ repository puts everything in `optional` and `requires` is empty. Registry (a na
 | `maps.webp` | technique | 1.0 | a planet's or star's maps as WebP |
 | `planet.recipe`, `star.recipe` | technique | 1.0 | the recipe is a body drawn per pixel |
 | `bake.shades` | technique | 1.0 | views traced in bands of light |
-| `mesh.baked` | technique | planned | a baked triangle mesh, for a client that cannot tessellate |
+| `mesh.baked` | technique | 1.0 | a baked triangle mesh section (`quant16-v1`), for a client that cannot tessellate a recipe |
 | `sdf` | technique | planned | a signed-distance form of the model |
 | `lod-streaming` | technique | planned | levels of detail as sections fetched one at a time |
 | `compressed.zstd` | container | planned | zstd as a section codec |
@@ -128,15 +136,19 @@ engine; `m3b.RenderAPI` is 1 here). A client whose renderer is older does not us
 ladder. A file with no hints gets the ones its sections imply. Techniques are open: a file may declare `sdf` and a
 reader that cannot draw it just lists it.
 
-**The ladder** is advisory: a client takes the first rung it can do, and the file never forces one.
+**The ladder** is advisory, and `Plan` (below) applies it: a client takes the first way it can do, and the file never
+forces one.
 
-1. `3d-gpu`: the recipe on a GPU (`3d` with the client's GPU renderer version);
-2. `3d-go`: the recipe with the software depth-buffer renderer;
-3. `cells`: terminal cells, from the recipe when the client can and else from a baked view;
-4. `mudart`: the baked view nearest the heading, elevation and palette wanted;
-5. `alt`: `alt` and, if the client can, the thumbnail.
+1. `3d-gpu`: the recipe on a GPU, at up to level 3 (`3d` with the client's GPU renderer version);
+2. `3d-go`: the recipe with the software depth-buffer renderer, up to level 3;
+3. `mesh`: the baked mesh drawn by a script (Lua or JS): level 0 only without WebGL, up to level 3 with it;
+4. `cells`: terminal cells, from the recipe when the client can, else the mesh, else a baked view;
+5. `mudart`: the baked view nearest the heading, elevation and palette wanted;
+6. `alt`: `alt` and, if the client can, the thumbnail.
 
-`File.Rungs(host)` returns, for the renderer versions a client has, the rungs it can use for the file, best first.
+Our own clients (the GUI, the TUI) have the Go engine and draw the recipe: they never use the mesh. The mesh is for
+clients with no engine (Mudlet and the like) and for cairn-js without WebGL. `File.Rungs(host)` returns, for the
+renderer versions a client has, the rungs it can use for the file, best first.
 
 What changes what:
 
@@ -147,9 +159,119 @@ What changes what:
 | the header layout, magic, manifest framing or hash scheme | major |
 | a different meaning for an existing field | major |
 
+## Choosing how to draw
+
+A client must be able to choose how to draw a file from the **fixed header and the manifest alone**, before it opens a
+section and without checking the file's hash: it can read the first `20 + manifest length` bytes of a file it is
+fetching and decide what else to fetch. The manifest says, in `kind` (`solid`, `planet`, `star`), `styles`, `requires`,
+`optional` and `render`:
+
+```json
+"styles": { "recipe": {"version": 1, "maps": 4},
+            "mesh":   {"version": 1, "levels": [0, 2], "encoding": "quant16-v1"},
+            "views":  {"version": 1, "count": 4},
+            "text":   {"alt": true, "thumbnail": true} }
+```
+
+`recipe` is the `.mud3de` (a planet's or a star's too, with the number of maps it names), `mesh` the baked polygons with
+the levels it holds, `views` the baked vector art with how many, `text` what a client with no pictures has. A style that is
+absent is not in the file. A file without `styles` (made before they were stated) has them worked out from its section list.
+
+`m3b.PlanFromHeader(r io.Reader, caps Caps) (Plan, error)` reads only the header and the manifest from `r`, checks the
+version, the flags and the manifest's checksum, and returns the plan; `File.Plan(caps)` and `Manifest.Plan(caps)` do the
+same for a file or manifest already read. The client says what it can do:
+
+```go
+Caps{ Recipe3D: true, RecipeLevel: 3,   // it has the engine; highest level of detail it draws the recipe at (0 to 3)
+      Mesh: true, MeshLevel: 0,         // it draws baked meshes; highest level: 0 without WebGL, 3 with it
+      Views: true, Text: true,          // baked vector art; text
+      RenderAPI: map[string]int{"3d": 1, "mesh": 1, "mudart": 1}, // renderer interface per technique (nil: the current one)
+      Understands: nil }                // the features it knows by name (nil: this package's registry)
+```
+
+and gets a `Plan`: `Ways`, in order of preference, each `{style, version, level, count}`, and `Unusable`, a reason for
+every style the client could draw but this file does not allow, each naming what is missing and when the format added it
+(`{style, feature, since, why}`). An error comes back only when nothing at all can be shown, not even text; the plan still
+carries the reasons. The rules:
+
+1. The order is `recipe` (3D from the recipe), `mesh`, `views`, `text`. `text` is last and is offered when the client can
+   show text and the file has alt text or a thumbnail.
+2. A feature in `requires` the client does not understand shuts every picture style: each gets the reason
+   (`needs the feature "x" (added in m3b 1.2)`), and `text` remains. This is the only thing `requires` does to a plan.
+3. A style whose `version` is higher than the client's, or a mesh whose `encoding` it does not know, is unusable with that reason.
+4. A style whose technique needs a renderer interface newer than the client's (`render.<technique>.api`, techniques `3d`
+   for the recipe, `mesh`, `mudart` for the views) is unusable, naming the api.
+5. `recipe` is used at `min(client level, 3)`. `mesh` is used at the highest level the file holds that is no higher than
+   the client's `MeshLevel`; if the file holds none that low it is unusable (a client with no WebGL cannot draw level 2).
+   A planet or a star has no mesh.
+6. A style the client does not draw at all is not listed as unusable.
+
+Example, a solid holding a level 0 mesh and 4 views, for a script with WebGL (`Caps{Mesh: true, MeshLevel: 3, Views: true, Text: true}`):
+
+```json
+{"kind": "solid", "ways": [{"style": "mesh", "version": 1, "level": 0}, {"style": "views", "version": 1, "level": 0, "count": 4},
+                           {"style": "text", "version": 1, "level": 0}], "unusable": []}
+```
+
+## The mesh section
+
+A section of kind `mesh` (feature `mesh.baked`, optional, never in `requires`) holds the model's tessellation at one
+level of detail, so a client that has no engine can draw the model from any angle: a Lua or JS script, a terminal
+without ours. Our own clients, which have the Go engine, draw the recipe and never use it. A file may hold a mesh per
+level (up to 4); the packer writes level 0 by default for a solid, and a flag leaves it out. A planet or a star has none:
+the renderer draws it from its recipe, per pixel, and the views and maps are its other forms. Decals stay out of the mesh in
+this version (they are in the baked views); lights are in it.
+
+The section's descriptor in the manifest says what it is, so a reader can choose before it opens it:
+
+```json
+{ "kind": "mesh", "name": "level-0", "type": "application/vnd.waypointmu.mud3de-mesh", "version": 1, "optional": true,
+  "codec": "zlib", "offset": 91000, "length": 9000, "raw": 20000, "sha256": "…",
+  "mesh": { "encoding": "quant16-v1", "recipe_sha256": "…", "tessellator": "gmcpkg mud3de tessellator 1", "level": 0,
+            "vertices": 1750, "triangles": 1600, "index_bits": 16, "normals": true, "crease_deg": 46, "glows": 38,
+            "bounds": [-12.1, -5, -4.4, 12.1, 5, 4.4] } }
+```
+
+`recipe_sha256` is the SHA-256 of the recipe the polygons came from; `File.Check` refuses a mesh whose hash is not the
+file's recipe's (the mesh is stale), and a file with no recipe is only checked against itself. `tessellator` names the
+tessellator that made them. `bounds` is the box (min x, y, z, then max x, y, z) the positions are quantised in. The
+`encoding` is `quant16-v1`; a later layout has a new name, and a reader that does not know the name skips the section
+(optional) so the file stays readable.
+
+The section data (after `codec`, raw or `zlib`) is little-endian and holds, in order, each array padded with zeros to a
+multiple of 4 bytes:
+
+| | |
+|---|---|
+| 4 | `n`, the length of the table that follows |
+| n | the table, UTF-8 JSON (below), then padding |
+| 6 × V | positions: for each vertex x, y, z as int16 `q`; position = `min + (q + 32768) × (max − min) / 65535` along each axis, `min` and `max` from `bounds`; a position is within one step, `(max − min) / 65535`, of the Go float tessellator's |
+| V | slot: for each vertex an uint8 index into the manifest's `slots` |
+| V | zone: for each vertex an uint8 index into the manifest's `zones` |
+| 3 × V | normals, when `normals` is true: x, y, z as int8, n = q / 127 (renormalise); omitted otherwise, and a client shades with `crease_deg` (the angle above which two faces are a crease) |
+| 6 × T or 12 × T | indices: T triangles of 3 vertex indexes each, uint16 when `index_bits` is 16, uint32 when it is 32 (more than 65535 vertices) |
+
+`V` is `vertices` and `T` is `triangles`. A vertex is a corner of the tessellator's polygons: it is repeated where the
+slot, zone or smooth normal differs. Polygons are fans from their first corner. The table is:
+
+```json
+{ "ramps": { "": {"hull": [[r,g,b], [r,g,b], [r,g,b], [r,g,b]], …}, "karath": {…} },
+  "colours": { "karath": {"window": [r,g,b]} },
+  "glows": [ {"at": [x, y, z], "r": 0.4, "colour": "@window", "dir": [-1, 0, 0], "zone": 3} ] }
+```
+
+`ramps[palette][slot]` is the slot's highlight, mid, shadow and line colours in a palette (`""` is the model's own; the
+others are the manifest's `palettes`). A light's `colour` is `#rrggbb` or `@name`, a named colour looked up in
+`colours[palette]` (then in `colours[""]`); `zone` is an index into the manifest's `zones` or -1, so damage can put it
+out. The manifest's `zones` and `slots` are the lists the indexes name: the same lists the views and the damage tags use.
+
+A reader refuses (`m3b: …`) a mesh whose data length is not what the counts make, whose indexes or slot or zone
+numbers point outside the arrays and lists, whose table is not JSON, or two meshes of one level; it never allocates more
+than the limits below before it has checked the lengths.
+
 ## Limits
 
-16 MiB a file, 256 KiB manifest, 8 MiB a section as read, 256 sections, 64 views, 64 maps, 64 names each in `requires`
+16 MiB a file, 256 KiB manifest, 8 MiB a section as read, 256 sections, 64 views, 64 maps, 4 meshes, 256 lights in a mesh, 64 names each in `requires`
 and `optional` (80 bytes a name), 16 techniques in `render`. A reader refuses a file whose hash, manifest checksum,
 section bounds, version, required flags or required features are wrong or unknown, or that has a required section or
 codec it does not know, with no more than the limits above allocated first; a file never causes anything but an error.

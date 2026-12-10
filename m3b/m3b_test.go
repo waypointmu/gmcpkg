@@ -71,8 +71,15 @@ func TestRoundTrip(t *testing.T) {
 		t.Errorf("views %+v", f.Views())
 	}
 	// the repeated art compresses; the file is smaller than its parts
-	if f.Size >= len(in.Recipe)+len(art(40))+len(art(10))+len(art(5)) {
-		t.Errorf("%d bytes: nothing was compressed", f.Size)
+	nm := in
+	nm.NoMesh = true
+	plain, _ := Write(nm)
+	pf, err := Parse(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf.Size >= len(in.Recipe)+len(art(40))+len(art(10))+len(art(5)) {
+		t.Errorf("%d bytes: nothing was compressed", pf.Size)
 	}
 	// the same input gives the same bytes
 	again, _ := Write(in)

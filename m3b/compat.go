@@ -70,7 +70,7 @@ var Features = []Feature{
 	{"planet.recipe", "technique", "1.0", "the recipe is a planet (a body drawn per pixel)"},
 	{"star.recipe", "technique", "1.0", "the recipe is a star"},
 	{"bake.shades", "technique", "1.0", "views are traced in bands of light"},
-	{"mesh.baked", "technique", Planned, "a baked triangle mesh section, for a client that cannot tessellate"},
+	{"mesh.baked", "technique", "1.0", "a baked triangle mesh section (quant16-v1), for a client that cannot tessellate a recipe"},
 	{"sdf", "technique", Planned, "a signed-distance form of the model"},
 	{"lod-streaming", "technique", Planned, "levels of detail as sections a client can fetch one at a time"},
 	{"compressed.zstd", "container", Planned, "zstd as a section codec (with FlagBodyZstd when it covers every section)"},
@@ -141,15 +141,21 @@ type Hint struct {
 
 // describe is the optional features and the render hints of a manifest, from what its sections are.
 func describe(m Manifest) ([]string, map[string]Hint) {
-	set := map[string]bool{"recipe.mud3de.v1": true}
-	render := map[string]Hint{"3d": {API: RenderAPI}}
+	set := map[string]bool{}
+	render := map[string]Hint{}
 	for _, s := range m.Sections {
 		switch s.Kind {
+		case KindRecipe:
+			set["recipe.mud3de.v1"] = true
+			render["3d"] = Hint{API: RenderAPI}
 		case KindView:
 			set["views.mudart.v1"] = true
 			render["mudart"] = Hint{API: RenderAPI}
 		case KindThumbnail:
 			set["section.thumbnail"] = true
+		case KindMesh:
+			set["mesh.baked"] = true
+			render["mesh"] = Hint{API: RenderAPI}
 		case KindMap:
 			if s.Type == TypeWebP {
 				set["maps.webp"] = true
@@ -174,7 +180,7 @@ func describe(m Manifest) ([]string, map[string]Hint) {
 }
 
 // Techniques are the ways this file can be shown that this reader can find sections for, with the renderer
-// interface each needs: "3d" (the recipe), "mudart" (a baked view), and any other technique the file declares.
+// interface each needs: "3d" (the recipe), "mesh" (a baked mesh), "mudart" (a baked view), and any other technique the file declares.
 // A file that declares none gets the hints its sections imply.
 func (f *File) Techniques() map[string]Hint {
 	out := map[string]Hint{}
@@ -184,8 +190,11 @@ func (f *File) Techniques() map[string]Hint {
 	if len(f.Views()) > 0 {
 		out["mudart"] = Hint{API: RenderAPI}
 	}
+	if len(f.Meshes()) > 0 {
+		out["mesh"] = Hint{API: RenderAPI}
+	}
 	for k, h := range f.Manifest.Render {
-		if _, have := out[k]; have || (k != "3d" && k != "mudart") {
+		if _, have := out[k]; have || (k != "3d" && k != "mudart" && k != "mesh") {
 			out[k] = h
 		}
 	}
@@ -199,11 +208,12 @@ func (f *File) Usable(technique string, api int) bool {
 }
 
 // The rungs of the capability ladder, best first. A client takes the first it supports; the manifest only says what each needs.
-var Ladder = []string{"3d-gpu", "3d-go", "cells", "mudart", "alt"}
+var Ladder = []string{"3d-gpu", "3d-go", "mesh", "cells", "mudart", "alt"}
 
 // Rungs are the rungs of the ladder a client can use for this file, best first. host says, for each rung the client
-// has, the renderer interface version of it ("3d-gpu", "3d-go", "cells", "mudart"); "alt" (the alt text and the
-// thumbnail) is always there. A "cells" renderer draws from the recipe when it can and from a baked view when not.
+// has, the renderer interface version of it ("3d-gpu", "3d-go", "mesh", "cells", "mudart"); "alt" (the alt text and
+// the thumbnail) is always there. "mesh" is a client that draws the baked mesh itself (Lua or JS, with or without
+// WebGL); a "cells" renderer draws from the recipe when it can, else from the mesh, else from a baked view.
 func (f *File) Rungs(host map[string]int) []string {
 	var out []string
 	for _, r := range Ladder {
@@ -211,8 +221,10 @@ func (f *File) Rungs(host map[string]int) []string {
 		switch r {
 		case "3d-gpu", "3d-go":
 			ok = f.Usable("3d", host[r])
+		case "mesh":
+			ok = f.Usable("mesh", host[r])
 		case "cells":
-			ok = f.Usable("3d", host[r]) || f.Usable("mudart", host[r])
+			ok = f.Usable("3d", host[r]) || f.Usable("mesh", host[r]) || f.Usable("mudart", host[r])
 		case "mudart":
 			ok = f.Usable("mudart", host[r])
 		case "alt":

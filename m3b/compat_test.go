@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -53,10 +54,10 @@ func TestWritesTheVersionFields(t *testing.T) {
 	if m.Minor != Minor || m.Requires == nil || len(m.Requires) != 0 {
 		t.Errorf("minor %d, requires %v", m.Minor, m.Requires)
 	}
-	if got := strings.Join(m.Optional, " "); got != "recipe.mud3de.v1 section.thumbnail views.mudart.v1" {
+	if got := strings.Join(m.Optional, " "); got != "mesh.baked recipe.mud3de.v1 section.thumbnail views.mudart.v1" {
 		t.Errorf("optional %q", got)
 	}
-	if m.Render["3d"].API != RenderAPI || m.Render["mudart"].API != RenderAPI {
+	if m.Render["3d"].API != RenderAPI || m.Render["mudart"].API != RenderAPI || m.Render["mesh"].API != RenderAPI {
 		t.Errorf("render %v", m.Render)
 	}
 	for i, s := range m.Sections {
@@ -72,13 +73,14 @@ func TestWritesTheVersionFields(t *testing.T) {
 }
 
 func TestFutureFileIsRead(t *testing.T) {
+	first := 0
 	b := future(t, FlagSigned|FlagIndexed, func(m *Manifest, add func(Section, []byte) int) {
 		m.Minor = 7
-		m.Optional = append(m.Optional, "mesh.baked", "something.new")
+		m.Optional = append(m.Optional, "splat.cloud", "something.new")
 		m.Render["sdf"] = Hint{API: 3}
 		m.Render["3d"] = Hint{API: 2}
 		m.Extra = map[string]json.RawMessage{"lod": json.RawMessage(`{"steps":[1,2,3]}`)}
-		add(Section{Kind: "mesh", Name: "hull", Type: "application/octet-stream", Optional: true, Version: 1}, []byte("triangles"))
+		first = add(Section{Kind: "splat", Name: "hull", Type: "application/octet-stream", Optional: true, Version: 1}, []byte("triangles"))
 		add(Section{Kind: KindView, Name: "side2", Type: TypeArt, Optional: true, Version: 2, Heading: 90}, []byte("art v2"))
 		add(Section{Kind: KindView, Name: "side3", Type: TypeArt, Optional: true, Version: 1, Heading: 90, Codec: "zstd"}, []byte("zstd bytes"))
 		add(Section{Kind: KindRecipe, Name: "x.mud3dx", Type: "application/vnd.waypointmu.mud3dx", Optional: true, Version: 2}, []byte("recipe 2"))
@@ -107,7 +109,7 @@ func TestFutureFileIsRead(t *testing.T) {
 	if _, err := f.View("side2"); err == nil {
 		t.Error("a skipped view was found")
 	}
-	if _, err := f.Open(5); err == nil || !strings.HasPrefix(err.Error(), "m3b:") {
+	if _, err := f.Open(first); err == nil || !strings.HasPrefix(err.Error(), "m3b:") {
 		t.Errorf("a skipped section opened: %v", err)
 	}
 	if _, err := f.Recipe(); err != nil {
@@ -130,8 +132,8 @@ func TestUnknownIsRefusedWhenRequired(t *testing.T) {
 	refused(t, "unknown feature, no version", mk(func(m *Manifest, _ func(Section, []byte) int) { m.Requires = []string{"future.thing"} }), `"future.thing"`, "newer")
 	refused(t, "planned feature", mk(func(m *Manifest, _ func(Section, []byte) int) { m.Requires = []string{"compressed.zstd"} }), `"compressed.zstd"`, "reserved")
 	refused(t, "unknown section", mk(func(m *Manifest, add func(Section, []byte) int) {
-		add(Section{Kind: "mesh", Name: "hull", Version: 1}, []byte("x"))
-	}), `kind "mesh"`)
+		add(Section{Kind: "splat", Name: "hull", Version: 1}, []byte("x"))
+	}), `kind "splat"`)
 	refused(t, "later section version", mk(func(m *Manifest, _ func(Section, []byte) int) {
 		m.Sections[1].Version, m.Sections[1].Optional = 2, false
 	}), "view version 2")
@@ -179,7 +181,7 @@ func TestRewriteKeepsWhatItDoesNotKnow(t *testing.T) {
 	fb := future(t, FlagSigned, func(m *Manifest, add func(Section, []byte) int) {
 		m.Minor = 4
 		m.Extra = map[string]json.RawMessage{"lod": json.RawMessage(`[1,2]`), "zz": json.RawMessage(`"last"`)}
-		i := add(Section{Kind: "mesh", Name: "hull", Type: "application/octet-stream", Optional: true, Version: 1}, []byte("triangles"))
+		i := add(Section{Kind: "splat", Name: "hull", Type: "application/octet-stream", Optional: true, Version: 1}, []byte("triangles"))
 		m.Sections[i].Extra = map[string]json.RawMessage{"lodLevel": json.RawMessage(`3`)}
 	})
 	ff, err := Parse(fb)
@@ -209,7 +211,7 @@ func TestRewriteKeepsWhatItDoesNotKnow(t *testing.T) {
 	}
 	var kept *Section
 	for i, s := range g.Manifest.Sections {
-		if s.Kind == "mesh" {
+		if s.Kind == "splat" {
 			kept = &g.Manifest.Sections[i]
 		}
 	}
@@ -222,7 +224,7 @@ func TestRewriteKeepsWhatItDoesNotKnow(t *testing.T) {
 	// its bytes are as they were
 	i := -1
 	for j, s := range g.Manifest.Sections {
-		if s.Kind == "mesh" {
+		if s.Kind == "splat" {
 			i = j
 		}
 	}
@@ -317,3 +319,5 @@ func TestNearestWrapPaletteTies(t *testing.T) {
 		t.Errorf("elevation: %q", got.Name)
 	}
 }
+
+var osReadFile = os.ReadFile

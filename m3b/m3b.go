@@ -105,6 +105,9 @@ type Section struct {
 	Height    int     `json:"height,omitempty"`
 	Locked    bool    `json:"locked,omitempty"` // drawn by hand: a bake must not replace it
 
+	// a mesh (kind "mesh"): what it is and what it was made from
+	Mesh *MeshInfo `json:"mesh,omitempty"`
+
 	// Extra holds the fields this code does not know, kept so that a rewrite loses nothing a newer writer put there.
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -133,6 +136,7 @@ type Manifest struct {
 	Requires []string        `json:"requires"`         // features a reader must understand to read the file at all, "name" or "name@since"
 	Optional []string        `json:"optional"`         // features a reader may ignore
 	Render   map[string]Hint `json:"render,omitempty"` // per technique, the renderer interface it was written for
+	Styles   *Styles         `json:"styles,omitempty"` // which ways of drawing the file holds, so a reader can choose without opening a section
 	Name     string          `json:"name"`
 	Title    string          `json:"title,omitempty"`
 	Alt      string          `json:"alt,omitempty"` // for a client that shows text only
@@ -179,6 +183,12 @@ type Input struct {
 	Maps      []Map
 	Bake      *Bake
 	Store     bool // keep every section as it is, with no compression
+
+	// The baked mesh (M3B.md, "The mesh section"): a solid carries one, of level 0 unless MeshLevel says otherwise.
+	NoMesh     bool // leave the mesh out
+	MeshLevel  int  // level of detail of the mesh, 0 to 3
+	NoNormals  bool // store no smooth normals: the client shades with the crease angle
+	OmitRecipe bool // a file with the mesh and no recipe, for a client that never draws from the recipe (needs a mesh)
 }
 
 func typeOf(name string) string {
@@ -207,12 +217,14 @@ func Write(in Input) ([]byte, error) {
 	if man.Kind == "" {
 		man.Kind = "solid"
 	}
+	var meshes [mud3de.Levels]*mud3de.Mesh
 	if doc.Body == nil {
 		for n := range mud3de.Levels {
 			mesh, err := doc.Tessellate(n)
 			if err != nil {
 				return nil, err
 			}
+			meshes[n] = mesh
 			man.Levels = append(man.Levels, Level{Level: n, Faces: len(mesh.Faces)})
 			if n == mud3de.Levels-1 {
 				man.Zones = append(man.Zones, mesh.Zones...)
@@ -250,8 +262,13 @@ func Write(in Input) ([]byte, error) {
 		man.Sections = append(man.Sections, s)
 		return nil
 	}
-	if err := add(Section{Kind: KindRecipe, Name: doc.Name + ".mud3de", Type: TypeRecipe}, in.Recipe); err != nil {
-		return nil, err
+	if in.OmitRecipe && (in.NoMesh || doc.Body != nil) {
+		return nil, bad("a file with no recipe needs a mesh, and a planet or a star has none")
+	}
+	if !in.OmitRecipe {
+		if err := add(Section{Kind: KindRecipe, Name: doc.Name + ".mud3de", Type: TypeRecipe}, in.Recipe); err != nil {
+			return nil, err
+		}
 	}
 	seen := map[string]bool{}
 	for _, v := range in.Views {
@@ -284,6 +301,20 @@ func Write(in Input) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if doc.Body == nil && !in.NoMesh {
+		if in.MeshLevel < 0 || in.MeshLevel >= mud3de.Levels {
+			return nil, bad("the mesh level is 0 to %d, not %d", mud3de.Levels-1, in.MeshLevel)
+		}
+		data, info, zones, slots, err := bakeMesh(meshes[in.MeshLevel], sum(in.Recipe), !in.NoNormals, man.Zones, man.Slots)
+		if err != nil {
+			return nil, err
+		}
+		man.Zones, man.Slots = zones, slots
+		if err := add(Section{Kind: KindMesh, Name: fmt.Sprintf("level-%d", info.Level), Type: TypeMesh, Mesh: &info}, data); err != nil {
+			return nil, err
+		}
+	}
+	man.Styles = stylesOf(man)
 	man.Optional, man.Render = describe(man)
 	return seal(Version, 0, man, blob.Bytes())
 }
@@ -374,7 +405,7 @@ func ParseWith(b []byte, understands func(feature string) bool) (f *File, err er
 		return nil, bad("%d sections", len(man.Sections))
 	}
 	skipped := map[int]string{}
-	recipes, newerRecipes, views, nMaps := 0, 0, 0, 0
+	recipes, newerRecipes, views, nMaps, nMeshes := 0, 0, 0, 0, 0
 	for i, s := range man.Sections {
 		if int64(s.Offset)+int64(s.Length) > int64(blobLen) {
 			return nil, bad("section %d (%s %q) reaches past the end of the file", i, s.Kind, s.Name)
@@ -389,6 +420,12 @@ func ParseWith(b []byte, understands func(feature string) bool) (f *File, err er
 			why = fmt.Sprintf("kind %q", s.Kind)
 		case s.Version > 1:
 			why = fmt.Sprintf("%s version %d", s.Kind, s.Version)
+		case s.Kind == KindMesh && (s.Mesh == nil || s.Mesh.Encoding != MeshEncoding):
+			enc := ""
+			if s.Mesh != nil {
+				enc = s.Mesh.Encoding
+			}
+			why = fmt.Sprintf("mesh encoding %q", enc)
 		case s.Version < 0:
 			return nil, bad("section %d has version %d", i, s.Version)
 		case s.Codec != "" && s.Codec != CodecZlib:
@@ -414,9 +451,18 @@ func ParseWith(b []byte, understands func(feature string) bool) (f *File, err er
 			}
 		case KindMap:
 			nMaps++
+		case KindMesh:
+			nMeshes++
+			if s.Mesh.Level < 0 || s.Mesh.Level >= mud3de.Levels {
+				return nil, bad("mesh %q is of level %d", s.Name, s.Mesh.Level)
+			}
 		}
 	}
-	if recipes > 1 || recipes+newerRecipes == 0 {
+	if nMeshes > MaxMeshes {
+		return nil, bad("%d meshes; the limit is %d", nMeshes, MaxMeshes)
+	}
+	// a file holds one recipe; it may hold none when it holds a mesh, for a client that never draws from the recipe
+	if recipes > 1 || recipes+newerRecipes == 0 && nMeshes == 0 {
 		return nil, bad("a file holds one recipe, not %d", recipes)
 	}
 	if views > MaxViews || nMaps > MaxMaps {
@@ -426,7 +472,7 @@ func ParseWith(b []byte, understands func(feature string) bool) (f *File, err er
 }
 
 func knownKind(k string) bool {
-	return k == KindRecipe || k == KindView || k == KindThumbnail || k == KindMap
+	return k == KindRecipe || k == KindView || k == KindThumbnail || k == KindMap || k == KindMesh
 }
 
 // Skipped lists the sections this reader does not understand and passed over, with the reason.
@@ -555,6 +601,12 @@ func (f *File) Check() error {
 		if _, err := f.Open(i); err != nil {
 			return err
 		}
+	}
+	if err := f.checkMeshes(); err != nil {
+		return err
+	}
+	if f.find(KindRecipe, "") < 0 && len(f.Meshes()) > 0 {
+		return nil // a file made of a mesh alone: nothing more to compare it with
 	}
 	rec, err := f.Recipe()
 	if err != nil {

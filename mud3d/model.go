@@ -122,6 +122,9 @@ type Model struct {
 	Halo               *Halo
 	Globe              *Globe   // a ball drawn from a grid; nil for an ordinary model
 	Shading            *Shading // smooth shading of rounded zones; nil: flat faces
+	Vortex             *Vortex  // a swirling disc drawn from parameters, or nil
+	Field              *Field   // many small rocks scattered by a seed, or nil
+	Sprite             *Sprite  // a small bitmap facing the viewer, or nil
 
 	Slots    []Slot    // in the source's order
 	Zones    []string  // damage zones, sorted

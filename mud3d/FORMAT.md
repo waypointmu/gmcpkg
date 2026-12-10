@@ -102,7 +102,7 @@ The head gains:
 | Key | Value |
 |---|---|
 | `kind` | optional: `solid` (the default), `globe`, `vortex`, `field` or `sprite`: what the model mainly is. A tool may use it; a drawing reader draws every section it finds |
-| `globe` | the globe section (below) |
+| `globe`, `vortex`, `field`, `sprite` | the sections (below). A model may have several (a planet is a globe with a ring; a ship is faces and sprites) and faces too: a reader draws globe, vortex, field, sprite in that order, then the faces over them |
 | `shading` | optional `{smooth, crease}`: `smooth` is `"all"` or a list of zone names; faces in those zones are shaded smoothly, as a rounded surface (below). Default: flat faces |
 
 In version 2 the counts `[vertices, normals, faces, corners, nodes]` and the list of `zones` may be 0 when the model has
@@ -141,3 +141,60 @@ smoothly. A reader gives each corner of a face in a smooth zone the average norm
 the corner's vertex and lie within `crease` degrees (1 to 180, default 50) of the face's own normal, and lets the shade run across the
 face from those. Panel lines and creases of a smooth face are not drawn; its silhouette is. Edges sharper than `crease` stay sharp.
 A reader that does not do smooth shading draws flat faces, which is a version 1 look and always correct.
+
+### The vortex
+
+A disc of swirling light, drawn per pixel: a wormhole, an accretion disc, a spiral nebula, an ion storm. The disc lies in
+the model's horizontal plane (a view from above, elevation 90, faces it).
+
+| Key | Value |
+|---|---|
+| `r` | radius, model units, over 0 |
+| `tilt` | optional -90 to 90: leans the disc's axis toward the viewer's right at heading 0; default 0 |
+| `arms` | optional 0 to 12; default 2 |
+| `twist` | optional -30 to 30: radians of winding from the centre to the rim; default 0 |
+| `falloff` | optional 0.2 to 8: how fast it fades toward the rim; default 1.5 |
+| `funnel` | optional 0 to 1: 0 a flat disc, 1 a deep cone, the centre sinking away from the viewer and darkening; default 0 |
+| `contrast` | optional 0 to 1: how much the arms differ from the gaps; default 0.6 |
+| `phase` | optional degrees the arms are turned; default 0 |
+| `ramp` | 2 to 16 stops `[at, slot]`, `at` 0 (centre) to 1 (rim), strictly increasing: the colour over the radius, from the slots' colours |
+| `core` | optional `{slot, size, strength}`: a bright heart, `size` a fraction of the radius |
+| `ring` | optional `{slot, at, width, strength, zone}`: a thin ring at `at` (fraction of the radius, 0 to 1.5): the shockwave of something entering. Shown only when the view names its `zone` (as it names a damage zone); no `zone`: always |
+| `flash` | optional `{slot, strength, zone}`: a flash over the disc, shown the same way |
+
+The `zone` names of the ring and the flash are the vortex's states: they are in the model's `zones`, so a view's damage
+list reaches them. A palette recolours a vortex as it does a solid.
+
+### The field
+
+Many small rocks (debris, mines) placed from a seed in a volume, each drawn as a lumpy shaded blob, far to near. A belt of 300
+rocks is under a kilobyte.
+
+| Key | Value |
+|---|---|
+| `shape` | `ring` (a flat belt), `sphere` (a ball) or `box` (a cube) |
+| `count` | 1 to 4096 |
+| `seed` | optional integer, 0 to 2^31; default 1: the same field is the same everywhere |
+| `r` | outer radius (ring, sphere) or half-side (box), over 0 |
+| `inner` | optional 0 to 0.99: a ring's inner edge as a fraction of `r`; default 0.5 |
+| `thickness` | optional 0 to 1: a ring's or box's height as a fraction of `r`; default 0.1 |
+| `size` | `[least, greatest]` instance size, model units (small rocks are commoner) |
+| `lumpy` | optional 0 to 1: how irregular the outlines are; default 0.5 |
+| `slots` | 1 to 16 slot names; an instance takes one by chance |
+
+A reader places instance `i` from `seed` and `i` alone; two readers draw the same belt only as far as they follow the same
+placement, so a field is for atmosphere, not for finding a particular rock.
+
+### The sprite
+
+A small bitmap drawn facing the viewer at the model's centre: a marker, a buoy, a flare, the frames of an explosion.
+
+| Key | Value |
+|---|---|
+| `w`, `h` | 1 to 128 |
+| `frames` | optional 1 to 32; default 1 |
+| `size` | the picture's width in model units |
+| `cells` | `w * h * frames` bytes, frame after frame, each pixel a slot number or 255 (clear); raw deflate, base64 |
+| `zones` | `frames - 1` names (required when `frames` is over 1): a view that names the zone shows that frame (the first named wins); otherwise frame 0 |
+
+Each pixel takes the slot's middle colour. The picture is not lit or smoothed.

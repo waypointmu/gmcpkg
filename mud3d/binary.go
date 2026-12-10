@@ -45,6 +45,9 @@ type head struct {
 	Halo      []any          `json:"halo,omitempty"`
 	Globe     map[string]any `json:"globe,omitempty"`
 	Shading   map[string]any `json:"shading,omitempty"`
+	Vortex    map[string]any `json:"vortex,omitempty"`
+	Field     map[string]any `json:"field,omitempty"`
+	Sprite    map[string]any `json:"sprite,omitempty"`
 	Slots     [][]string     `json:"slots"`
 	Zones     []string       `json:"zones"`
 	Palettes  [][]any        `json:"palettes,omitempty"`
@@ -91,6 +94,24 @@ func Encode(m *Model) ([]byte, error) {
 	}
 	if m.Globe != nil {
 		h.Globe = globeHead(m.Globe, names)
+	}
+	if m.Sprite != nil {
+		if m.Format != 2 || !checkSprite(m) {
+			return nil, errors.New("mud3d: the model's sprite breaks the format's rules")
+		}
+		h.Sprite = spriteHead(m.Sprite)
+	}
+	if m.Field != nil {
+		if m.Format != 2 || !checkField(m) {
+			return nil, errors.New("mud3d: the model's field breaks the format's rules")
+		}
+		h.Field = fieldHead(m.Field, names)
+	}
+	if m.Vortex != nil {
+		if m.Format != 2 || !checkVortex(m) {
+			return nil, errors.New("mud3d: the model's vortex breaks the format's rules")
+		}
+		h.Vortex = vortexHead(m.Vortex, names)
 	}
 	if m.Shading != nil {
 		if m.Format != 2 || (!m.Shading.All && len(m.Shading.Zones) == 0) {
@@ -375,6 +396,33 @@ func decodeHead(v any, version int) (*Model, [5]int) {
 			bad("bad glow")
 		}
 		m.Glows = append(m.Glows, Glow{float32(number(r, 0, 10000, "bad glow")), col})
+	}
+	if d["sprite"] != nil && version == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Sprite = parseSprite(d["sprite"], names)
+		if !checkSprite(m) {
+			bad("bad sprite")
+		}
+	}
+	if d["field"] != nil && version == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Field = parseField(d["field"], names)
+	}
+	if d["vortex"] != nil && version == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Vortex = parseVortex(d["vortex"], names)
+		if !checkVortex(m) {
+			bad("bad vortex")
+		}
 	}
 	if d["shading"] != nil && version == 2 {
 		m.Shading = parseShading(d["shading"], m.Zones)

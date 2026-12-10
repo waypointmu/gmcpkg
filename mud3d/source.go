@@ -143,7 +143,7 @@ func ParseSource(text []byte) (m *Model, err error) {
 
 // hasSection reports whether a version 2 source has a section that draws without faces.
 func hasSection(d map[string]any) bool {
-	for _, k := range []string{"globe", "vortex", "field", "sprites"} {
+	for _, k := range []string{"globe", "vortex", "field", "sprite"} {
 		if d[k] != nil {
 			return true
 		}
@@ -378,6 +378,34 @@ func build(v any) *Model {
 	}
 	if sh := d["shading"]; sh != nil && format == 2 {
 		m.Shading = parseShading(sh, m.Zones)
+	}
+	if x := d["vortex"]; x != nil && format == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Vortex = parseVortex(x, names)
+		// the states of a vortex are zones, so a view can ask for them
+		m.Zones = append(m.Zones, vortexZones(m.Vortex)...)
+		slices.Sort(m.Zones)
+		m.Zones = slices.Compact(m.Zones)
+	}
+	if x := d["field"]; x != nil && format == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Field = parseField(x, names)
+	}
+	if x := d["sprite"]; x != nil && format == 2 {
+		names := make([]string, len(m.Slots))
+		for i, s := range m.Slots {
+			names[i] = s.Name
+		}
+		m.Sprite = parseSprite(x, names)
+		m.Zones = append(m.Zones, m.Sprite.Zones...)
+		slices.Sort(m.Zones)
+		m.Zones = slices.Compact(m.Zones)
 	}
 	m.Heading, m.Elevation = 35, 28
 	if a, ok := at(d["view"], 0).(float64); ok {

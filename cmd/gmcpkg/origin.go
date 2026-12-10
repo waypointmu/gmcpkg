@@ -17,6 +17,7 @@ const originUsage = `gmcpkg origin: bind releases to a game's addresses (part V,
   origin root   -key origin.key -out origin.json [-days 365] [-previous old.key]
   origin staff  -key origin.key -record origin.json -subject staff.key -origins host:port,... -namespaces ns/*
                 -kinds world,skin,library -out staff.json [-days 180] [-loopback]
+                 (-origins "localhost:*" with -loopback: a test key for any port on this computer, at most 90 days)
   origin vouch  -key staff.key -record origin.json -staff staff.json [-origins host:port,...] -out DIR pack.mudcpk...
   origin verify -host H -port N [-pin KEYID] [-revocations file,...] pack.mudcpk...
   origin revoke -key origin.key -target KEYID [-reason compromised] -out revocation.json
@@ -110,6 +111,9 @@ func originCommand(args []string) error {
 		if err != nil {
 			return err
 		}
+		if gmcpkg.IsTestScope(list(*origins)) {
+			fmt.Println(gmcpkg.OriginTestLabel + ": any port on this computer, at most 90 days")
+		}
 		return write(o)
 	case "vouch":
 		k, err := key()
@@ -170,6 +174,9 @@ func originCommand(args []string) error {
 			first := ""
 			if res.FirstContact {
 				first = " (first contact: the player has not pinned it)"
+			}
+			if res.Test {
+				first += " [" + gmcpkg.OriginTestLabel + "]"
 			}
 			fmt.Println(p + ": bound to " + res.Origin + " by origin key " + res.OriginKey + first + ", port " + strconv.Itoa(*port))
 		}

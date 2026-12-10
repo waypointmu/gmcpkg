@@ -28,6 +28,12 @@ const (
 	OriginProof   = "challenge+pin"
 	maxOriginList = 16
 	challengeSkew = 5 * time.Minute
+	// LocalWildcard is the one wildcard address: any port on this computer, for a test certificate.
+	LocalWildcard = "localhost:*"
+	// OriginTestLabel is what a host shows for a binding made by a test certificate.
+	OriginTestLabel = "test key (this computer only)"
+	// testStaffDays is the longest a certificate holding LocalWildcard lasts.
+	testStaffDays = 90
 )
 
 // OriginScope is what a staff key may vouch.
@@ -77,9 +83,15 @@ type originDelegation struct {
 	} `json:"proof"`
 }
 
-// OriginPair puts one "host:port" into the form pairs are compared in. Wildcards and ranges are refused. A loopback
-// address is refused unless allowed: the standard would have a local test server use developer mode instead.
+// OriginPair puts one "host:port" into the form pairs are compared in. Wildcards and ranges are refused, except
+// LocalWildcard. A loopback address is refused unless allowed.
 func OriginPair(s string, loopback bool) (string, error) {
+	if strings.ToLower(strings.TrimSpace(s)) == LocalWildcard {
+		if !loopback {
+			return "", fmt.Errorf("origin %q is this computer: allow loopback explicitly", s)
+		}
+		return LocalWildcard, nil
+	}
 	h, p, err := net.SplitHostPort(strings.TrimSpace(s))
 	if err != nil {
 		return "", fmt.Errorf("origin %q: want host:port", s)
@@ -118,7 +130,44 @@ func originPairs(list []string, loopback bool) ([]string, error) {
 		}
 	}
 	slices.Sort(out)
-	return out, nil
+	return out, testScope(out)
+}
+
+// loopbackPair reports whether a pair, in compared form, is this computer's own: localhost, 127.0.0.0/8 or ::1. A name
+// that merely resolves to this computer is not.
+func loopbackPair(pair string) bool {
+	h, _, err := net.SplitHostPort(pair)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(h)
+	return h == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// IsTestScope reports whether the addresses make a test certificate: one that holds LocalWildcard.
+func IsTestScope(origins []string) bool { return slices.Contains(origins, LocalWildcard) }
+
+// testScope refuses LocalWildcard beside any address that is not this computer's.
+func testScope(origins []string) error {
+	if !IsTestScope(origins) {
+		return nil
+	}
+	for _, o := range origins {
+		if o != LocalWildcard && !loopbackPair(o) {
+			return fmt.Errorf("%s makes a test certificate: it cannot also name %s", LocalWildcard, o)
+		}
+	}
+	return nil
+}
+
+// OriginCovered reports whether a list of addresses names pair: the pair itself, or LocalWildcard for a pair of this
+// computer. The pair is the one connected to (through a relay, the one the relay recorded).
+func OriginCovered(origins []string, pair string) bool {
+	return slices.Contains(origins, pair) || IsTestScope(origins) && loopbackPair(pair)
+}
+
+func narrowerOrigins(child, parent []string) bool {
+	return len(child) > 0 && !slices.ContainsFunc(child, func(s string) bool { return !OriginCovered(parent, s) })
 }
 
 // NewOriginRoot makes a game's origin record. previous, when set, is the key being replaced: it signs the new record,
@@ -235,6 +284,12 @@ func CertifyOriginStaff(origin Key, root Object, subjectPublic string, scope Ori
 	if end, err := parseTime(r.ValidUntil); err != nil || until.After(end) {
 		until = end
 	}
+	// a test certificate is cut to its shorter life, as every staff key is cut to the origin key's
+	if IsTestScope(scope.Origins) {
+		if short := from.AddDate(0, 0, testStaffDays); until.After(short) {
+			until = short
+		}
+	}
 	if !until.After(from) || until.After(from.AddDate(0, 6, 0)) {
 		return nil, errors.New("a staff key lasts at most six months")
 	}
@@ -284,7 +339,7 @@ func VouchPackage(archive []byte, staff Key, staffCert, root Object, origins []s
 		if scope.Origins, err = originPairs(origins, true); err != nil {
 			return nil, err
 		}
-		if !narrower(scope.Origins, c.Scope.Origins) {
+		if !narrowerOrigins(scope.Origins, c.Scope.Origins) {
 			return nil, errors.New("the staff key is not certified for every one of those addresses")
 		}
 	}
@@ -351,7 +406,7 @@ func RevokeOrigin(origin Key, target, reason string, effective time.Time, startK
 // OriginCheck is where a host is and what it already knows.
 type OriginCheck struct {
 	Host string
-	Port int // the pair the host connected to, never anything the game says
+	Port int // the pair the host connected to (through a relay, the one the relay recorded), never anything the game says
 	// Pinned is the origin key id the player's host keeps for this pair; empty on first contact.
 	Pinned      string
 	Revocations []Object
@@ -365,6 +420,8 @@ type OriginResult struct {
 	StaffKey  string
 	// FirstContact: nothing is pinned yet, so the player's trust must be asked before the key counts.
 	FirstContact bool
+	// Test: the certificate is a test certificate; the host shows OriginTestLabel.
+	Test bool
 }
 
 var (
@@ -410,7 +467,14 @@ func VerifyOrigin(p *Package, o OriginCheck) (res OriginResult, err error) {
 	if _, id, err := ParsePublic(c.Public); err != nil || id != c.KeyID || c.KeyID == r.KeyID {
 		return res, errors.New("origin record: bad staff key")
 	}
-	if err := liveBetween("staff key", c.ValidFrom, c.ValidUntil, 186*24*time.Hour, o.Now); err != nil {
+	longest := 186 * 24 * time.Hour
+	if IsTestScope(c.Scope.Origins) {
+		longest = testStaffDays * 24 * time.Hour
+		if err := testScope(c.Scope.Origins); err != nil {
+			return res, err
+		}
+	}
+	if err := liveBetween("staff key", c.ValidFrom, c.ValidUntil, longest, o.Now); err != nil {
 		return res, err
 	}
 	var d originDelegation
@@ -432,13 +496,13 @@ func VerifyOrigin(p *Package, o OriginCheck) (res OriginResult, err error) {
 		return res, errors.New("the game vouched another author's key")
 	case d.Proof.Method != OriginProof:
 		return res, errors.New("origin record: unknown proof method")
-	case !narrower(d.Scope.Origins, c.Scope.Origins) || !narrower(d.Scope.Namespaces, c.Scope.Namespaces) || !narrower(d.Scope.Kinds, c.Scope.Kinds):
+	case testScope(d.Scope.Origins) != nil || !narrowerOrigins(d.Scope.Origins, c.Scope.Origins) || !narrower(d.Scope.Namespaces, c.Scope.Namespaces) || !narrower(d.Scope.Kinds, c.Scope.Kinds):
 		return res, errors.New("the vouch goes beyond the staff key's scope")
 	case !slices.Contains(d.Scope.Attestations, OriginAttestation) || !slices.Contains(c.Scope.Attestations, OriginAttestation):
 		return res, errors.New("the vouch does not attest the origin")
 	case !inScope(d.Scope.Namespaces, p.Manifest.ID) || !slices.Contains(d.Scope.Kinds, p.Manifest.Kind) || p.Manifest.Kind == "extension":
 		return res, fmt.Errorf("the vouch does not cover %s", p.Manifest.ID)
-	case !slices.Contains(d.Scope.Origins, res.Origin):
+	case !OriginCovered(d.Scope.Origins, res.Origin):
 		return res, ErrWrongOrigin
 	}
 	for _, rv := range o.Revocations {
@@ -454,7 +518,7 @@ func VerifyOrigin(p *Package, o OriginCheck) (res OriginResult, err error) {
 			return res, fmt.Errorf("a key of this vouch is revoked (%s)", v.Reason)
 		}
 	}
-	res.OriginKey, res.StaffKey = r.KeyID, c.KeyID
+	res.OriginKey, res.StaffKey, res.Test = r.KeyID, c.KeyID, IsTestScope(c.Scope.Origins)
 	switch o.Pinned {
 	case r.KeyID:
 	case "":

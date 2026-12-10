@@ -16,12 +16,18 @@ import (
 func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, relayed bool) (string, error) {
 	if relayed {
 		// Through a relay the origin is the game's address as the relay recorded it (the caller passes that), checked
-		// as a string: no DNS. A loopback recorded address is the relay's own machine, never this computer's, so it is
-		// refused here; and a test certificate (localhost:*) never verifies through a relay.
+		// as a string: no DNS. A relay that records no game address gives "" here: a game-bound release is refused, an
+		// unbound one passes. A loopback recorded address is the relay's own machine, never this computer's, so it is
+		// refused; and a test certificate (localhost:*) never verifies through a relay.
+		_, bound := p.Records["origin"]
+		if !bound {
+			return "", nil
+		}
+		if origin == "" {
+			return "", fmt.Errorf("not run through this relay: it records no game address (update the relay)")
+		}
 		if h, _, err := net.SplitHostPort(origin); err == nil && loopbackPair(h+":0") {
-			if _, bound := p.Records["origin"]; bound {
-				return "", fmt.Errorf("not run through a relay: the relay records a loopback game address, which is the relay's own machine")
-			}
+			return "", fmt.Errorf("not run through a relay: the relay records a loopback game address, which is the relay's own machine")
 		}
 	}
 	host, portText, err := net.SplitHostPort(origin)

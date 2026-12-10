@@ -236,3 +236,27 @@ func TestGameVouchOriginIsOnlyTheCallersAddress(t *testing.T) {
 		}
 	}
 }
+
+// A relay that records no game address (an older relay) gives "" as the game's address: a game-bound release is refused
+// with the reason to update the relay, and an unbound release still passes. It never falls back to the relay's address.
+func TestOlderRelayWithoutAGameAddressRefusesBoundReleases(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	bound := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
+	if _, err := checkGameVouch(bound, "", now, nil, true); err == nil || !strings.Contains(err.Error(), "update the relay") {
+		t.Fatalf("a bound release through a relay with no game address: %v", err)
+	}
+	if _, err := checkGameVouch(bound, "localhost:24401", now, nil, true); err == nil {
+		t.Fatal("the relay's own address stood for the game")
+	}
+	author, _ := NewKey()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"typhon/plain","version":"1.0.0","kind":"world","title":"P","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644)
+	b, err := Pack(dir, author, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkGameVouch(openBytes(t, b), "", now, nil, true); err != nil {
+		t.Fatalf("an unbound release refused through an older relay: %v", err)
+	}
+}

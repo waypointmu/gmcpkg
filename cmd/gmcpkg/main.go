@@ -114,6 +114,9 @@ func run(args []string) error {
 	if cmd == "key-check" || cmd == "key-rekey" || cmd == "cert-check" || cmd == "seal" || cmd == "unseal" {
 		return keyAdminCommand(cmd, args[1:])
 	}
+	if cmd == "origin" {
+		return originCommand(args[1:])
+	}
 	if cmd == "sign-record" || cmd == "verify-record" {
 		return recordCommand(cmd, args[1:])
 	}

@@ -284,3 +284,36 @@ func TestRegistry(t *testing.T) {
 		t.Error("flag masks")
 	}
 }
+
+// Wrap-around at 360, the palette asked for, and ties (the earlier view of the file wins).
+func TestNearestWrapPaletteTies(t *testing.T) {
+	v := func(name string, h, e float64, pal string) Section {
+		return Section{Kind: KindView, Name: name, Heading: h, Elevation: e, Palette: pal}
+	}
+	f := &File{Manifest: Manifest{Sections: []Section{v("ten", 10, 0, ""), v("back", 180, 0, ""), v("karath-front", 0, 0, "karath"), v("a", 90, 0, ""), v("b", 270, 0, "")}}}
+	for _, c := range []struct {
+		h, e    float64
+		palette string
+		want    string
+	}{
+		{350, 0, "", "ten"},                   // 20 away from ten across 0/360, 170 from back
+		{355, 0, "karath", "karath-front"},    // the palette asked for wins over a nearer view of another
+		{355, 0, "none-such", "karath-front"}, // no view in that palette: the nearest of any
+		{180, 0, "", "back"},
+		{0, 0, "", "ten"}, // palette "" asks for the model's own: the karath view at 0 is in another palette
+	} {
+		if got, _ := f.Nearest(c.h, c.e, c.palette); got.Name != c.want {
+			t.Errorf("Nearest(%v, %v, %q) = %q, want %q", c.h, c.e, c.palette, got.Name, c.want)
+		}
+	}
+	// 180 degrees from both: the first in the file
+	g := &File{Manifest: Manifest{Sections: []Section{v("first", 90, 0, ""), v("second", 270, 0, "")}}}
+	if got, _ := g.Nearest(0, 0, ""); got.Name != "first" {
+		t.Errorf("tie: %q", got.Name)
+	}
+	// the elevation counts as much as the heading
+	h := &File{Manifest: Manifest{Sections: []Section{v("side", 90, 0, ""), v("tq", 60, 30, "")}}}
+	if got, _ := h.Nearest(60, 30, ""); got.Name != "tq" {
+		t.Errorf("elevation: %q", got.Name)
+	}
+}

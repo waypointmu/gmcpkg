@@ -15,13 +15,14 @@ import (
 // refuses it. The returned text is what the player is shown ("" when nothing is vouched).
 func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, relayed bool) (string, error) {
 	if relayed {
-		// Through a relay the address the client connected to is the relay's, not the game's: a loopback relay would
-		// otherwise satisfy localhost:* for a remote game. The relay does not yet give the game's recorded address, so a
-		// game-bound release is refused through one (fail closed).
-		if _, bound := p.Records["origin"]; bound {
-			return "", fmt.Errorf("not run through a relay: the relay does not give this game's address (a game-bound release needs a direct connection)")
+		// Through a relay the origin is the game's address as the relay recorded it (the caller passes that), checked
+		// as a string: no DNS. A loopback recorded address is the relay's own machine, never this computer's, so it is
+		// refused here; and a test certificate (localhost:*) never verifies through a relay.
+		if h, _, err := net.SplitHostPort(origin); err == nil && loopbackPair(h+":0") {
+			if _, bound := p.Records["origin"]; bound {
+				return "", fmt.Errorf("not run through a relay: the relay records a loopback game address, which is the relay's own machine")
+			}
 		}
-		return "", nil
 	}
 	host, portText, err := net.SplitHostPort(origin)
 	if err != nil {
@@ -49,6 +50,9 @@ func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, r
 		}
 	}
 	if res.Test {
+		if relayed {
+			return "", fmt.Errorf("not run through a relay: a test certificate (localhost:*) is for this computer only")
+		}
 		// a test certificate (localhost:*) is shown as one, for this computer only
 		return "vouched by game:" + origin + ", " + OriginTestLabel, nil
 	}

@@ -178,40 +178,61 @@ func TestGameVouchTestKeyOnLoopbackOnly(t *testing.T) {
 		t.Fatal("a test certificate was accepted at a non-loopback address")
 	}
 }
-
-// A loopback relay to a remote game must not satisfy localhost:*: through a relay a game-bound release is refused
-// whatever address the relay itself has, and an unbound release still passes.
-func TestGameVouchRefusesRelayedGameBoundReleases(t *testing.T) {
+// Through a relay the origin is the game's address as the relay recorded it. A release vouched for that address (by
+// string, no DNS) is accepted; another host, another port, or an IP that the vouch names as a host are refused.
+func TestGameVouchThroughRelayUsesTheRecordedAddress(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	p := openBytes(t, vouchedRelease(t, now, []string{LocalWildcard}))
-	if _, err := checkGameVouch(p, "localhost:24401", now, nil, true); err == nil {
-		t.Fatal("a loopback relay to a remote game satisfied localhost:*")
+	p := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
+	if _, err := checkGameVouch(p, "game.example:1791", now, nil, true); err != nil {
+		t.Fatalf("the relay-recorded address refused: %v", err)
 	}
-	if _, err := checkGameVouch(p, "game.example:1791", now, nil, true); err == nil {
-		t.Fatal("a game-bound release was accepted through a relay")
+	if _, err := checkGameVouch(p, "game.example:1792", now, nil, true); err == nil {
+		t.Fatal("another port through a relay was accepted (TLS port or otherwise)")
 	}
-	author, _ := NewKey()
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"typhon/plain","version":"1.0.0","kind":"world","title":"P","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644)
-	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644)
-	b, err := Pack(dir, author, nil, now)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := checkGameVouch(p, "203.0.113.5:1791", now, nil, true); err == nil {
+		t.Fatal("an IP the vouch does not name was accepted: the comparison must be the string, not a DNS result")
 	}
-	if _, err := checkGameVouch(openBytes(t, b), "localhost:24401", now, nil, true); err != nil {
-		t.Fatalf("an unbound release is refused through a relay: %v", err)
+	if _, err := checkGameVouch(p, "other.example:1791", now, nil, true); err == nil {
+		t.Fatal("another host through a relay was accepted")
 	}
 }
 
-// A game-bound release installed over a direct connection still runs there, and does not start on a relayed session of
-// the same world (the start check asks checkGameVouch with relayed set).
-func TestGameVouchStartedThroughARelayIsRefused(t *testing.T) {
+// A release vouched for a loopback address (an explicit name) is refused through a relay: a loopback address the relay
+// records is the relay's own machine, not this computer's.
+func TestGameVouchRefusesLoopbackRecordedThroughRelay(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	p := openBytes(t, vouchedRelease(t, now, []string{"localhost:1791"}))
+	if _, err := checkGameVouch(p, "localhost:1791", now, nil, true); err == nil {
+		t.Fatal("a loopback address the relay records was accepted through the relay")
+	}
+	if _, err := checkGameVouch(p, "localhost:1791", now, nil, false); err != nil {
+		t.Fatalf("the same release on a direct connection refused: %v", err)
+	}
+}
+
+// A test certificate (localhost:*) never verifies through a relay, whatever address the relay records: a loopback
+// relay to a remote game must not satisfy localhost:*.
+func TestGameVouchTestCertificateNeverThroughRelay(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	p := openBytes(t, vouchedRelease(t, now, []string{LocalWildcard}))
+	for _, rec := range []string{"localhost:24401", "game.example:24401", "127.0.0.1:1791"} {
+		if _, err := checkGameVouch(p, rec, now, nil, true); err == nil {
+			t.Fatalf("a test certificate verified through a relay recording %s", rec)
+		}
+	}
+	if _, err := checkGameVouch(p, "localhost:24401", now, nil, false); err != nil {
+		t.Fatalf("the test certificate refused on a direct loopback connection: %v", err)
+	}
+}
+
+// The game cannot set the origin: a game's package claiming another address does not change the check, which uses
+// only the address the caller gives (the relay's record, or the connection).
+func TestGameVouchOriginIsOnlyTheCallersAddress(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	p := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
-	if _, err := checkGameVouch(p, "game.example:1791", now, nil, false); err != nil {
-		t.Fatalf("the direct session refused it: %v", err)
-	}
-	if _, err := checkGameVouch(p, "game.example:1791", now, nil, true); err == nil {
-		t.Fatal("a relayed session started a game-bound release")
+	for _, claimed := range []string{"localhost:1791", "evil.example:1791"} {
+		if _, err := checkGameVouch(p, claimed, now, nil, false); err == nil {
+			t.Fatalf("an address the release was not vouched for passed: %s", claimed)
+		}
 	}
 }

@@ -13,7 +13,16 @@ import (
 // checkGameVouch is the install-time check of a game's release (L4). A release with no origin record is not game-bound
 // and passes unchanged. A game-bound release must verify at the address the client connected to; anything else
 // refuses it. The returned text is what the player is shown ("" when nothing is vouched).
-func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins) (string, error) {
+func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, relayed bool) (string, error) {
+	if relayed {
+		// Through a relay the address the client connected to is the relay's, not the game's: a loopback relay would
+		// otherwise satisfy localhost:* for a remote game. The relay does not yet give the game's recorded address, so a
+		// game-bound release is refused through one (fail closed).
+		if _, bound := p.Records["origin"]; bound {
+			return "", fmt.Errorf("not run through a relay: the relay does not give this game's address (a game-bound release needs a direct connection)")
+		}
+		return "", nil
+	}
 	host, portText, err := net.SplitHostPort(origin)
 	if err != nil {
 		return "", fmt.Errorf("no game address to check the vouch against: %w", err)
@@ -64,7 +73,7 @@ func (m *Manager) CheckVouch(world, id string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return checkGameVouch(pkg, origin, now, m.cfg.Pins)
+	return checkGameVouch(pkg, origin, now, m.cfg.Pins, false)
 }
 
 // OriginPins is the client's store of the origin key each game address was first seen with.

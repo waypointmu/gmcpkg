@@ -39,6 +39,10 @@ func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins) (
 			return "", fmt.Errorf("the game's origin key could not be pinned: %w", err)
 		}
 	}
+	if res.Test {
+		// a test certificate (localhost:*) is shown as one, for this computer only
+		return "vouched by game:" + origin + ", " + OriginTestLabel, nil
+	}
 	if res.FirstContact {
 		return "vouched by game:" + origin + " (first contact: the player's trust is asked before its code runs)", nil
 	}

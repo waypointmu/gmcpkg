@@ -159,3 +159,22 @@ func TestGameVouchPinsTheOriginKey(t *testing.T) {
 		t.Fatalf("the rotation did not move the pin: %q", pins.Pin(addr))
 	}
 }
+
+// A test certificate (localhost:*) is accepted on a loopback address, any port, and shown as a test key; the same
+// release at a non-loopback address is refused.
+func TestGameVouchTestKeyOnLoopbackOnly(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	p := openBytes(t, vouchedRelease(t, now, []string{LocalWildcard}))
+	for _, addr := range []string{"localhost:24401", "127.0.0.1:1791", "[::1]:4201"} {
+		text, err := checkGameVouch(p, addr, now, nil)
+		if err != nil {
+			t.Fatalf("%s refused: %v", addr, err)
+		}
+		if !strings.Contains(text, OriginTestLabel) {
+			t.Fatalf("%s is not shown as a test key: %q", addr, text)
+		}
+	}
+	if _, err := checkGameVouch(p, "game.example:1791", now, nil); err == nil {
+		t.Fatal("a test certificate was accepted at a non-loopback address")
+	}
+}

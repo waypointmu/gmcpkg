@@ -669,6 +669,12 @@ type Offer struct {
 // own packages"). origin comes from GameOrigin for the address actually connected to, never
 // from anything the game says.
 func (m *Manager) PrepareOffers(ctx context.Context, world, origin string, offers []Offer) (*Pending, error) {
+	return m.PrepareOffersVia(ctx, world, origin, false, offers)
+}
+
+// PrepareOffersVia is PrepareOffers for a connection that may be a relay's (relayed): a game-bound release is then
+// refused, because the relay's address is not the game's.
+func (m *Manager) PrepareOffersVia(ctx context.Context, world, origin string, relayed bool, offers []Offer) (*Pending, error) {
 	s, err := m.session(ctx)
 	if err != nil {
 		return nil, err
@@ -682,7 +688,7 @@ func (m *Manager) PrepareOffers(ctx context.Context, world, origin string, offer
 	var items []*item
 	var refused []Change
 	for _, o := range offers {
-		it, err := m.openOffer(ctx, s, origin, o)
+		it, err := m.openOffer(ctx, s, origin, relayed, o)
 		if err != nil {
 			var changed *KeyChangedError
 			if errors.As(err, &changed) {
@@ -699,7 +705,7 @@ func (m *Manager) PrepareOffers(ctx context.Context, world, origin string, offer
 	return m.planGiven(s, world, "game:"+origin, items, refused, false)
 }
 
-func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Offer) (*item, error) {
+func (m *Manager) openOffer(ctx context.Context, s *session, origin string, relayed bool, o Offer) (*item, error) {
 	from := "game:" + origin
 	b, cached := m.cache.get(from, o.Manifest)
 	var pkg *Package
@@ -750,7 +756,7 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 		return nil, errors.New("a game's package is world scope and never an extension")
 	}
 	// a game-bound release (L4) is refused unless it is vouched for the address actually connected to
-	vouch, err := checkGameVouch(pkg, origin, time.Now(), m.cfg.Pins)
+	vouch, err := checkGameVouch(pkg, origin, time.Now(), m.cfg.Pins, relayed)
 	if err != nil {
 		return nil, err
 	}

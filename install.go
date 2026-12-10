@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Actions of a Change.
@@ -49,6 +50,9 @@ type Change struct {
 	// ReadsDataOf are the packages of another publisher it would only read, read-only: their
 	// published data and widget definitions, not their code. The question says so.
 	ReadsDataOf []string `json:"reads_data_of,omitempty"`
+
+	// Vouch is what the player is shown for a game-bound release: "vouched by game:host:port".
+	Vouch string `json:"vouch,omitempty"`
 
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
@@ -745,6 +749,11 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 	if rules.Kinds[man.Kind].Scope == "global" || !man.Allows("world") {
 		return nil, errors.New("a game's package is world scope and never an extension")
 	}
+	// a game-bound release (L4) is refused unless it is vouched for the address actually connected to
+	vouch, err := checkGameVouch(pkg, origin, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	key := from + "|" + man.ID + "|" + man.Version
 	if old, ok := s.c.State.Releases[key]; ok && old != pkg.SHA {
 		return nil, fmt.Errorf("%s %s changed after it was first seen", man.ID, man.Version)
@@ -757,6 +766,7 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, o Of
 	s.c.State.Releases[key] = pkg.SHA
 	m.cache.put(from, o.Manifest, b)
 	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true}
+	it.change.Vouch = vouch
 	if path == Trusted {
 		it.Path = Game
 	}

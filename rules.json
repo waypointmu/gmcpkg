@@ -163,7 +163,7 @@
   ],
   "art_library": {
     "role": "art",
-    "extensions": ["mudart", "png", "jpg", "jpeg", "webp", "gif", "ttf", "otf", "woff", "woff2", "json", "txt", "md"],
+    "extensions": ["mudart", "png", "jpg", "jpeg", "webp", "gif", "mud3d", "mud3de", "m3b", "ttf", "otf", "woff", "woff2", "json", "txt", "md"],
     "names": ["LICENSE", "LICENCE", "NOTICE", "README"]
   },
   "document_roles": {

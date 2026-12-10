@@ -60,7 +60,9 @@ func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, r
 
 // CheckVouch is the load-time check (L4, re-checked each time code is started): the installed release, read from its
 // files, must still verify at the game address it was installed from. A release that did not come from a game passes.
-func (m *Manager) CheckVouch(world, id string, now time.Time) (string, error) {
+// relayed says the session that starts it is a relay's: a game-bound release does not start through one, even when it
+// was installed over a direct connection.
+func (m *Manager) CheckVouch(world, id string, now time.Time, relayed bool) (string, error) {
 	rec, err := m.Get(world, id)
 	if err != nil {
 		return "", err
@@ -73,7 +75,7 @@ func (m *Manager) CheckVouch(world, id string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return checkGameVouch(pkg, origin, now, m.cfg.Pins, false)
+	return checkGameVouch(pkg, origin, now, m.cfg.Pins, relayed)
 }
 
 // OriginPins is the client's store of the origin key each game address was first seen with.

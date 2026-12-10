@@ -202,3 +202,16 @@ func TestGameVouchRefusesRelayedGameBoundReleases(t *testing.T) {
 		t.Fatalf("an unbound release is refused through a relay: %v", err)
 	}
 }
+
+// A game-bound release installed over a direct connection still runs there, and does not start on a relayed session of
+// the same world (the start check asks checkGameVouch with relayed set).
+func TestGameVouchStartedThroughARelayIsRefused(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	p := openBytes(t, vouchedRelease(t, now, []string{"game.example:1791"}))
+	if _, err := checkGameVouch(p, "game.example:1791", now, nil, false); err != nil {
+		t.Fatalf("the direct session refused it: %v", err)
+	}
+	if _, err := checkGameVouch(p, "game.example:1791", now, nil, true); err == nil {
+		t.Fatal("a relayed session started a game-bound release")
+	}
+}

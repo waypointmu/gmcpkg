@@ -1,3 +1,7 @@
+> **Superseded for shipping.** A package no longer compiles `.mud3d` into a binary `.m3b`: `.mud3d` models ship as they
+> are (checked when packed), and `.m3b` is the container of `mud3de/M3B.md`. The compiled-faces code in this package
+> (`Encode`, `Decode`, `Convert`) is kept only because the engine's loader and its tests still use it.
+
 # .m3b versions 1 and 2 (experimental)
 
 The compiled form of a `.mud3d` model: what a package ships. Not part of the package standard.

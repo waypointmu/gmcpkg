@@ -2,8 +2,6 @@
 
 Status: experimental, no part of any package standard. This package reads the file and tessellates it into polygons for a depth-buffer renderer (waypointmu/ui/mud3d). The prototype expander (mud3de.py in the TyphonAccords solution) is the reference the tests are checked against.
 
-expanded by `mud3de.py` into an ordinary v1 `.mud3d` (`name.lodN.mud3d`), so the Studio's existing renderer shows it today.
-
 The mesh of the D'deridex reference (`../refs3d/*.stl`) is used only to *check* the result. It is not an input of the
 format, the expander or the file.
 
@@ -43,7 +41,7 @@ On any solid primitive: `m:1` mirror across y (names with "starboard" become "po
 hull spline points per span `1,2,2,3`; cross-section sides scaled `.5,.75,1,1.5`; shell rings `3,4,6,9`;
 ellipsoid grid rings x segments `5x10, 7x14, 9x18, 12x24`; decals appear at their `min` tier.
 
-## Expander (`mud3de.py`)
+## Prototype expander (`mud3de.py`)
 
 `python3 mud3de.py dderidex.mud3de --lod 0|1|2|3|all`. It tessellates every primitive to polygons (own code, about
 350 lines), then hands them to the v1 compiler (`../ships/build.py`) for painting of decals, hidden-face culling, edge

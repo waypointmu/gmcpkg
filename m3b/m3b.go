@@ -527,8 +527,7 @@ func (f *File) Nearest(heading, elevation float64, palette string) (Section, boo
 		return Section{}, false
 	}
 	dist := func(s Section) float64 {
-		d := math.Abs(math.Mod(s.Heading-heading+540, 360) - 180) // 0 .. 180
-		d = 180 - d
+		d := math.Abs(math.Mod(s.Heading-heading+540, 360) - 180) // the angular distance, 0 .. 180
 		e := math.Abs(s.Elevation - elevation)
 		p := 0.0
 		if s.Palette != palette {

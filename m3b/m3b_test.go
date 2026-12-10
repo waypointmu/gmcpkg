@@ -192,3 +192,18 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// A view whose heading and elevation are the ones asked for is the nearest, not the farthest.
+func TestNearestExact(t *testing.T) {
+	vs := []Section{{Kind: KindView, Name: "side", Heading: 90}, {Kind: KindView, Name: "top", Heading: 90, Elevation: 90},
+		{Kind: KindView, Name: "front"}, {Kind: KindView, Name: "tq", Heading: 38, Elevation: 22}}
+	f := &File{Manifest: Manifest{Sections: vs}}
+	for _, c := range []struct {
+		h, e float64
+		want string
+	}{{90, 0, "side"}, {0, 0, "front"}, {90, 90, "top"}, {38, 22, "tq"}, {350, 0, "front"}} {
+		if got, _ := f.Nearest(c.h, c.e, ""); got.Name != c.want {
+			t.Errorf("Nearest(%v, %v) = %q, want %q", c.h, c.e, got.Name, c.want)
+		}
+	}
+}

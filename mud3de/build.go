@@ -51,6 +51,9 @@ func (b *builder) part(name, zone string) int {
 // Tessellate makes the polygons of a model at a level of detail, 0 (far) to 3 (nearest).
 func (d *Doc) Tessellate(level int) (m *Mesh, err error) {
 	defer guard(&err)
+	if d.Kind == "planet" || d.Kind == "star" {
+		bad("a " + d.Kind + " has no polygons: a renderer draws it per pixel from its recipe (Doc.Body)")
+	}
 	if level < 0 || level >= Levels {
 		bad(fmt.Sprintf("the level of detail is 0 to %d, not %d", Levels-1, level))
 	}

@@ -51,6 +51,8 @@ type Part struct {
 // Doc is a parsed .mud3de file, ready to be tessellated.
 type Doc struct {
 	Version     int
+	Kind        string // "solid" (polygons from parts), "planet" or "star" (drawn per pixel from a recipe: see Body)
+	Body        *Body  // the recipe of a planet or a star
 	Name, Title string
 	Faction     string
 	SizeM       float64
@@ -76,6 +78,9 @@ func Parse(b []byte) (d *Doc, err error) {
 		View    []float64           `json:"view"`
 		Slots   map[string][]string `json:"slots"`
 		Parts   []json.RawMessage   `json:"parts"`
+		Kind    string              `json:"kind"`
+		Planet  json.RawMessage     `json:"planet"`
+		Star    json.RawMessage     `json:"star"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if e := dec.Decode(&raw); e != nil {
@@ -90,13 +95,32 @@ func Parse(b []byte) (d *Doc, err error) {
 	if raw.Name == "" {
 		bad(`the model has no "name"`)
 	}
+	if raw.Kind == "planet" || raw.Kind == "star" {
+		d = &Doc{Version: *raw.V, Kind: raw.Kind, Name: raw.Name, Title: raw.Title, SizeM: raw.SizeM, Slots: map[string]Ramp{}}
+		if d.Title == "" {
+			d.Title = d.Name
+		}
+		d.View = [2]float64{35, 28}
+		if len(raw.View) == 2 {
+			d.View = [2]float64{raw.View[0], raw.View[1]}
+		}
+		rec := raw.Planet
+		if raw.Kind == "star" {
+			rec = raw.Star
+		}
+		d.Body = parseBody(raw.Kind, rec, d.Name, d.Title, d.SizeM, d.View)
+		return d, nil
+	}
+	if raw.Kind != "" && raw.Kind != "solid" {
+		bad(fmt.Sprintf(`the kind is %q; the kinds are "solid", "planet" and "star"`, raw.Kind))
+	}
 	if len(raw.Parts) == 0 {
 		bad(`the model has no "parts"`)
 	}
 	if len(raw.Parts) > MaxParts {
 		bad(fmt.Sprintf("the model has %d parts; the limit is %d", len(raw.Parts), MaxParts))
 	}
-	d = &Doc{Version: *raw.V, Name: raw.Name, Title: raw.Title, Faction: raw.Faction, SizeM: raw.SizeM, Slots: map[string]Ramp{}}
+	d = &Doc{Version: *raw.V, Kind: "solid", Name: raw.Name, Title: raw.Title, Faction: raw.Faction, SizeM: raw.SizeM, Slots: map[string]Ramp{}}
 	if d.Title == "" {
 		d.Title = d.Name
 	}

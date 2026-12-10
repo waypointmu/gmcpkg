@@ -41,6 +41,22 @@ On any solid primitive: `m:1` mirror across y (names with "starboard" become "po
 hull spline points per span `1,2,2,3`; cross-section sides scaled `.5,.75,1,1.5`; shell rings `3,4,6,9`;
 ellipsoid grid rings x segments `5x10, 7x14, 9x18, 12x24`; decals appear at their `min` tier.
 
+## Planets and stars (`"kind":"planet"` or `"star"`)
+
+A body is not polygons: the file holds a **recipe** and a renderer draws it per pixel on a sphere (an orthographic disc, in radii).
+Fields (all optional but the kind): `planet` has `seed`, `tilt`, `incl`, `spin` (degrees), `terrain` {freq, oct, gain, ridge, warp, sea
+(-1: no sea), relief, moist}, `water` [deep, shallow], `land`/`land2` (up to 6 `[pos,"#colour"]` stops), `ice`, `clouds`, `atmo`,
+`lights`, `bands` (gas giant, up to 8 stops, optional `storm` in degrees), `rings` (in, out, shadow, up to 8 `[pos,"#colour",alpha]`
+stops), `lava`, `craters`. `star` has `core`, `edge`, `limb`, `gran`, `spots`, `corona`, `corona_color`, `beam`, `pulse`.
+Out-of-range numbers are errors (`mud3de: lava crack width is 0.55; it runs from 0.001 to 0.5`).
+
+**Texture mode (the default at run time).** `"texture":{"albedo":"maps/x.albedo.webp","clouds":..,"lights":..,"height":..}` names
+equirectangular pictures (webp, png or jpeg, paths beside the model) that the renderer wraps on the sphere: `u = atan2(y,x)/2π+½`,
+`v = asin(z)/π+½`, row 0 at the north. `albedo` is colour (for a star a grey granulation multiplier), `clouds` a cover mask, `lights`
+stores `sqrt(emission/4)`, `height` the relief (below the recipe's `sea` is water). A recipe that names no albedo is baked from itself
+at open (the recipe stays the source of truth; the same table drives the per-pixel path). Sizes: 1024x512, optionally 2048x1024;
+all eighteen worlds in `worlds-e` come to about 1 MB in webp. A painted picture may be named in place of a baked one.
+
 ## Prototype expander (`mud3de.py`)
 
 `python3 mud3de.py dderidex.mud3de --lod 0|1|2|3|all`. It tessellates every primitive to polygons (own code, about

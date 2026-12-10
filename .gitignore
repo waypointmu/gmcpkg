@@ -7,3 +7,4 @@ keys/
 dist/
 *.mudcpk
 .DS_Store
+*.test

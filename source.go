@@ -355,7 +355,13 @@ func (t *sourceTree) packModel(name string, recipe []byte) error {
 	if err != nil {
 		return err
 	}
-	for _, u := range append(used, name) {
+	for u := range t.payload { // the recipe, and everything of the views, ship inside the .m3b
+		if u == name || strings.HasPrefix(u, vdir) {
+			delete(t.payload, u)
+			t.excluded = append(t.excluded, u)
+		}
+	}
+	for _, u := range used { // the maps may sit elsewhere
 		if _, ok := t.payload[u]; ok {
 			delete(t.payload, u)
 			t.excluded = append(t.excluded, u)

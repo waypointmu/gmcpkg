@@ -128,3 +128,27 @@ func must0(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestPublishInstalledAndUpdate(t *testing.T) {
+	b, _, _, _ := standard(t)
+	b.install(Request{ID: libID}, Approval{})
+	layer := t.TempDir()
+	e := must(b.m.PublishInstalled(layer, "cairn-lua", "", libID))
+	if e.Trust != Sole || e.Origin == "" || len(e.Files) != 1 || e.Files[0].ModTime == 0 || e.Files[0].SHA256 == "" {
+		t.Fatalf("%+v", e)
+	}
+	if got := must(ReadShared(layer)); len(got.Packages) != 1 || got.Packages[0].Dir != "pkgs/cairn-lua/1.0.0" {
+		t.Fatalf("%+v", got)
+	}
+	// the index changes as a whole, and a failed change writes nothing
+	if err := UpdateShared(layer, func(i *SharedIndex) error { i.Packages = nil; return errors.New("no") }); err == nil {
+		t.Fatal("kept a failed change")
+	}
+	if got := must(ReadShared(layer)); len(got.Packages) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	must0(t, UpdateShared(layer, func(i *SharedIndex) error { i.Packages = nil; return nil }))
+	if got := must(ReadShared(layer)); len(got.Packages) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

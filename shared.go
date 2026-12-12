@@ -32,8 +32,8 @@ import (
 	"sync"
 )
 
-// SharedFile is the index's name, in the layer folder.
-const SharedFile = "packages.json"
+// SharedIndexFile is the index's name, in the layer folder.
+const SharedIndexFile = "packages.json"
 
 // SharedManifest is the name a package's manifest is written under, in its folder.
 const SharedManifest = "mudpackage.json"
@@ -76,6 +76,17 @@ type SharedEntry struct {
 	// package without opening anything else.
 	Manifest   json.RawMessage            `json:"manifest"`
 	Signatures map[string]json.RawMessage `json:"signatures,omitempty"`
+	// Files are the files as they were when installed, with their modification times, so a
+	// later check can skip hashing what has not changed. Optional.
+	Files []SharedFile `json:"files,omitempty"`
+}
+
+// SharedFile is one installed file: its size, modification time (Unix nanoseconds) and hash.
+type SharedFile struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mtime"`
+	SHA256  string `json:"sha256"`
 }
 
 // SharedFrom says where the code came from (the package's origin repository and commit).
@@ -130,7 +141,7 @@ type sharedCached struct {
 
 // ReadShared reads a layer's index. A folder without one is an empty layer.
 func ReadShared(dir string) (SharedIndex, error) {
-	path := filepath.Join(dir, SharedFile)
+	path := filepath.Join(dir, SharedIndexFile)
 	fi, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return SharedIndex{Format: 1}, nil
@@ -159,7 +170,7 @@ func ReadShared(dir string) (SharedIndex, error) {
 
 // Stamp is a short summary of a layer's index that changes when it does, for a host's cache.
 func (l SharedLayer) Stamp() string {
-	fi, err := os.Stat(filepath.Join(l.Dir, SharedFile))
+	fi, err := os.Stat(filepath.Join(l.Dir, SharedIndexFile))
 	if err != nil {
 		return ""
 	}
@@ -190,7 +201,7 @@ func (m *Manager) sharedEntry(layer, id, manifest string) (SharedLayer, SharedEn
 			return l, e, nil
 		}
 	}
-	return l, SharedEntry{}, fmt.Errorf("%s is no longer in %s", id, filepath.Join(l.Dir, SharedFile))
+	return l, SharedEntry{}, fmt.Errorf("%s is no longer in %s", id, filepath.Join(l.Dir, SharedIndexFile))
 }
 
 // storedShared reads and verifies a record adopted from a layer, as it is on disk now.
@@ -241,16 +252,23 @@ func (m *Manager) PublishShared(layer, name string, archive []byte) (SharedEntry
 	if err := os.MkdirAll(layer, 0o755); err != nil {
 		return SharedEntry{}, err
 	}
-	rel := "pkgs/" + name + "/" + man.Version
 	manBytes, err := Canonical(pkg.Raw)
 	if err != nil {
 		return SharedEntry{}, err
 	}
+	entry := m.sharedEntryOf(pkg, archive, name, manBytes)
+	entry.Trust = path
+	return entry, m.publishEntry(layer, &entry, pkg, manBytes)
+}
+
+// sharedEntryOf is the index entry for a package, without its trust (the caller knows it).
+func (m *Manager) sharedEntryOf(pkg *Package, archive []byte, name string, manifest []byte) SharedEntry {
+	man := pkg.Manifest
 	entry := SharedEntry{
-		ID: man.ID, Version: man.Version, Dir: rel, Kind: man.Kind, Title: man.Title, Description: man.Description,
-		Targets: man.Targets, Provides: man.Provides, Requires: man.Requires,
-		ManifestSHA: pkg.SHA, ArchiveSHA: Hash(archive), Trust: path,
-		Origin: originShipped, InstalledAt: stamp(m.cfg.Now()), Manifest: manBytes,
+		ID: man.ID, Version: man.Version, Dir: "pkgs/" + name + "/" + man.Version, Kind: man.Kind, Title: man.Title,
+		Description: man.Description, Targets: man.Targets, Provides: man.Provides, Requires: man.Requires,
+		ManifestSHA: pkg.SHA, ArchiveSHA: Hash(archive),
+		Origin: originShipped, InstalledAt: stamp(m.cfg.Now()), Manifest: manifest,
 		Signatures: map[string]json.RawMessage{},
 	}
 	if rec, ok := pkg.Records["author"]; ok {
@@ -260,16 +278,14 @@ func (m *Manager) PublishShared(layer, name string, archive []byte) (SharedEntry
 		entry.Source = &SharedFrom{Repo: man.Origin.Repo, Commit: man.Origin.Commit}
 	}
 	for n, rec := range pkg.Records {
-		b, err := Canonical(rec)
-		if err != nil {
-			return SharedEntry{}, err
+		if b, err := Canonical(rec); err == nil {
+			entry.Signatures[n] = b
 		}
-		entry.Signatures[n] = b
 	}
-	return entry, m.publishEntry(layer, entry, pkg, manBytes)
+	return entry
 }
 
-func (m *Manager) publishEntry(layer string, entry SharedEntry, pkg *Package, manifest []byte) error {
+func (m *Manager) publishEntry(layer string, entry *SharedEntry, pkg *Package, manifest []byte) error {
 	lockf, err := os.OpenFile(filepath.Join(layer, ".packages.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
@@ -317,15 +333,50 @@ func (m *Manager) publishEntry(layer string, entry SharedEntry, pkg *Package, ma
 		return err
 	}
 
+	// what was written, for a later check
+	for _, f := range pkg.Manifest.Files {
+		if fi, err := os.Stat(filepath.Join(final, filepath.FromSlash(f.Path))); err == nil {
+			entry.Files = append(entry.Files, SharedFile{Path: f.Path, Size: f.Size, ModTime: fi.ModTime().UnixNano(), SHA256: f.SHA})
+		}
+	}
+	return updateSharedLocked(layer, func(idx *SharedIndex) error {
+		idx.Packages = slices.DeleteFunc(idx.Packages, func(e SharedEntry) bool {
+			return e.ID == entry.ID && e.Version == entry.Version
+		})
+		idx.Packages = append(idx.Packages, *entry)
+		return nil
+	})
+}
+
+// UpdateShared changes a layer's index under its lock: fn gets the index as it is now (entries
+// sorted afterwards), and nothing is written if it fails. It is how a host records and retires
+// packages in a layer it may write to.
+func UpdateShared(layer string, fn func(*SharedIndex) error) error {
+	if err := os.MkdirAll(layer, 0o755); err != nil {
+		return err
+	}
+	lockf, err := os.OpenFile(filepath.Join(layer, ".packages.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer lockf.Close()
+	if err := lockFile(lockf); err != nil {
+		return fmt.Errorf("lock: %w", err)
+	}
+	defer unlockFile(lockf)
+	return updateSharedLocked(layer, fn)
+}
+
+func updateSharedLocked(layer string, fn func(*SharedIndex) error) error {
 	idx, err := ReadShared(layer)
 	if err != nil {
 		return err
 	}
 	idx.Format = 1
-	idx.Packages = slices.DeleteFunc(slices.Clone(idx.Packages), func(e SharedEntry) bool {
-		return e.ID == entry.ID && e.Version == entry.Version
-	})
-	idx.Packages = append(idx.Packages, entry)
+	idx.Packages = slices.Clone(idx.Packages)
+	if err := fn(&idx); err != nil {
+		return err
+	}
 	slices.SortFunc(idx.Packages, func(a, b SharedEntry) int {
 		if c := strings.Compare(a.ID, b.ID); c != 0 {
 			return c
@@ -342,10 +393,45 @@ func (m *Manager) publishEntry(layer string, entry SharedEntry, pkg *Package, ma
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(layer, SharedFile), b, 0o644); err != nil {
-		return err
+	return writeFileAtomic(filepath.Join(layer, SharedIndexFile), b, 0o644)
+}
+
+// PublishInstalled publishes a release this manager has installed (in its own store) into a layer,
+// under the trust it was installed with. A host that downloads a library for one account uses it
+// to record the library in that account's own folder.
+func (m *Manager) PublishInstalled(layer, name, world, id string) (SharedEntry, error) {
+	d, err := m.load()
+	if err != nil {
+		return SharedEntry{}, err
 	}
-	return nil
+	rec, err := d.find(world, id)
+	if err != nil {
+		return SharedEntry{}, err
+	}
+	if rec.Shared != "" || rec.Linked != "" || rec.Foreign != nil {
+		return SharedEntry{}, fmt.Errorf("%s was not installed from an archive", id)
+	}
+	b, err := readLocal(m.path(filepath.FromSlash(rec.Dir), "package"), rules.Limits.Archive)
+	if err != nil {
+		return SharedEntry{}, err
+	}
+	pkg, err := openAny(b)
+	if err != nil {
+		return SharedEntry{}, err
+	}
+	if pkg.SHA != rec.Manifest {
+		return SharedEntry{}, fmt.Errorf("%s is broken: its manifest changed", id)
+	}
+	manBytes, err := Canonical(pkg.Raw)
+	if err != nil {
+		return SharedEntry{}, err
+	}
+	entry := m.sharedEntryOf(pkg, b, name, manBytes)
+	entry.Trust, entry.Signer, entry.Origin = rec.Path, rec.Signer, rec.Origin
+	if rec.Origin == "" {
+		entry.Origin = originShipped
+	}
+	return entry, m.publishEntry(layer, &entry, pkg, manBytes)
 }
 
 // AdoptShared brings the packages of the shared layers into this account's state: each entry that

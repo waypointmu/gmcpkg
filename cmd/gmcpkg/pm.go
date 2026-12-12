@@ -24,7 +24,9 @@ const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -p
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg restore-state     put back state.json as it was before its last change
+  gmcpkg adopt -shared [NAME=]DIR[,...]   bring what the shared folders (packages.json, pkgs/) hold for this platform into the data folder, read in place
   gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
+  gmcpkg adopt -shared [NAME=]DIR[,...]   take what shared folders (packages.json, pkgs/) hold for this platform, read in place
   gmcpkg libraries         [-default NAME@LINE]            library versions installed side by side
   gmcpkg export FILE       [-with-data]   gmcpkg import FILE [-trust-source NAME,...] [-run]
   gmcpkg install ID|FILE|URL...   [-version RANGE] [-source NAME] [-no-activate] [-unverified]
@@ -50,7 +52,7 @@ A package from someone else than the installed one gets its data only with -take
 client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"export", "import", "seed", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"export", "import", "seed", "adopt", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -64,7 +66,7 @@ type options struct {
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
 	dryRun, takeOver, clientWide                                                                       bool
-	core, defaultLine, trustSource                                                                     string
+	core, defaultLine, trustSource, shared                                                             string
 	withData                                                                                           bool
 	worlds                                                                                             string
 }
@@ -96,6 +98,7 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.grant, "grant", "", "")
 	f.StringVar(&o.where, "where", "", "")
 	f.StringVar(&o.fingerprint, "fingerprint", "", "")
+	f.StringVar(&o.shared, "shared", "", "")
 	f.BoolVar(&o.json, "json", false, "")
 	f.BoolVar(&o.sideBySide, "side-by-side", false, "")
 	f.BoolVar(&o.yes, "yes", false, "")
@@ -345,6 +348,13 @@ func manage(cmd string, args []string, out io.Writer) error {
 	for _, p := range list(o.permissions) {
 		cfg.Permissions[p] = false
 	}
+	for i, d := range list(o.shared) {
+		name, dir, ok := strings.Cut(d, "=") // NAME=DIR, or a folder alone
+		if !ok {
+			name, dir = fmt.Sprintf("shared%d", i+1), d
+		}
+		cfg.Shared = append(cfg.Shared, gmcpkg.SharedLayer{Name: name, Dir: dir})
+	}
 	for _, c := range list(o.core) {
 		id, line, _ := strings.Cut(c, "@")
 		cfg.Core = append(cfg.Core, gmcpkg.CoreLibrary{ID: id, Line: line})
@@ -423,6 +433,15 @@ func manage(cmd string, args []string, out io.Writer) error {
 		}
 		for _, r := range done {
 			fmt.Fprintln(out, "installed", r.ID, r.Version)
+		}
+		return nil
+	case "adopt":
+		done, err := m.AdoptShared(context.Background())
+		if err != nil {
+			return err
+		}
+		for _, r := range done {
+			fmt.Fprintln(out, "adopted", r.ID, r.Version, "from", r.Shared)
 		}
 		return nil
 	case "libraries":

@@ -877,3 +877,17 @@ func TestTamperedSameSizeAfterCachedCheck(t *testing.T) {
 	_, err = b.m.Load("", appID)
 	refused(t, err, "broken")
 }
+
+// A data folder two clients share holds releases installed for one of them: the other does not run them.
+func TestForThisHost(t *testing.T) {
+	b, _, _, _ := standard(t)
+	here := Target{Platform: b.cfg.Platform, Versions: ">=0.0.0"}
+	other := Target{Platform: "some-other-client", Versions: ">=0.0.0"}
+	if !b.m.ForThisHost(Installed{}) || !b.m.ForThisHost(Installed{Targets: []Target{here}}) ||
+		!b.m.ForThisHost(Installed{Targets: []Target{other, here}}) {
+		t.Error("a release for this host is refused")
+	}
+	if b.m.ForThisHost(Installed{Targets: []Target{other}}) {
+		t.Error("a release for another client is run here")
+	}
+}

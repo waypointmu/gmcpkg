@@ -1606,3 +1606,21 @@ func (m *Manager) Warm() {
 		_, _, _ = m.stored(r)
 	}
 }
+
+// ForThisHost reports whether an installed release names this host among its targets (a release that
+// names none is for every host). Installing checks it; a data folder that two clients share (the
+// terminal's and the desktop's) holds releases that were installed for only one of them.
+func (m *Manager) ForThisHost(r Installed) bool {
+	if len(r.Targets) == 0 {
+		return true
+	}
+	d, err := m.load()
+	if err != nil {
+		return true
+	}
+	c, err := m.newClient(d)
+	if err != nil {
+		return true
+	}
+	return c.targets(Release{Targets: r.Targets})
+}

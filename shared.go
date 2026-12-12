@@ -531,3 +531,26 @@ func (m *Manager) sharedStillThere(rec *Installed) bool {
 	_, _, err := m.sharedEntry(rec.Shared, rec.ID, rec.Manifest)
 	return err == nil
 }
+
+// SharedFilesDir is the folder holding the files of a record adopted from a shared layer, "" when the
+// record is not one or its layer is not in the list.
+func SharedFilesDir(layers []SharedLayer, r Installed) string {
+	if r.Shared == "" {
+		return ""
+	}
+	for _, l := range layers {
+		if l.Name != r.Shared {
+			continue
+		}
+		idx, err := ReadShared(l.Dir)
+		if err != nil {
+			return ""
+		}
+		for _, e := range idx.Packages {
+			if e.ID == r.ID && e.ManifestSHA == r.Manifest {
+				return filepath.Join(l.Dir, filepath.FromSlash(e.Dir))
+			}
+		}
+	}
+	return ""
+}

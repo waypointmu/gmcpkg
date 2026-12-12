@@ -458,8 +458,8 @@ func (m *Manager) AdoptShared(ctx context.Context) ([]Installed, error) {
 			continue // an unreadable layer offers nothing; it is not a reason to stop
 		}
 		for _, e := range idx.Packages {
-			if len(e.Manifest) == 0 || !e.For(m.cfg.Platform) {
-				continue
+			if len(e.Manifest) == 0 {
+				continue // recorded by a program that kept no manifest: not for this manager to adopt
 			}
 			pkg, err := e.pkg()
 			if err != nil || !r.fits(pkg.Manifest.Targets) || m.notAccepted(pkg.Manifest.Kind, pkg.Manifest.Attributes) != "" {
@@ -524,7 +524,33 @@ func (m *Manager) AdoptShared(ctx context.Context) ([]Installed, error) {
 			return nil, err
 		}
 	}
-	return m.install(s, items)
+	got, err := m.install(s, items)
+	if err == nil {
+		return got, nil
+	}
+	// One of them was refused (it needs something this host does not have, say): the rest are adopted one at a
+	// time, again and again while something new gets in, since a package may need another of the batch.
+	got = []Installed{}
+	for pending := items; len(pending) > 0; {
+		var rest []*item
+		for _, it := range pending {
+			s2, err := m.offline()
+			if err != nil {
+				return got, err
+			}
+			one, err := m.install(s2, []*item{it})
+			if err != nil {
+				rest = append(rest, it)
+				continue
+			}
+			got = append(got, one...)
+		}
+		if len(rest) == len(pending) {
+			break
+		}
+		pending = rest
+	}
+	return got, nil
 }
 
 func (m *Manager) sharedStillThere(rec *Installed) bool {

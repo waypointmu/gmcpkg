@@ -152,3 +152,26 @@ func TestPublishInstalledAndUpdate(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A package the host cannot take does not keep the rest out.
+func TestAdoptSharedSkipsWhatItCannotTake(t *testing.T) {
+	b := newBench(t)
+	layer := t.TempDir()
+	b.cfg.Shared = []SharedLayer{{Name: "system", Dir: layer}}
+	b.reopen()
+	// an app that needs a library nobody installed, and a library that is fine
+	must(b.m.PublishShared(layer, "vitals", b.release(pkgSpec{id: appID, version: "1.0.0", needs: "^9.0"})))
+	must(b.m.PublishShared(layer, "other", b.otherPlatform("1.0.0")))
+	must(b.m.PublishShared(layer, "cairn-lua", b.release(pkgSpec{version: "1.0.0"})))
+	got, err := b.m.AdoptShared(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, r := range got {
+		found[r.ID] = true
+	}
+	if !found[libID] || found["waypointmu/gui-only"] {
+		t.Fatalf("%+v", found)
+	}
+}

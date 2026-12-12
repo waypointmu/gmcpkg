@@ -28,6 +28,9 @@ type Installed struct {
 	// Space keeps this record's data apart from another owner's of the same id ("" or "~x").
 	Space  string `json:"space,omitempty"`
 	Linked string `json:"linked,omitempty"`
+	// Shared names the shared layer (Config.Shared) the files are read from, in place. The record
+	// has no Dir of its own and is not the account's to repair, update or remove.
+	Shared string `json:"shared,omitempty"`
 	// Local says the player opened it from a file or folder on this machine.
 	Local bool `json:"local,omitempty"`
 	// UsesCodeOf are the linked packages whose code it was said to use when installed; a
@@ -61,8 +64,11 @@ type Installed struct {
 	Autorun     bool         `json:"autorun"` // what the manifest says
 
 	// The player's choices, kept across versions.
-	Explicit   bool                       `json:"explicit"` // asked for, not only a dependency
-	Disabled   bool                       `json:"disabled,omitempty"`
+	Explicit bool `json:"explicit"` // asked for, not only a dependency
+	Disabled bool `json:"disabled,omitempty"`
+	// Off are the platforms the account switched it off on: it can be on in the desktop client and
+	// off in the terminal client, though both read the same state.
+	Off        []string                   `json:"off_platforms,omitempty"`
 	DisabledBy string                     `json:"disabled_by,omitempty"`
 	Default    bool                       `json:"active_by_default"` // in worlds with no choice of their own
 	Order      int                        `json:"order,omitempty"`
@@ -345,6 +351,9 @@ type Loaded struct {
 func (m *Manager) stored(r *Installed) (*Package, string, error) {
 	if r.Foreign != nil {
 		return m.foreign(r)
+	}
+	if r.Shared != "" {
+		return m.storedShared(r)
 	}
 	if r.Linked != "" {
 		_, pkg, err := buildFolder(r.Linked)
@@ -862,6 +871,9 @@ func (m *Manager) Uninstall(world, id string, o RemoveOptions) ([]Installed, err
 		if world == "" && m.isCore(id) {
 			return fmt.Errorf("%s cannot be removed: %w", id, ErrCore)
 		}
+		if r.Shared != "" {
+			return fmt.Errorf("%s: %w", id, ErrShared)
+		}
 		if users := d.dependents(key); len(users) > 0 {
 			var ids []string
 			for _, u := range users {
@@ -1023,6 +1035,9 @@ func (m *Manager) Repair(world, id string) error {
 	return m.change(world, id, func(_ *disk, r *Installed) error {
 		if r.Foreign != nil {
 			return fmt.Errorf("%s has no stored archive to repair from; install it again", r.ID)
+		}
+		if r.Shared != "" {
+			return fmt.Errorf("%s: %w", r.ID, ErrShared)
 		}
 		b, err := readLocal(m.path(filepath.FromSlash(r.Dir), "package"), rules.Limits.Archive)
 		if err != nil || Hash(b) != r.Archive {
@@ -1599,7 +1614,7 @@ func (m *Manager) Warm() {
 	}
 	seen := map[string]bool{}
 	for _, r := range d.Installed {
-		if r.Linked != "" || r.Foreign != nil || seen[r.Dir] {
+		if r.Linked != "" || r.Foreign != nil || r.Shared == "" && seen[r.Dir] {
 			continue
 		}
 		seen[r.Dir] = true
@@ -1611,6 +1626,9 @@ func (m *Manager) Warm() {
 // names none is for every host). Installing checks it; a data folder that two clients share (the
 // terminal's and the desktop's) holds releases that were installed for only one of them.
 func (m *Manager) ForThisHost(r Installed) bool {
+	if slices.Contains(r.Off, m.cfg.Platform) {
+		return false // the account switched it off on this platform
+	}
 	if len(r.Targets) == 0 {
 		return true
 	}
@@ -1623,4 +1641,19 @@ func (m *Manager) ForThisHost(r Installed) bool {
 		return true
 	}
 	return c.targets(Release{Targets: r.Targets})
+}
+
+// SetPlatformOff switches a package off (or on again) for one platform, for this account only. A
+// package that two programs share through one state can be on in one and off in the other
+// (the desktop client's object editor means nothing to the terminal client). ForThisHost
+// then says no on that platform, and the host does not start it.
+func (m *Manager) SetPlatformOff(world, id, platform string, off bool) error {
+	return m.change(world, id, func(_ *disk, r *Installed) error {
+		r.Off = slices.DeleteFunc(r.Off, func(p string) bool { return p == platform })
+		if off {
+			r.Off = append(r.Off, platform)
+			slices.Sort(r.Off)
+		}
+		return nil
+	})
 }

@@ -838,7 +838,7 @@ func (m *Manager) Migrate(o MigrateOptions) (MigrationReport, error) {
 				for _, world := range sortedKeys(r.seed) {
 					report.Data++
 					rec := d.Installed[recordKey(r.host.World, u.id)]
-					if o.DryRun || rec == nil || rec.Linked != "" {
+					if o.DryRun || rec == nil || rec.Linked != "" || rec.Shared != "" {
 						continue
 					}
 					to := world

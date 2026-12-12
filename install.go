@@ -133,6 +133,9 @@ type item struct {
 	linked   string // a developer folder run in place
 	local    bool   // the player's own file or folder on this machine
 	filePin  string // pinned when committed, not when only looked at
+
+	shared      *SharedEntry // read in place from a shared layer: nothing is extracted
+	sharedLayer string
 }
 
 // Pending is a prepared plan.
@@ -318,6 +321,8 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s is not installed", id)
 	case rec.Pinned:
 		return nil, fmt.Errorf("%s is pinned at %s", id, rec.Version)
+	case rec.Shared != "":
+		return nil, fmt.Errorf("%s: %w", id, ErrShared)
 	case retired(rec):
 		return m.prepareReplacement(ctx, rec)
 	case rec.Source == "" && !m.isCore(id):
@@ -924,11 +929,21 @@ func (m *Manager) permissionInfo(name string) (globalOnly, mine bool, err error)
 	return false, false, nil
 }
 
+// archiveSHA is the hash of the archive the item was made from.
+func (it *item) archiveSHA() string {
+	if it.shared != nil {
+		return it.shared.ArchiveSHA
+	}
+	return Hash(it.Archive)
+}
+
 // describe fills a Change and adds the item to the plan, unless nothing would change.
 func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 	man := it.Package.Manifest
 	world := r.world
-	if err := m.cfg.Limits.check(len(it.Archive), man); err != nil {
+	if it.shared != nil {
+		// nothing is downloaded or stored: the files are read where the administrator put them
+	} else if err := m.cfg.Limits.check(len(it.Archive), man); err != nil {
 		return fmt.Errorf("%s: this host cannot take it: %w", man.ID, err)
 	}
 	if world != "" && !man.Allows("world") {
@@ -958,7 +973,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		switch {
 		case rec.Manifest == it.Package.SHA:
 			c.Action = ActionReinstall
-			if rec.Path == it.Path && rec.Archive == Hash(it.Archive) && rec.Linked == it.linked && (rec.Local || !it.local) {
+			if rec.Path == it.Path && it.archiveSHA() == rec.Archive && rec.Linked == it.linked && rec.Shared == it.sharedLayer && (rec.Local || !it.local) {
 				if it.explicit && !rec.Explicit {
 					break // it becomes something the player asked for
 				}
@@ -1255,17 +1270,25 @@ func (m *Manager) header(dir string) (*Package, error) {
 // intact checks an installed release's files against its manifest: none missing, changed or
 // added. Files are hashed as they are read.
 func (m *Manager) intact(dir string, pkg *Package) error {
-	root := m.path(dir, "files")
+	return m.intactAt(m.path(dir, "files"), pkg, false)
+}
+
+// intactAt is intact for the files in root. extra lets the folder hold files the manifest does not
+// list (a shared layer's folder also holds the manifest itself); every listed file is still checked.
+func (m *Manager) intactAt(root string, pkg *Package, extra bool) error {
 	// Hashing every file of a release (and of everything it needs) on each load made a game's
 	// packages take seconds to present. A release whose files are exactly as they were when
 	// last hashed (same names, sizes and times) is not hashed again; any change is.
 	key, sig := root+"\x00"+pkg.SHA, treeStamp(root)
+	if extra {
+		key += "\x00extra"
+	}
 	if sig != "" {
 		if v, ok := verified.Load(key); ok && v == sig {
 			return nil
 		}
 	}
-	if err := m.hashIntact(root, pkg); err != nil {
+	if err := m.hashIntact(root, pkg, extra); err != nil {
 		verified.Delete(key)
 		return err
 	}
@@ -1300,7 +1323,7 @@ func treeStamp(root string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (m *Manager) hashIntact(root string, pkg *Package) error {
+func (m *Manager) hashIntact(root string, pkg *Package, extra bool) error {
 	want := map[string]File{}
 	for _, f := range pkg.Manifest.Files {
 		want[f.Path] = f
@@ -1315,6 +1338,9 @@ func (m *Manager) hashIntact(root string, pkg *Package) error {
 		}
 		rel = filepath.ToSlash(rel)
 		f, ok := want[rel]
+		if !ok && extra && d.Type().IsRegular() {
+			return nil // not the package's: the layer's own file (its manifest), or one the administrator added
+		}
 		if !ok || !d.Type().IsRegular() {
 			return fmt.Errorf("installed folder holds an unlisted file: %s", rel)
 		}
@@ -1432,7 +1458,9 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				p.Progress(n+1, len(p.items), c.ID)
 			}
 			dir := releaseDir(man, it.Archive)
-			if err := m.extract(dir, it.Archive); err != nil {
+			if it.shared != nil {
+				dir = "" // read in place from the layer: nothing of its own to store
+			} else if err := m.extract(dir, it.Archive); err != nil {
 				return err
 			}
 			trust := it.Path
@@ -1444,8 +1472,8 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 			}
 			key := recordKey(c.World, c.ID)
 			old := d.Installed[key]
-			rec := &Installed{World: c.World, ID: c.ID, Version: man.Version, Manifest: it.Package.SHA, Archive: Hash(it.Archive),
-				Dir: filepath.ToSlash(dir), Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes, Targets: man.Targets,
+			rec := &Installed{World: c.World, ID: c.ID, Version: man.Version, Manifest: it.Package.SHA, Archive: it.archiveSHA(),
+				Dir: filepath.ToSlash(dir), Shared: it.sharedLayer, Kind: man.Kind, Title: man.Title, Description: man.Description, Attributes: man.Attributes, Targets: man.Targets,
 				Source: it.Source, Origin: it.origin, Path: trust, Signer: c.Signer, Listed: it.listed,
 				Entry: it.entry, Requires: it.deps, Provides: man.Provides, ABI: man.ABI, Conflicts: man.Conflicts,
 				Permissions: man.Permissions, ClientWide: c.ClientWide || c.CanClientWide && slices.Contains(a.ClientWide, c.ID),

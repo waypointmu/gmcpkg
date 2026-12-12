@@ -42,6 +42,10 @@ type Config struct {
 	// nil takes the standard's default for the platform, or read-only content only for a
 	// platform it does not name.
 	Accepts []string
+	// Shared are the folders of shared packages this host reads in place (shared.go): what an
+	// administrator or an installer put there for every account. AdoptShared brings the ones that
+	// are for this platform into the account's state.
+	Shared []SharedLayer
 	// SideBySide keeps several versions of read-only content (rules.json
 	// side_by_side_kinds) when another is installed. A request may also ask for it.
 	SideBySide   bool

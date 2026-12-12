@@ -6,6 +6,8 @@ package gmcpkg
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -134,7 +137,10 @@ type item struct {
 
 // Pending is a prepared plan.
 type Pending struct {
-	Plan       Plan
+	Plan Plan
+	// Progress, when set, is called by Commit before each package is put in place (done+1 of
+	// total, the package's id). It runs on Commit's goroutine and must not block.
+	Progress   func(n, total int, id string)
 	asked      string // the id the player named
 	updating   bool   // planned by PrepareUpdate
 	m          *Manager
@@ -1249,11 +1255,56 @@ func (m *Manager) header(dir string) (*Package, error) {
 // intact checks an installed release's files against its manifest: none missing, changed or
 // added. Files are hashed as they are read.
 func (m *Manager) intact(dir string, pkg *Package) error {
+	root := m.path(dir, "files")
+	// Hashing every file of a release (and of everything it needs) on each load made a game's
+	// packages take seconds to present. A release whose files are exactly as they were when
+	// last hashed (same names, sizes and times) is not hashed again; any change is.
+	key, sig := root+"\x00"+pkg.SHA, treeStamp(root)
+	if sig != "" {
+		if v, ok := verified.Load(key); ok && v == sig {
+			return nil
+		}
+	}
+	if err := m.hashIntact(root, pkg); err != nil {
+		verified.Delete(key)
+		return err
+	}
+	if sig != "" {
+		verified.Store(key, sig)
+	}
+	return nil
+}
+
+// verified holds, per installed release, the stamp of its files when they last matched the manifest.
+var verified sync.Map // root+"\x00"+manifest sha -> stamp
+
+// treeStamp summarises the names, sizes and modification times of the files under root, "" when
+// they cannot be read. It is taken before the files are hashed, so a file changed meanwhile
+// fails the next check.
+func treeStamp(root string) string {
+	h := sha256.New()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00%d\x00%o\n", path, fi.Size(), fi.ModTime().UnixNano(), fi.Mode())
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (m *Manager) hashIntact(root string, pkg *Package) error {
 	want := map[string]File{}
 	for _, f := range pkg.Manifest.Files {
 		want[f.Path] = f
 	}
-	root := m.path(dir, "files")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -1375,8 +1426,11 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		if err := m.checkSet(d, p, p.asked); err != nil {
 			return fmt.Errorf("%w: %w", ErrStale, err)
 		}
-		for _, it := range p.items {
+		for n, it := range p.items {
 			man, c := it.Package.Manifest, it.change
+			if p.Progress != nil {
+				p.Progress(n+1, len(p.items), c.ID)
+			}
 			dir := releaseDir(man, it.Archive)
 			if err := m.extract(dir, it.Archive); err != nil {
 				return err

@@ -1589,3 +1589,20 @@ func (m *Manager) ResetData(world, id string) error {
 	}
 	return m.locked(func() error { return os.RemoveAll(s.Dir) })
 }
+
+// Warm checks every installed release now, so that the first load of a package does not hash its
+// files while the player waits (see intact). It changes nothing; run it off the main loop.
+func (m *Manager) Warm() {
+	d, err := m.load()
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, r := range d.Installed {
+		if r.Linked != "" || r.Foreign != nil || seen[r.Dir] {
+			continue
+		}
+		seen[r.Dir] = true
+		_, _, _ = m.stored(r)
+	}
+}

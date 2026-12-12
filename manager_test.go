@@ -856,3 +856,24 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A release whose files did not change is not hashed again, but one whose file changed is, even
+// to the same size.
+func TestTamperedSameSizeAfterCachedCheck(t *testing.T) {
+	b, _, _, _ := standard(t)
+	b.install(Request{ID: appID}, Approval{})
+	l := must(b.m.Load("", appID))
+	must(b.m.Load("", appID)) // the second load is served from what the first verified
+	p := filepath.Join(l.Dir, "main.lua")
+	old, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := []byte(strings.Repeat("x", len(old)))
+	time.Sleep(10 * time.Millisecond)
+	if err := os.WriteFile(p, evil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = b.m.Load("", appID)
+	refused(t, err, "broken")
+}

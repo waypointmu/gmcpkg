@@ -8,3 +8,6 @@ dist/
 *.mudcpk
 .DS_Store
 *.test
+
+# a built binary (go build ./cmd/gmcpkg run in this folder)
+/cmd/gmcpkg/gmcpkg

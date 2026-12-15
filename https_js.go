@@ -6,26 +6,53 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall/js"
 	"time"
 )
 
-// HTTPOptions configures fetching over HTTPS. A browser fetches with its own fetch(), which checks
-// certificates itself; there is no client to supply (the program does not carry net/http).
+// HTTPOptions configures fetching over HTTPS. A browser build carries no net/http and no client to
+// supply: the program registers how to fetch, and the browser checks certificates itself.
 type HTTPOptions struct {
 	// AllowHosts are other hosts a redirect (or a game's offer) may lead to. The player
 	// allows them (document 07, section 1).
 	AllowHosts []string
 }
 
+// FetchResponse is the answer to a registered Fetcher's request.
+type FetchResponse struct {
+	URL           string // the address the answer came from
+	Redirected    bool
+	Status        int
+	StatusText    string
+	ContentLength int64 // of Body as read; -1 when it is not known (a compressed answer)
+	// Body streams the rest; Close drops what was not read.
+	Body io.ReadCloser
+}
+
+// Fetcher gets address (always https), checking the server's certificate. Cancelling ctx ends the
+// request and the reading of its body.
+type Fetcher func(ctx context.Context, address string) (*FetchResponse, error)
+
+var fetcher Fetcher
+
+// RegisterFetch sets the program's Fetcher, once, before the first fetch.
+func RegisterFetch(f Fetcher) {
+	if fetcher != nil {
+		panic("gmcpkg: a fetcher is already registered")
+	}
+	fetcher = f
+}
+
+var errNoFetcher = errors.New("fetching over https is not available on this platform")
+
 // fetchURL gets at most max bytes. The browser follows redirects itself, so what is checked is the
 // address it ended at: it must be https and on an allowed host, or the answer is thrown away.
-func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) (out []byte, err error) {
+func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, error) {
 	u, err := checkHTTPS(raw)
 	if err != nil {
 		return nil, err
@@ -40,29 +67,16 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) (out []by
 		}
 		return &url.Error{Op: "Get", URL: u.Redacted(), Err: e}
 	}
-	defer func() { // a value fetch() refuses is thrown, not returned
-		if r := recover(); r != nil {
-			out, err = nil, failed(fmt.Errorf("%v", r))
-		}
-	}()
-	abort := js.Global().Get("AbortController").New()
-	stop := context.AfterFunc(ctx, func() { abort.Call("abort") })
-	defer stop()
-	opt := js.Global().Get("Object").New()
-	opt.Set("credentials", "same-origin")
-	opt.Set("signal", abort.Get("signal"))
-	res, err := await(js.Global().Call("fetch", u.String(), opt))
+	if fetcher == nil {
+		return nil, failed(errNoFetcher)
+	}
+	res, err := fetcher(ctx, u.String())
 	if err != nil {
 		return nil, failed(err)
 	}
-	done := false
-	defer func() {
-		if !done {
-			abort.Call("abort") // drop what was not read
-		}
-	}()
-	if res.Get("redirected").Bool() {
-		to, err := checkHTTPS(res.Get("url").String())
+	defer res.Body.Close()
+	if res.Redirected {
+		to, err := checkHTTPS(res.URL)
 		if err != nil {
 			return nil, fmt.Errorf("refused a redirect: %w", err)
 		}
@@ -70,67 +84,20 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) (out []by
 			return nil, fmt.Errorf("refused a redirect to another host, %s", to.Hostname())
 		}
 	}
-	header := func(name string) string {
-		if v := res.Get("headers").Call("get", name); v.Type() == js.TypeString {
-			return v.String()
-		}
-		return ""
-	}
-	switch status := res.Get("status").Int(); {
-	case status == 404:
+	switch {
+	case res.Status == 404:
 		return nil, fmt.Errorf("%s: %w", u.Redacted(), fs.ErrNotExist)
-	case status != 200:
-		return nil, fmt.Errorf("%s: %s", u.Redacted(), strings.TrimSpace(strconv.Itoa(status)+" "+res.Get("statusText").String()))
-	}
-	// the length of a compressed answer says nothing of the bytes read here
-	if n, err := strconv.ParseInt(header("Content-Length"), 10, 64); err == nil && header("Content-Encoding") == "" && n > int64(max) {
+	case res.Status != 200:
+		return nil, fmt.Errorf("%s: %s", u.Redacted(), strings.TrimSpace(strconv.Itoa(res.Status)+" "+res.StatusText))
+	case res.ContentLength > int64(max):
 		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
 	}
-	body := res.Get("body")
-	if body.IsNull() || body.IsUndefined() {
-		done = true
-		return []byte{}, nil
+	b, err := io.ReadAll(io.LimitReader(res.Body, int64(max)+1))
+	if err != nil {
+		return nil, failed(err)
 	}
-	reader := body.Call("getReader")
-	b := []byte{}
-	for {
-		chunk, err := await(reader.Call("read"))
-		if err != nil {
-			return nil, failed(err)
-		}
-		if chunk.Get("done").Bool() {
-			done = true
-			return b, nil
-		}
-		v := chunk.Get("value")
-		n := v.Get("byteLength").Int()
-		if len(b)+n > max {
-			return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
-		}
-		at := len(b)
-		b = slices.Grow(b, n)[:at+n]
-		js.CopyBytesToGo(b[at:], v)
+	if len(b) > max {
+		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
 	}
-}
-
-// await waits for a promise. It must not run inside a js.Func callback.
-func await(p js.Value) (js.Value, error) {
-	type result struct {
-		v   js.Value
-		err error
-	}
-	ch := make(chan result, 1)
-	ok := js.FuncOf(func(_ js.Value, a []js.Value) any {
-		ch <- result{v: a[0]}
-		return nil
-	})
-	defer ok.Release()
-	bad := js.FuncOf(func(_ js.Value, a []js.Value) any {
-		ch <- result{err: errors.New("fetch() failed: " + js.Global().Call("String", a[0]).String())}
-		return nil
-	})
-	defer bad.Release()
-	p.Call("then", ok, bad)
-	r := <-ch
-	return r.v, r.err
+	return b, nil
 }

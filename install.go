@@ -655,16 +655,6 @@ func (m *Manager) PrepareFolder(ctx context.Context, dir, world string, link boo
 	return m.planGiven(s, world, "", []*item{it}, nil, false)
 }
 
-// buildFolder reads a source folder as an unsigned release.
-func buildFolder(dir string) ([]byte, *Package, error) {
-	b, err := Build(dir, BuildOptions{})
-	if err != nil {
-		return nil, nil, err
-	}
-	pkg, err := Open(b)
-	return b, pkg, err
-}
-
 // Offer is what a source states about a package it offers (document 07, section 1).
 type Offer struct {
 	ID       string `json:"id"`

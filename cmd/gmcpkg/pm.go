@@ -21,10 +21,10 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -features, -permissions, -accepts, -abi NAME=N,..., -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+-contained, -features, -permissions, -accepts, -abi NAME=N,... -host FILE, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
-  gmcpkg provides          what this host provides (platform, languages, features, host interfaces and where they came from); -json
+  gmcpkg provides          the host profile in effect (platform, languages, features, host interfaces, pinned set) and where each value came from; -json
   gmcpkg restore-state     put back state.json as it was before its last change
   gmcpkg adopt -shared [NAME=]DIR[,...]   bring what the shared folders (packages.json, pkgs/) hold for this platform into the data folder, read in place
   gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
@@ -71,6 +71,8 @@ type options struct {
 	core, defaultLine, trustSource, shared                                                             string
 	withData                                                                                           bool
 	worlds                                                                                             string
+	host                                                                                               string
+	set                                                                                                map[string]bool // the flags given
 }
 
 // parse takes flags before, between or after the other arguments.
@@ -95,6 +97,7 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.features, "features", "", "")
 	f.StringVar(&o.permissions, "permissions", "", "")
 	f.StringVar(&o.abi, "abi", "", "")
+	f.StringVar(&o.host, "host", os.Getenv("GMCPKG_HOST"), "")
 	f.StringVar(&o.in, "in", "", "")
 	f.StringVar(&o.rng, "version", "", "")
 	f.StringVar(&o.source, "source", "", "")
@@ -128,6 +131,8 @@ func parse(args []string) (options, []string, error) {
 			return o, nil, err
 		}
 		if f.NArg() == 0 {
+			o.set = map[string]bool{}
+			f.Visit(func(fl *flag.Flag) { o.set[fl.Name] = true })
 			return o, rest, nil
 		}
 		rest, args = append(rest, f.Arg(0)), f.Args()[1:]
@@ -342,14 +347,13 @@ func manage(cmd string, args []string, out io.Writer) error {
 	if o.data == "" {
 		return errors.New("-data or $GMCPKG_DATA names the data folder")
 	}
-	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
-		Features: list(o.features), Permissions: map[string]bool{}, Export: true}
-	cfg.Accepts = list(o.accepts) // nil takes the platform's default
-	abi, abiFrom, err := hostABI(o.platform, o.abi)
+	prof, err := hostProfile(o)
 	if err != nil {
 		return err
 	}
-	cfg.ABI = abi
+	cfg := gmcpkg.Config{Dir: o.data, Platform: prof.Platform, Version: prof.Version, Languages: prof.Languages, Contained: prof.Contained,
+		Features: prof.Features, ABI: prof.ABI, Permissions: map[string]bool{}, Export: true}
+	cfg.Accepts = list(o.accepts) // nil takes the platform's default
 	if o.gmcpPlus != "" {
 		cfg.Capabilities = map[string]string{gmcpkg.GMCPPlusCapability: o.gmcpPlus}
 	}
@@ -382,7 +386,7 @@ func manage(cmd string, args []string, out io.Writer) error {
 		return nil
 	}
 	if cmd == "provides" {
-		return showHost(out, o, cfg, abiFrom)
+		return showProfile(out, o, prof)
 	}
 	m, err := gmcpkg.OpenManager(cfg)
 	if err != nil {
@@ -651,47 +655,98 @@ func location(s string) string {
 	return abs
 }
 
-// hostABI is the host interfaces the command line declares: what the platform is known to
-// provide (rules.json host_abi), then -abi NAME=N,... on top; "-abi none" declares none.
-func hostABI(platform, flag string) (abi map[string]int, from string, err error) {
-	abi, from = gmcpkg.PlatformABI(platform), "platform"
-	if len(abi) == 0 {
-		abi, from = map[string]int{}, "none"
+// hostProfile is what the host provides, by layers, later ones over earlier: the defaults, the
+// profile built in for the platform, the profile file (-host, $GMCPKG_HOST), then the flags.
+// From says which layer each member came from.
+func hostProfile(o options) (gmcpkg.HostProfile, error) {
+	var file gmcpkg.HostProfile
+	if o.host != "" {
+		var err error
+		if file, err = gmcpkg.LoadProfile(o.host); err != nil {
+			return file, err
+		}
 	}
-	switch flag {
+	p := gmcpkg.HostProfile{From: map[string]string{}}
+	// platform: flag, else the file, else the default
+	switch {
+	case o.set["platform"]:
+		p.Platform, p.From["platform"] = o.platform, "flag"
+	case file.Platform != "":
+		p.Platform, p.From["platform"] = file.Platform, "file"
+	default:
+		p.Platform, p.From["platform"] = o.platform, "default"
+	}
+	built, hasBuilt := gmcpkg.BuiltinProfile(p.Platform)
+	str := func(name, def string, f, b, fl string, set bool) (string, string) {
+		switch {
+		case set:
+			return fl, "flag"
+		case f != "":
+			return f, "file"
+		case b != "":
+			return b, "builtin"
+		}
+		return def, "default"
+	}
+	var from string
+	p.Version, from = str("version", o.version, file.Version, built.Version, o.version, o.set["platform-version"])
+	p.From["version"] = from
+	lst := func(name string, def, f, b []string, fl string) ([]string, string) {
+		switch {
+		case o.set[name]:
+			return list(fl), "flag"
+		case f != nil:
+			return f, "file"
+		case b != nil:
+			return b, "builtin"
+		}
+		return def, "default"
+	}
+	p.Languages, p.From["languages"] = lst("lang", list(o.lang), file.Languages, built.Languages, o.lang)
+	p.Contained, p.From["contained"] = lst("contained", nil, file.Contained, built.Contained, o.contained)
+	p.Features, p.From["features"] = lst("features", nil, file.Features, built.Features, o.features)
+	// the host interfaces: the file's replace the built-in ones; -abi adds on top, "none" clears
+	switch {
+	case file.ABI != nil:
+		p.ABI, p.From["abi"] = maps.Clone(file.ABI), "file"
+	case hasBuilt && built.ABI != nil:
+		p.ABI, p.From["abi"] = maps.Clone(built.ABI), "builtin"
+	default:
+		p.ABI, p.From["abi"] = map[string]int{}, "default"
+	}
+	switch o.abi {
 	case "":
 	case "none":
-		return map[string]int{}, "flag", nil
+		p.ABI, p.From["abi"] = map[string]int{}, "flag"
 	default:
-		add, err := gmcpkg.ParseABI(flag)
+		add, err := gmcpkg.ParseABI(o.abi)
 		if err != nil {
-			return nil, "", err
+			return p, err
 		}
-		maps.Copy(abi, add)
-		from = "flag"
-		if len(gmcpkg.PlatformABI(platform)) > 0 {
-			from = "platform+flag"
-		}
+		maps.Copy(p.ABI, add)
+		p.From["abi"] += "+flag"
+		p.From["abi"] = strings.TrimPrefix(p.From["abi"], "default+")
 	}
-	return abi, from, nil
+	if file.Pinned != nil {
+		p.Pinned, p.From["pinned"] = file.Pinned, "file"
+	} else if built.Pinned != nil {
+		p.Pinned, p.From["pinned"] = built.Pinned, "builtin"
+	}
+	return p, nil
 }
 
-// showHost prints what the host provides to resolution: the same for a person and, with
-// -json, for an installer deciding what to pass.
-func showHost(out io.Writer, o options, cfg gmcpkg.Config, abiFrom string) error {
-	host := map[string]any{
-		"platform": cfg.Platform, "version": cfg.Version, "languages": cfg.Languages, "contained": cfg.Contained,
-		"features": cfg.Features, "abi": cfg.ABI, "abi_from": abiFrom,
-	}
+// showProfile prints the profile in the file schema, so a person or an installer can see
+// what was declared, and the output loads again as a profile (-host).
+func showProfile(out io.Writer, o options, p gmcpkg.HostProfile) error {
 	if o.json {
-		b, err := json.Marshal(map[string]any{"ok": true, "result": host})
+		b, err := json.Marshal(map[string]any{"ok": true, "result": p})
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(out, "%s\n", b)
 		return err
 	}
-	b, _ := json.MarshalIndent(host, "", "  ")
+	b, _ := json.MarshalIndent(p, "", "  ")
 	_, err := fmt.Fprintf(out, "%s\n", b)
 	return err
 }

@@ -79,3 +79,41 @@ func TestHostABIProfileAndParse(t *testing.T) {
 		}
 	}
 }
+
+func TestHostProfileFile(t *testing.T) {
+	good := `{"platform":"mudlet","version":"4.19.0","languages":["lua"],"abi":{"cairn":18},
+		"pinned":{"client":"v1","libraries":[{"id":"waypointmu/cairn-js","version":"0.9.10"}]}}`
+	p, err := ParseProfile([]byte(good))
+	if err != nil || p.ABI["cairn"] != 18 || p.Pinned.Libraries[0].Version != "0.9.10" || p.Platform != "mudlet" {
+		t.Fatal(p, err)
+	}
+	for name, bad := range map[string]string{
+		"unknown member": `{"platform":"x","abis":{}}`,
+		"bad version":    `{"version":"4.19"}`,
+		"range pinned":   `{"pinned":{"libraries":[{"id":"waypointmu/a","version":"^1.0.0"}]}}`,
+		"bad id":         `{"pinned":{"libraries":[{"id":"a","version":"1.0.0"}]}}`,
+		"pinned twice":   `{"pinned":{"libraries":[{"id":"w/a","version":"1.0.0"},{"id":"w/a","version":"1.0.1"}]}}`,
+		"bad platform":   `{"platform":"Mud Let"}`,
+		"negative abi":   `{"abi":{"cairn":-1}}`,
+		"two values":     `{} {}`,
+		"not json":       `platform=mudlet`,
+	} {
+		if _, err := ParseProfile([]byte(bad)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// the envelope `provides -json` prints loads as the profile, and "from" is ignored
+	p2, err := ParseProfile([]byte(`{"ok":true,"result":{"platform":"mudlet","abi":{"cairn":18},"from":{"abi":"file"}}}`))
+	if err != nil || p2.ABI["cairn"] != 18 || p2.From != nil {
+		t.Fatal(p2, err)
+	}
+	for _, name := range []string{"waypointmu-client", "waypointmu-engine"} {
+		b, ok := BuiltinProfile(name)
+		if !ok || b.Platform != name || b.ABI["cairn"] != 18 {
+			t.Errorf("%s: %+v", name, b)
+		}
+	}
+	if _, ok := BuiltinProfile("mudlet"); ok {
+		t.Error("a profile nobody wrote")
+	}
+}

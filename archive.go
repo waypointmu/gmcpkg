@@ -71,7 +71,8 @@ var rules = func() (r struct {
 		Extensions []string `json:"extensions"`
 		Names      []string `json:"names"`
 	} `json:"art_library"`
-	DefaultAccepts map[string][]string `json:"default_accepts"`
+	DefaultAccepts map[string][]string       `json:"default_accepts"`
+	HostABI        map[string]map[string]int `json:"host_abi"` // platform -> host interface -> version it provides
 	DocumentRoles  map[string]struct {
 		Default string   `json:"default"`
 		Others  []string `json:"others"`

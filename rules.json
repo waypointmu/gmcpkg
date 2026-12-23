@@ -179,6 +179,10 @@
       ]
     }
   },
+  "host_abi": {
+    "waypointmu-client": { "cairn": 18 },
+    "waypointmu-engine": { "cairn": 18 }
+  },
   "default_accepts": {
     "studio": [
       "doc",

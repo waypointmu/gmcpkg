@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,9 +21,10 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+-contained, -features, -permissions, -accepts, -abi NAME=N,..., -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
+  gmcpkg provides          what this host provides (platform, languages, features, host interfaces and where they came from); -json
   gmcpkg restore-state     put back state.json as it was before its last change
   gmcpkg adopt -shared [NAME=]DIR[,...]   bring what the shared folders (packages.json, pkgs/) hold for this platform into the data folder, read in place
   gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
@@ -52,7 +54,7 @@ A package from someone else than the installed one gets its data only with -take
 client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"export", "import", "seed", "adopt", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"provides", "export", "import", "seed", "adopt", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -61,7 +63,7 @@ type options struct {
 	all                                                                                                bool
 	kind, role, audience, category                                                                     string
 	sideBySide                                                                                         bool
-	features, permissions                                                                              string
+	features, permissions, abi                                                                         string
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
@@ -92,6 +94,7 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.category, "category", "", "")
 	f.StringVar(&o.features, "features", "", "")
 	f.StringVar(&o.permissions, "permissions", "", "")
+	f.StringVar(&o.abi, "abi", "", "")
 	f.StringVar(&o.in, "in", "", "")
 	f.StringVar(&o.rng, "version", "", "")
 	f.StringVar(&o.source, "source", "", "")
@@ -342,6 +345,11 @@ func manage(cmd string, args []string, out io.Writer) error {
 	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
 		Features: list(o.features), Permissions: map[string]bool{}, Export: true}
 	cfg.Accepts = list(o.accepts) // nil takes the platform's default
+	abi, abiFrom, err := hostABI(o.platform, o.abi)
+	if err != nil {
+		return err
+	}
+	cfg.ABI = abi
 	if o.gmcpPlus != "" {
 		cfg.Capabilities = map[string]string{gmcpkg.GMCPPlusCapability: o.gmcpPlus}
 	}
@@ -372,6 +380,9 @@ func manage(cmd string, args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "done")
 		return nil
+	}
+	if cmd == "provides" {
+		return showHost(out, o, cfg, abiFrom)
 	}
 	m, err := gmcpkg.OpenManager(cfg)
 	if err != nil {
@@ -638,4 +649,49 @@ func location(s string) string {
 		return s
 	}
 	return abs
+}
+
+// hostABI is the host interfaces the command line declares: what the platform is known to
+// provide (rules.json host_abi), then -abi NAME=N,... on top; "-abi none" declares none.
+func hostABI(platform, flag string) (abi map[string]int, from string, err error) {
+	abi, from = gmcpkg.PlatformABI(platform), "platform"
+	if len(abi) == 0 {
+		abi, from = map[string]int{}, "none"
+	}
+	switch flag {
+	case "":
+	case "none":
+		return map[string]int{}, "flag", nil
+	default:
+		add, err := gmcpkg.ParseABI(flag)
+		if err != nil {
+			return nil, "", err
+		}
+		maps.Copy(abi, add)
+		from = "flag"
+		if len(gmcpkg.PlatformABI(platform)) > 0 {
+			from = "platform+flag"
+		}
+	}
+	return abi, from, nil
+}
+
+// showHost prints what the host provides to resolution: the same for a person and, with
+// -json, for an installer deciding what to pass.
+func showHost(out io.Writer, o options, cfg gmcpkg.Config, abiFrom string) error {
+	host := map[string]any{
+		"platform": cfg.Platform, "version": cfg.Version, "languages": cfg.Languages, "contained": cfg.Contained,
+		"features": cfg.Features, "abi": cfg.ABI, "abi_from": abiFrom,
+	}
+	if o.json {
+		b, err := json.Marshal(map[string]any{"ok": true, "result": host})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%s\n", b)
+		return err
+	}
+	b, _ := json.MarshalIndent(host, "", "  ")
+	_, err := fmt.Fprintf(out, "%s\n", b)
+	return err
 }

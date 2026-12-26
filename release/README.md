@@ -1,5 +1,7 @@
 # release
 
+**Not used now.** Releases are published without a signature of ours; this is kept for if that changes.
+
 Public material the release workflow uses to sign and verify a release of the gmcpkg tool. Nothing here is secret.
 
 - `root-1.json`: the project's software root (authority `gmcp`). Check it against the fingerprint published in the keyring

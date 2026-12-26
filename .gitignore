@@ -11,3 +11,8 @@ dist/
 
 # a built binary (go build ./cmd/gmcpkg run in this folder)
 /cmd/gmcpkg/gmcpkg
+
+# the test vectors: keys made from fixed phrases in vectors_test.go, and the packages they sign
+!testdata/trust2/keys/
+!testdata/trust2/keys/*.json
+!testdata/trust2/**/*.mudcpk

@@ -1214,9 +1214,11 @@ func grantKey(where, id, signer string) string { return where + "\x00" + id + "\
 
 // impliedByGame reports whether a package a game delivered for itself needs no such
 // permission: the game already has the text and decides what a command does (part II,
-// section 3; rules.json game_package_implied_permissions).
-func impliedByGame(origin, kind, name string) bool {
-	return strings.HasPrefix(origin, "game:") && kind == "world" && slices.Contains(rules.GameImplied, name)
+// section 3; rules.json game_package_implied_permissions). A converted package is a general
+// package for another client rather than the game's own, whoever delivers it: it needs both.
+func impliedByGame(origin, id, kind, name string) bool {
+	converted := strings.HasPrefix(id, "converted/") || strings.HasPrefix(id, "cv/")
+	return strings.HasPrefix(origin, "game:") && !converted && kind == "world" && slices.Contains(rules.GameImplied, name)
 }
 
 // Allowed reports whether a package may use a permission in a world: declared, in scope and
@@ -1240,7 +1242,7 @@ func (m *Manager) Allowed(world, id, name string) (bool, error) {
 		}
 		return false, false
 	}
-	if r.World == world && impliedByGame(r.Origin, r.Kind, name) {
+	if r.World == world && impliedByGame(r.Origin, r.ID, r.Kind, name) {
 		if a, ok := given(); ok {
 			return a, nil // the player's own refusal still counts
 		}

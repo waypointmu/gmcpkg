@@ -889,6 +889,13 @@ func (m *Manager) wasContained(r *Installed) bool {
 	case len(r.Provides) > 0:
 		lang = r.Provides[0].Lang
 	}
+	if r.Entry != nil {
+		for _, s := range r.Entry.Also {
+			if !m.contained(Manifest{Targets: r.Targets}, s.Lang, r.Path) {
+				return false
+			}
+		}
+	}
 	return m.contained(Manifest{Targets: r.Targets}, lang, r.Path)
 }
 
@@ -1006,6 +1013,11 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 	runs := c.HasCode && (it.Path.RunsCode() || c.CanTrustFile)
 	if runs {
 		c.Contained = m.contained(man, c.Language, it.Path)
+		if it.entry != nil { // every script of the entry, not its own language alone
+			for _, s := range it.entry.Also {
+				c.Contained = c.Contained && m.contained(man, s.Lang, it.Path)
+			}
+		}
 		c.FullAccess = !c.Contained
 		// An earlier yes counts only if it was a yes to full access.
 		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin && !m.wasContained(rec)
@@ -1029,7 +1041,7 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", man.ID, err)
 		}
-		if !mine || globalOnly && !c.ClientWide && !c.CanClientWide || impliedByGame(it.origin, man.Kind, perm.Name) {
+		if !mine || globalOnly && !c.ClientWide && !c.CanClientWide || impliedByGame(it.origin, man.ID, man.Kind, perm.Name) {
 			continue
 		}
 		c.Permissions = append(c.Permissions, PermissionAsk{perm.Name, perm.Reason, d.Grants[grantKey(grantWhere(world), man.ID, c.Signer+space)][perm.Name]})

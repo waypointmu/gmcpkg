@@ -69,7 +69,7 @@ func header(m Manifest) indexItem {
 	h := indexItem{Title: m.Title, Description: m.Description, License: m.License, Targets: m.Targets, Attributes: m.Attributes,
 		Provides: m.Provides}
 	for _, e := range m.Entries {
-		h.Languages = append(h.Languages, e.Lang)
+		h.Languages = append(h.Languages, e.Langs()...)
 	}
 	for _, p := range m.Provides {
 		if p.Lang != "" {

@@ -180,7 +180,18 @@ type Profile struct {
 	File string `json:"file"`
 }
 
-// Entry is a script entry point.
+// FeatureEntryAlso is the host feature an entry with "also" must require, so that a host which does not know the
+// member skips the entry instead of running only half of it.
+const FeatureEntryAlso = "entry-also"
+
+// Script is one script an entry runs beside its own (Entry.Also).
+type Script struct {
+	Lang string `json:"lang"`
+	File string `json:"file"`
+}
+
+// Entry is a script entry point. Entries are alternatives: a host runs one of them. Also are scripts that start
+// and stop with the chosen entry, as the same package.
 type Entry struct {
 	Lang      string   `json:"lang"`
 	File      string   `json:"file"`
@@ -188,6 +199,16 @@ type Entry struct {
 	Requires  []string `json:"requires,omitempty"`
 	For       []string `json:"for,omitempty"`
 	Libraries []Need   `json:"libraries,omitempty"`
+	Also      []Script `json:"also,omitempty"`
+}
+
+// Langs are the languages a host needs to run the entry: its own, then those of Also.
+func (e Entry) Langs() []string {
+	out := []string{e.Lang}
+	for _, s := range e.Also {
+		out = append(out, s.Lang)
+	}
+	return out
 }
 
 // Provide is what a library supplies.

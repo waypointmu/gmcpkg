@@ -107,6 +107,9 @@ func referenced(man Object) []string {
 	var out []string
 	for _, e := range m.Entries {
 		out = append(out, e.File)
+		for _, s := range e.Also {
+			out = append(out, s.File)
+		}
 	}
 	for _, p := range m.Provides {
 		out = append(out, p.Module)

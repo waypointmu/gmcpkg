@@ -180,22 +180,26 @@ func (m Manifest) problems() FieldErrors {
 			}
 		}
 	}
+	// script checks one script an entry names, its own or one of also
+	script := func(at, lang, file string) {
+		// A language that cannot be confined to a world is for client extensions only.
+		if slices.Contains(rules.ClientOnly, lang) && (kind.Scope != "global" || m.Allows("world")) {
+			e.add(at+".lang", "a %s entry is only for a client extension with global scope", lang)
+		}
+		if want := rules.LangTarget[lang]; want != "" && !slices.ContainsFunc(m.Targets, func(t Target) bool { return t.Platform == want }) {
+			e.add(at+".lang", "a %s entry needs a %s target", lang, want)
+		}
+		if !has(file) {
+			e.add(at+".file", "entry %s is not a file of the package", file)
+		}
+	}
 	for i, n := range m.Entries {
 		at := fmt.Sprintf("entries[%d]", i)
 		// Any language may be named; a host runs the ones it knows (part III, section 2).
 		if !langRe.MatchString(n.Lang) {
 			e.add(at+".lang", "bad language name %q", n.Lang)
 		}
-		// A language that cannot be confined to a world is for client extensions only.
-		if slices.Contains(rules.ClientOnly, n.Lang) && (kind.Scope != "global" || m.Allows("world")) {
-			e.add(at+".lang", "a %s entry is only for a client extension with global scope", n.Lang)
-		}
-		if want := rules.LangTarget[n.Lang]; want != "" && !slices.ContainsFunc(m.Targets, func(t Target) bool { return t.Platform == want }) {
-			e.add(at+".lang", "a %s entry needs a %s target", n.Lang, want)
-		}
-		if !has(n.File) {
-			e.add(at+".file", "entry %s is not a file of the package", n.File)
-		}
+		script(at, n.Lang, n.File)
 		if n.Priority < 1 {
 			e.add(at+".priority", "must be at least 1")
 		}
@@ -204,6 +208,21 @@ func (m Manifest) problems() FieldErrors {
 		}
 		if !unique(n.For) || slices.ContainsFunc(n.For, func(p string) bool { return !platformIDRe.MatchString(p) }) {
 			e.add(at+".for", "bad or repeated platform id")
+		}
+		if len(n.Also) > 0 && !slices.Contains(n.Requires, FeatureEntryAlso) {
+			e.add(at+".requires", "an entry with also must require %s", FeatureEntryAlso)
+		}
+		langs := map[string]bool{n.Lang: true}
+		for j, s := range n.Also {
+			sa := fmt.Sprintf("%s.also[%d]", at, j)
+			switch {
+			case !langRe.MatchString(s.Lang):
+				e.add(sa+".lang", "bad language name %q", s.Lang)
+			case langs[s.Lang]:
+				e.add(sa+".lang", "the entry already runs a %s script; one script per language", s.Lang)
+			}
+			langs[s.Lang] = true
+			script(sa, s.Lang, s.File)
 		}
 		for j, l := range n.Libraries {
 			la := fmt.Sprintf("%s.libraries[%d]", at, j)
@@ -350,7 +369,8 @@ var known = map[string][]string{
 	"publisher": {"name", "key"}, "source": {"repo", "commit"}, "abi": {"name", "version"},
 	"targets":     {"platform", "versions", "features", "sandbox"},
 	"permissions": {"name", "reason"},
-	"entries":     {"lang", "file", "requires", "priority", "for", "libraries"},
+	"entries":     {"lang", "file", "requires", "priority", "for", "libraries", "also"},
+	"also":        {"lang", "file"},
 	"libraries":   {"id", "version", "optional", "features"},
 	"requires":    {"id", "capability", "version", "optional", "features", "accepts"},
 	"provides":    {"id", "lang", "capability", "version", "features", "coverage", "notes", "module"},
@@ -372,7 +392,7 @@ func strict(o Object) FieldErrors {
 			for _, k := range sortedKeys(x) {
 				if !slices.Contains(known[kind], k) {
 					e.add(at+"."+k, "unknown member")
-				} else if k == "libraries" || k == "features" && kind != "targets" {
+				} else if k == "libraries" || k == "also" || k == "features" && kind != "targets" {
 					walk(at+"."+k, k, x[k])
 				}
 			}

@@ -395,7 +395,8 @@ func (r *resolver) entries(m Manifest) []*Entry {
 	for i := range m.Entries {
 		e := &m.Entries[i]
 		meets := !slices.ContainsFunc(e.Requires, func(t string) bool { return !slices.Contains(r.features, t) })
-		if slices.Contains(r.langs, e.Lang) && meets && (len(e.For) == 0 || slices.Contains(e.For, r.c.Platform)) {
+		runs := !slices.ContainsFunc(e.Langs(), func(l string) bool { return !slices.Contains(r.langs, l) })
+		if runs && meets && (len(e.For) == 0 || slices.Contains(e.For, r.c.Platform)) {
 			out = append(out, e)
 		}
 	}

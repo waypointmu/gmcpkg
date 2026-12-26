@@ -77,6 +77,17 @@ func TestIndexCarriesProvides(t *testing.T) {
 }
 
 // A game's own world package needs no lines or send; the player may still refuse them.
+// A converted package is not the game's own, even when the game offers it.
+func TestConvertedPackageIsNotImpliedByGame(t *testing.T) {
+	for id, want := range map[string]bool{"waypointmu/hud": true, "converted/hud": false, "cv/mudlet/hud-0123abcd": false} {
+		for _, name := range []string{"lines", "send"} {
+			if got := impliedByGame("game:game.example:4000", id, "world", name); got != want {
+				t.Error(id, name, got)
+			}
+		}
+	}
+}
+
 func TestGameImpliedPermissions(t *testing.T) {
 	b := newBench(t)
 	archive := b.release(pkgSpec{id: "waypointmu/hud", version: "1.0.0",

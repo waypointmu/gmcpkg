@@ -1,6 +1,7 @@
 package gmcpkg
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,19 +22,56 @@ const (
 	Developer  Path = "developer mode"
 	DataOnly   Path = "data only"
 	Game       Path = "trusted game"
+	// Approved is a game, author or delegate certificate: no trust question, but running is always asked.
+	Approved Path = "approved"
+	// Scanned and Audited are a passing scan or audit on the trust list. An audit removes the question of running
+	// sandboxed code; a scan does not.
+	Scanned Path = "scanned"
+	Audited Path = "audited"
 )
 
 // RunsCode reports whether the path permits code.
 func (p Path) RunsCode() bool {
-	return p == Sole || p == Trusted || p == Developer || p == Game || p == FileAuthor || p == HostRules
+	return p == Sole || p == Trusted || p == Developer || p == Game || p == FileAuthor || p == HostRules ||
+		p == Approved || p == Scanned || p == Audited
+}
+
+// Asks reports whether code on this path runs only with the player's yes, sandboxed or not: nobody has answered for
+// what it does. A certificate says who signed it, and a scan is read by a key on a server. Standing.Ask adds what
+// can call for a question on any other path.
+//
+// This is the one place that decides whether a scan answers for the player. A passing scan does so only for a
+// package of the game connected to, for that one world, that needs no permission beyond what such a package has
+// without declaring it. A converted package is never answered for.
+func (p Path) Asks(m Manifest, a Arrival) bool {
+	switch p {
+	case Approved:
+		return true
+	case Scanned:
+		beyond := func(x Permission) bool { return !slices.Contains(rules.GameImplied, x.Name) }
+		return !a.FromGame || a.World == "" || m.Kind != "world" || nameKind(m.ID) == KindConverted ||
+			slices.ContainsFunc(m.Permissions, beyond) ||
+			slices.ContainsFunc(a.Found, func(name string) bool { return !slices.Contains(rules.GameImplied, name) })
+	}
+	return false
+}
+
+// Arrival is how a release reached the host, as far as asking the player goes.
+type Arrival struct {
+	World string // the one world it is installed into; "" for the whole client
+	// FromGame: the game connected now sent it itself, at the host:port actually connected to (not through a
+	// relay, and not a repository or a file).
+	FromGame bool
+	Found    []string // the permissions the scans found the code uses
 }
 
 // State is what a host must keep between runs.
 type State struct {
-	Sequences   map[string]int    `json:"sequences"`   // pin|repository id -> highest sequence seen
-	Releases    map[string]string `json:"releases"`    // source|id|version -> manifest hash
-	AuthorKeys  map[string]string `json:"author_keys"` // source|id -> key id
-	Revocations Revocations       `json:"revocations"` // only ever added to
+	Sequences  map[string]int    `json:"sequences"`   // pin|repository id -> highest sequence seen
+	Releases   map[string]string `json:"releases"`    // source|id|version -> manifest hash
+	AuthorKeys map[string]string `json:"author_keys"` // source|id -> key id
+	// Anchors is what was accepted of each root's trust list, by Chain.ID.
+	Anchors map[string]*TrustMemory `json:"anchors,omitempty"`
 }
 
 // Client is the host side. The zero value is not usable; call NewClient.
@@ -50,19 +88,32 @@ type Client struct {
 	Alternates bool
 	// Limits are the host's own, tighter than the standard's.
 	Limits Limits
+	// HTTP is used for a release that names an https address of its own.
+	HTTP HTTPOptions
+	// separateTrust: the trust list comes from one configured place, not from repositories
+	separateTrust bool
 	// GMCPPlus is the GMCP+ edition the host speaks, "" for none: "gnext" targets fit only
 	// then.
 	GMCPPlus string
 	// Layers are other platforms the host also runs, through a compatibility layer of its
 	// own: platform id to the version it stands in for (part III, section 7.6).
-	Layers  map[string]string
-	sources []*Source
+	Layers map[string]string
+	// Trust is the accepted trust list, set by LoadTrust.
+	Trust     *TrustSet
+	trustRoot string // the root Trust was accepted for
+	problem   string // why the saved list could not be gone by
+	sources   []*Source
+	standing  map[string]Standing // by manifest
+	// installed says Verify is looking at what was accepted here before.
+	installed bool
+	// present says Verify is looking at a release that is installed now (PathCheck.Present).
+	present bool
 }
 
 // NewClient makes a client. chain is the verified root chain built into the host.
 func NewClient(chain *Chain, platform, ver string) *Client {
 	return &Client{Chain: chain, Platform: platform, Version: ver, Now: time.Now,
-		State: State{map[string]int{}, map[string]string{}, map[string]string{}, Revocations{}}}
+		State: State{Sequences: map[string]int{}, Releases: map[string]string{}, AuthorKeys: map[string]string{}}}
 }
 
 // Source is a verified repository.
@@ -129,6 +180,14 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 	s := &Source{Name: name, files: files, scope: rm.Scope.Namespaces, trusted: opt.TrustCode, unverified: opt.Unverified,
 		repoID: rm.Repo.ID, items: map[string]indexItem{}, releases: map[string][]Release{}}
 	sequence := ""
+	if !opt.Unverified && c.Chain != nil && !c.separateTrust {
+		// The trust list travels with a repository. One that is absent or refused leaves what was accepted before.
+		if b, err := readBounded(files, TrustFile, maxTrustBundle); err == nil {
+			if err := c.LoadTrust(b); err != nil {
+				s.skipped = append(s.skipped, TrustFile+": "+err.Error())
+			}
+		}
+	}
 
 	if !opt.Unverified {
 		sig, err := readPinned(files, "repo.sig.json", "")
@@ -156,17 +215,23 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 			if len(rm.Scope.Namespaces) == 0 {
 				return nil, fmt.Errorf("repository %s: a certificate with no namespaces certifies nothing", name)
 			}
-			if err := c.readRevocations(files, rm); err != nil {
-				return nil, err
-			}
 			signed, err := parseTime(fmt.Sprint(sig["signed_at"]))
 			if err != nil {
 				return nil, err
 			}
+			res, err := VerifyPath(c.Chain, path, PathCheck{Roles: []string{RoleRepository, RoleDelegate}, Public: public,
+				SignedAt: signed, Now: c.Now(), Revocations: c.Revocations(), Trust: c.trustView()})
+			if err != nil {
+				return nil, fmt.Errorf("repository %s: %w", name, err)
+			}
+			leaf := res.Certificates[0]
+			if !slices.Contains(leaf.Scope.Rights, RightSignRepo) {
+				return nil, fmt.Errorf("repository %s: %w", name, certErr(CertScope, "the delegate may not sign repositories"))
+			}
+			// every name of each pattern, not one of them
 			for _, ns := range rm.Scope.Namespaces {
-				probe := strings.Replace(ns, "*", "x", 1)
-				if err := verifySole(c.Chain, c.State.Revocations, path, public, probe, signed, c.Now(), false); err != nil {
-					return nil, fmt.Errorf("repository %s: %w", name, err)
+				if !patternCovered(ns, leaf.Scope.Namespaces) {
+					return nil, fmt.Errorf("repository %s: %w", name, certErr(CertNamespace, "the certificate does not cover %s", ns))
 				}
 			}
 			s.certified = true
@@ -186,10 +251,11 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		// A certified repository keeps its identity when its key is renewed; any other is
 		// its key. One key may sign several repositories.
 		s.pin = id
-		if s.certified {
+		// only a name inside the certified namespaces is the repository's own to keep
+		if s.certified && inScope(rm.Scope.Namespaces, rm.Repo.ID) {
 			s.pin = "repo:" + rm.Repo.ID
 		}
-		sequence = s.pin + "|" + rm.Repo.ID
+		sequence = c.sequenceKey(s, rm.Repo.ID)
 		if s.RotatedFrom != "" {
 			c.repin(s.RotatedFrom, s.pin)
 		}
@@ -205,8 +271,7 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 	}
 	if !s.certified {
 		for _, ns := range s.scope {
-			probe := strings.Replace(ns, "*", "x", 1)
-			if c.Chain.Reserved(probe) {
+			if c.Chain != nil && slices.ContainsFunc(c.Chain.latest.Reserved, func(r string) bool { return overlaps(ns, r) }) {
 				return nil, fmt.Errorf("namespace %s is reserved", ns)
 			}
 		}
@@ -249,29 +314,17 @@ func (c *Client) AddRepo(name string, files fs.FS, opt AddOptions) (*Source, err
 		}
 		s.items[it.ID], s.releases[it.ID] = it, l.Releases
 	}
+	withdrawn, err := c.pinned(s, rm.Revocations.Path, rm.Revocations.SHA)
+	if err != nil {
+		return nil, err
+	}
+	s.withdrawals(withdrawn)
 	// Anti-rollback records are kept only for repositories that verified and publish something.
 	if sequence != "" && len(s.scope) > 0 {
 		c.State.Sequences[sequence] = rm.Sequence
 	}
 	c.sources = append(c.sources, s)
 	return s, nil
-}
-
-func (c *Client) readRevocations(files fs.FS, rm repoManifest) error {
-	ro, err := readPinned(files, rm.Revocations.Path, rm.Revocations.SHA)
-	if err != nil {
-		return err
-	}
-	list, _ := ro["entries"].([]any)
-	for _, e := range list {
-		o, ok := e.(Object)
-		if !ok {
-			return errors.New("bad revocation entry")
-		}
-		// An entry this root cannot verify is ignored, never trusted.
-		_ = c.State.Revocations.Add(c.Chain, o)
-	}
-	return nil
 }
 
 // repoRotated accepts a changed repository key only when the one the player accepted signed
@@ -289,12 +342,8 @@ func (c *Client) repoRotated(files fs.FS, rm repoManifest, accepted, now string)
 	if err != nil {
 		return fmt.Errorf("rotation record: %w", err)
 	}
-	// A compromised old key cannot hand over; the revocations this repository carries are
-	// read first.
-	if err := c.readRevocations(files, rm); err != nil {
-		return err
-	}
-	handed, err := handOver(rec, c.State.Revocations, accepted, now, c.Now())
+	// A compromised old key cannot hand over (see the revocations of the trust list).
+	handed, err := handOver(rec, c.Revocations(), accepted, now, c.Now())
 	if err != nil {
 		return err
 	}
@@ -305,6 +354,19 @@ func (c *Client) repoRotated(files fs.FS, rm repoManifest, accepted, now string)
 }
 
 // repin moves what was remembered about a repository from its old key to its new one.
+// sequenceKey is where a repository's sequence floor is kept. A certified one is known by its id, which another
+// root's repository may share, so its floor is kept under the root.
+func (c *Client) sequenceKey(s *Source, repoID string) string {
+	key := s.pin + "|" + repoID
+	if s.certified {
+		if root, _ := memoryOf(&c.State, c.Chain); root != "" {
+			return root + "|" + key
+		}
+		return c.Chain.ID() + "|" + key
+	}
+	return key
+}
+
 func (c *Client) repin(from, to string) {
 	if v, ok := c.State.Sequences[from]; ok { // earlier state, kept by key alone
 		c.State.Sequences[to] = max(v, c.State.Sequences[to])
@@ -335,15 +397,61 @@ func paths(sig Object) []Object {
 }
 
 // Verify decides which path, if any, lets a package run code. src is nil for a file opened
-// directly. A signature that is present and wrong rejects the package.
+// directly. A signature that is present and wrong rejects the package. What else was found
+// is in Standing.
 func (c *Client) Verify(p *Package, src *Source) (Path, error) {
-	if src != nil && src.unverified && c.Developer {
+	var found Standing
+	path, err := c.verify(p, src, &found)
+	if err == nil {
+		c.judge(p, src, path, &found)
+	} else if why := c.listProblem(); why != "" && (ReasonOf(err) == CertUnlisted || ReasonOf(err) == CertScope) {
+		err = fmt.Errorf("%s: %w", why, err)
+	}
+	if c.standing == nil {
+		c.standing = map[string]Standing{}
+	}
+	c.standing[p.SHA] = found
+	return path, err
+}
+
+func (c *Client) verify(p *Package, src *Source, found *Standing) (Path, error) {
+	// A blocked original stops whatever else holds, developer mode too.
+	if b, blocked := c.blockedPackage(p); blocked {
+		why := b.Reason
+		if why != "" {
+			why = ": " + why
+		}
+		return "", certErr(CertRevoked, "%s was converted from a blocked package%s", p.Manifest.ID, why)
+	}
+	// developer mode never stands in for a converter's signature
+	if src != nil && src.unverified && c.Developer && nameKind(p.Manifest.ID) != KindConverted {
 		return Developer, nil
+	}
+	trust := c.trustView()
+	if err := originRevoked(p, c.Revocations(), trust, c.present); err != nil {
+		return "", err
+	}
+	m := p.Manifest
+	taken := func(keyID string) error {
+		if trust == nil {
+			return nil
+		}
+		if owner, yes := trust.takenFrom(m.ID, keyID); yes {
+			return certErr(CertNameTaken, "%s belongs to the key %s", m.ID, owner)
+		}
+		return nil
+	}
+	// A converted package counts only with a converter's certificate, and always asks before it runs.
+	if nameKind(m.ID) == KindConverted {
+		return c.converted(p, src, found)
 	}
 	rec, ok := p.Records["author"]
 	if !ok {
-		if c.Chain.Reserved(p.Manifest.ID) {
-			return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", p.Manifest.ID)
+		if c.Chain.Reserved(m.ID) {
+			return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", m.ID)
+		}
+		if err := taken(""); err != nil {
+			return "", err
 		}
 		return DataOnly, nil
 	}
@@ -358,40 +466,124 @@ func (c *Client) Verify(p *Package, src *Source) (Path, error) {
 	if rec["manifest_sha256"] != p.SHA || rec["key_id"] != keyID {
 		return "", errors.New("author signature is for a different manifest or key")
 	}
-	m := p.Manifest
-	if _, certificated := rec["path"]; certificated && c.Chain != nil {
-		path := paths(rec)
-		signed, err := parseTime(fmt.Sprint(rec["signed_at"]))
+	// who the release is published as: the key itself, or the one it is a delegate of
+	as := signerOf(p)
+	certificate, approved := false, false // certified for the name; approved and current
+	if _, has := rec["path"]; has && c.Chain == nil && as != keyID {
+		return "", certErr(CertNoRoot, "a delegation cannot be checked with no root built in")
+	}
+	if _, has := rec["path"]; has && c.Chain != nil {
+		res, err := c.certified(p, src, rec, public, keyID)
 		if err != nil {
 			return "", err
 		}
-		listed := src != nil && src.certified
-		if err := verifySole(c.Chain, c.State.Revocations, path, public, m.ID, signed, c.Now(), listed); err != nil {
-			return "", err
+		certificate = true
+		leaf := res.Certificates[0]
+		sole := leaf.Role == RoleSole
+		if res.Lapsed {
+			found.Ask = true
+			found.Warnings = append(found.Warnings, "the signer's certificate has expired and no notary saw this release while it was good")
 		}
-		return Sole, nil
+		if sole && !res.Lapsed {
+			return Sole, nil
+		}
+		approved = !res.Lapsed
 	}
-	if c.Chain.Reserved(m.ID) {
+	// a game's certificate, checked against the address connected to
+	gameApproved, lapsed, err := c.gameApproval(p, src)
+	if err != nil {
+		return "", err
+	}
+	if lapsed {
+		found.Ask = true
+		found.Warnings = append(found.Warnings, "the game's certificate has expired")
+	}
+	approved = approved || gameApproved
+	if !certificate && !gameApproved && c.Chain.Reserved(m.ID) {
 		return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", m.ID)
 	}
-	if r, ok := c.State.Revocations[keyID]; ok {
+	if !certificate && !gameApproved {
+		if err := taken(as); err != nil {
+			return "", err
+		}
+	}
+	if r, ok := c.Revocations()[keyID]; ok && !certificate && (!c.present || r.stopsInstalled()) {
 		return "", coded("blocked", "signer is revoked (%s)", r.Reason)
 	}
-	if src == nil || !src.trusted {
-		return DataOnly, nil
+	if src != nil && src.trusted {
+		pinKey := src.pinID() + "|" + m.ID
+		if old, ok := c.State.AuthorKeys[pinKey]; ok && old != as {
+			handed, err := rotated(p, c.Revocations(), old, as, c.Now())
+			if err != nil {
+				return "", err
+			}
+			if !handed {
+				return "", &KeyChangedError{Origin: src.pinID(), ID: m.ID, Old: old, New: as}
+			}
+		}
+		c.State.AuthorKeys[pinKey] = as
+		return Trusted, nil
 	}
-	pinKey := src.pinID() + "|" + m.ID
-	if old, ok := c.State.AuthorKeys[pinKey]; ok && old != keyID {
-		handed, err := rotated(p, c.State.Revocations, old, keyID, c.Now())
+	if trust != nil {
+		switch trust.reviewed(p.SHA) {
+		case AttestAudited:
+			return Audited, nil
+		case AttestScanned:
+			return Scanned, nil
+		}
+	}
+	if approved {
+		return Approved, nil
+	}
+	return DataOnly, nil
+}
+
+// converted judges a cv/ package. Whatever else is known about it, running it is asked: it is a translation a
+// program made, and neither a scan nor a repository the player trusts changes that.
+func (c *Client) converted(p *Package, src *Source, found *Standing) (Path, error) {
+	if c.Chain == nil {
+		return "", certErr(CertNoRoot, "a converted package cannot be checked with no root built in")
+	}
+	rec, ok := p.Records["author"]
+	if !ok {
+		return "", certErr(CertNamespace, "%s: only a converter publishes under %s/", p.Manifest.ID, KindConverted)
+	}
+	public, keyID, err := VerifyAuthor(p)
+	if err != nil {
+		return "", err
+	}
+	if _, has := rec["path"]; !has {
+		return "", certErr(CertNamespace, "%s: only a converter publishes under %s/", p.Manifest.ID, KindConverted)
+	}
+	res, err := c.certified(p, src, rec, public, keyID)
+	if err != nil {
+		return "", err
+	}
+	if res.Certificates[0].Role != RoleConverter {
+		return "", certErr(CertWrongRole, "%s: only a converter publishes under %s/", p.Manifest.ID, KindConverted)
+	}
+	// The records that may travel with it are checked: a wrong one refuses the package.
+	if o, has := p.Records[recordConversion]; has {
+		r, err := VerifyConversion(c.Chain, c.Revocations(), o, c.Now())
+		if err == nil {
+			err = r.Matches(p)
+		}
 		if err != nil {
 			return "", err
 		}
-		if !handed {
-			return "", &KeyChangedError{Origin: src.pinID(), ID: m.ID, Old: old, New: keyID}
+	}
+	if o, has := p.Records[recordScan]; has {
+		r, err := VerifyReview(c.Chain, c.Revocations(), AttestScanned, o, c.Now())
+		if err != nil {
+			return "", err
+		}
+		if r.Manifest != p.SHA {
+			return "", errors.New("the scan with the package is of another package")
 		}
 	}
-	c.State.AuthorKeys[pinKey] = keyID
-	return Trusted, nil
+	found.Ask = true
+	found.Warnings = append(found.Warnings, p.Manifest.ID+" was converted from another client's package and is not vouched for; it asks before it runs")
+	return Approved, nil
 }
 
 // Step is one release to install, dependencies first.
@@ -496,7 +688,19 @@ func (c *Client) download(s *Source, id string, r Release) ([]byte, *Package, er
 			}
 		}
 	}
-	b, err := get(r.Archive.Path, r.Archive.SHA)
+	var b []byte
+	var err error
+	if r.Archive.URL == "" {
+		b, err = get(r.Archive.Path, r.Archive.SHA)
+	} else {
+		var o HTTPOptions
+		if o, err = archiveAddress(s.files, r.Archive.URL, c.HTTP); err == nil {
+			b, err = fetchURL(context.Background(), o, r.Archive.URL, c.Limits.archive())
+		}
+		if err == nil && Hash(b) != r.Archive.SHA {
+			err = fmt.Errorf("%s %s: archive hash mismatch", id, r.Version)
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -545,6 +749,7 @@ func (c *Client) fetch(s *Source, id string, r Release) (Step, error) {
 	if err != nil {
 		return Step{}, fmt.Errorf("%s %s: %w", id, r.Version, err)
 	}
+	path = c.offerPath(p, path)
 	if !s.unverified {
 		c.State.Releases[key] = p.SHA
 	}

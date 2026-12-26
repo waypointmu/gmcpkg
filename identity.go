@@ -69,7 +69,7 @@ func (n newcomer) sameAs(d *disk, old *Installed, c *Client) bool {
 	if old.Signer == n.signer || d.Accepted[n.id+"|"+n.signer] == old.Signer {
 		return true
 	}
-	handed, err := rotated(n.pkg, c.State.Revocations, old.Signer, n.signer, c.Now())
+	handed, err := rotated(n.pkg, c.Revocations(), old.Signer, n.signer, c.Now())
 	return err == nil && handed
 }
 

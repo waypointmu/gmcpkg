@@ -67,7 +67,7 @@ func TestSecretKeyNeverPacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(must(os.ReadFile(keyPath)))
-	dir := app(t, "waypointmu/vitals")
+	dir := app(t, "dev/waypointmu/vitals")
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestSecretKeyNeverPacks(t *testing.T) {
 
 func TestCheckCertificate(t *testing.T) {
 	s := newSolo(t)
-	public, id, at := s.everyday.Public(), "waypointmu/vitals", t0.Add(time.Hour)
+	public, id, at := s.everyday.Public(), "dev/waypointmu/vitals", t0.Add(time.Hour)
 	if err := CheckCertificate(s.chain, nil, s.cert, public, id, at); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestCheckCertificate(t *testing.T) {
 		CertNoRoot:       CheckCertificate(nil, nil, s.cert, public, id, at),
 		CertBadSignature: CheckCertificate(s.chain, nil, altered, public, id, at),
 		CertWrongKey:     CheckCertificate(s.chain, nil, s.cert, other.everyday.Public(), id, at),
-		CertNamespace:    CheckCertificate(s.chain, nil, s.cert, public, "elsewhere/vitals", at),
+		CertNamespace:    CheckCertificate(s.chain, nil, s.cert, public, "dev/elsewhere/vitals", at),
 		CertExpired:      CheckCertificate(s.chain, nil, s.cert, public, id, t0.AddDate(1, 0, 1)),
 		CertNotYetValid:  CheckCertificate(s.chain, nil, s.cert, public, id, t0.Add(-time.Hour)),
 		CertRevoked:      CheckCertificate(s.chain, revs, s.cert, public, id, at),

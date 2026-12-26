@@ -142,7 +142,13 @@ func dirName(s string) string {
 	return "_" + Hash([]byte(s))[:32]
 }
 
+// idDir is always two folders deep: the publisher, then the package. "+" is in no name, so "<kind>+<owner>" stands for
+// one publisher only. A host package's id has two parts.
 func idDir(id string) string {
+	parts := strings.SplitN(id, "/", 3)
+	if len(parts) == 3 {
+		return filepath.Join(parts[0]+"+"+dirName(parts[1]), dirName(parts[2]))
+	}
 	ns, name, _ := strings.Cut(id, "/")
 	return filepath.Join(dirName(ns), dirName(name))
 }

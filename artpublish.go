@@ -147,23 +147,23 @@ func (t *sourceTree) checkArt(m Manifest, packs gmcpplus.Packs) error {
 		if !replaces || library {
 			continue
 		}
-		parts := strings.SplitN(rest, "/", 3)
-		if len(parts) < 3 || !idRe.MatchString(parts[0]+"/"+parts[1]) {
+		parts := strings.SplitN(rest, "/", 4)
+		if len(parts) < 4 || !idRe.MatchString(strings.Join(parts[:3], "/")) {
 			warn(name, "art_replacement", "a replacement is %s/<pack id>/<path>", SkinArtFolder)
 			continue
 		}
-		id := parts[0] + "/" + parts[1]
+		id := strings.Join(parts[:3], "/")
 		switch pack := packs[id]; {
 		case pack == nil:
 			if !unchecked[id] {
 				unchecked[id] = true
 				warn(name, "art_names_unchecked", "the art pack %s was not to hand, so no name in it was checked", id)
 			}
-		case !fs.ValidPath(parts[2]):
-			warn(name, "art_replacement", "%s is not a name in %s", parts[2], id)
+		case !fs.ValidPath(parts[3]):
+			warn(name, "art_replacement", "%s is not a name in %s", parts[3], id)
 		default:
-			if _, err := fs.Stat(pack, parts[2]); err != nil {
-				warn(name, "art_replacement", "%s has no %s", id, parts[2])
+			if _, err := fs.Stat(pack, parts[3]); err != nil {
+				warn(name, "art_replacement", "%s has no %s", id, parts[3])
 			}
 		}
 	}

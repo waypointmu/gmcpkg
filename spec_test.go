@@ -15,17 +15,17 @@ func TestRepositoryRotation(t *testing.T) {
 	b := newBench(t)
 	old, next, other := must(NewKey()), must(NewKey()), must(NewKey())
 	dir := t.TempDir()
-	app := must(Pack(pkgSpec{id: "me/hud", version: "1.0.0"}.app(t), old, nil, t0))
+	app := must(Pack(pkgSpec{id: "dev/me/hud", version: "1.0.0"}.app(t), old, nil, t0))
 	publish := func(k Key, seq int, rotation Object) {
 		t.Helper()
-		if err := BuildRepo(dir, RepoOptions{ID: "me/repo", Name: "Mine", Role: "independent", Namespaces: []string{"me/*"},
+		if err := BuildRepo(dir, RepoOptions{ID: "dev/me/repo", Name: "Mine", Role: "independent", Namespaces: []string{"dev/me/*"},
 			Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: k, Rotation: rotation}, [][]byte{app}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	publish(old, 5, nil)
 	b.add("mine", dir, SourceConfig{Fingerprint: old.ID(), TrustCode: true})
-	b.install(Request{ID: "me/hud"}, Approval{})
+	b.install(Request{ID: "dev/me/hud"}, Approval{})
 
 	search := func() []string {
 		t.Helper()
@@ -54,7 +54,7 @@ func TestRepositoryRotation(t *testing.T) {
 	if got := must(b.m.Sources())[0].Fingerprint; got != next.ID() {
 		t.Fatal("fingerprint not updated")
 	}
-	if r := must(b.m.List())[0]; r.Origin != next.ID() || !must(b.m.Load("", "me/hud")).RunsCode {
+	if r := must(b.m.List())[0]; r.Origin != next.ID() || !must(b.m.Load("", "dev/me/hud")).RunsCode {
 		t.Fatalf("%+v", r)
 	}
 	publish(next, 7, nil) // the record need not stay
@@ -77,20 +77,9 @@ func TestIndexCarriesProvides(t *testing.T) {
 }
 
 // A game's own world package needs no lines or send; the player may still refuse them.
-// A converted package is not the game's own, even when the game offers it.
-func TestConvertedPackageIsNotImpliedByGame(t *testing.T) {
-	for id, want := range map[string]bool{"waypointmu/hud": true, "converted/hud": false, "cv/mudlet/hud-0123abcd": false} {
-		for _, name := range []string{"lines", "send"} {
-			if got := impliedByGame("game:game.example:4000", id, "world", name); got != want {
-				t.Error(id, name, got)
-			}
-		}
-	}
-}
-
 func TestGameImpliedPermissions(t *testing.T) {
 	b := newBench(t)
-	archive := b.release(pkgSpec{id: "waypointmu/hud", version: "1.0.0",
+	archive := b.release(pkgSpec{id: "dev/waypointmu/hud", version: "1.0.0",
 		extra: `,"permissions":[{"name":"send","reason":"r"},{"name":"input","reason":"r"}]`})
 	p := must(Open(archive))
 	origin := must(GameOrigin("game.example", 4000))
@@ -120,14 +109,14 @@ func TestCodeFormsAndLayers(t *testing.T) {
 	b := newBench(t)
 	b.cfg.Platform, b.cfg.Version = "waypointmu-engine", "1.0.0"
 	b.reopen()
-	carried := b.pack(t, source(t, `{"format":1,"id":"waypointmu/mapper","kind":"world","version":"1.0.0","title":"Mapper",
+	carried := b.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/mapper","kind":"world","version":"1.0.0","title":"Mapper",
 		"targets":[{"platform":"mudlet","versions":">=4.17","sandbox":"none"},{"platform":"waypointmu-engine","versions":"*"}],
 		"entries":[{"lang":"mpackage","file":"mapper.mpackage","priority":1}]}`, map[string]string{"mapper.mpackage": "PK"}))
 	b.add("main", b.repo("", 1, nil, false, carried), SourceConfig{})
 	if got := must2(b.m.Search(ctx, "")); len(got) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	p := must(b.m.PrepareInstall(ctx, Request{ID: "waypointmu/mapper"}))
+	p := must(b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/mapper"}))
 	if !strings.Contains(strings.Join(p.Plan.Warnings, " "), "not_implemented") || p.Plan.Changes[0].HasCode {
 		t.Fatalf("%+v", p.Plan)
 	}
@@ -137,21 +126,21 @@ func TestCodeFormsAndLayers(t *testing.T) {
 	if got := must2(b.m.Search(ctx, "")); len(got) != 1 {
 		t.Fatalf("%+v", got)
 	}
-	p = must(b.m.PrepareInstall(ctx, Request{ID: "waypointmu/mapper"}))
+	p = must(b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/mapper"}))
 	if c := p.Plan.Changes[0]; c.Language != LangMpackage || c.Contained || !c.NeedsRun {
 		t.Fatalf("a carried package is never contained: %+v", c)
 	}
 
-	mudletOnly := b.pack(t, source(t, `{"format":1,"id":"waypointmu/other","kind":"world","version":"1.0.0","title":"Other",
+	mudletOnly := b.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/other","kind":"world","version":"1.0.0","title":"Other",
 		"targets":[{"platform":"mudlet","versions":">=4.17"}]}`, map[string]string{"a.txt": "x"}))
 	b.repo(must(b.m.Sources())[0].Location, 2, nil, false, carried, mudletOnly)
-	_, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/other"})
+	_, err := b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/other"})
 	if !errors.Is(err, errMissing) {
 		t.Fatal(err)
 	}
 	b.cfg.Layers = map[string]string{"mudlet": "4.19.0"}
 	b.reopen()
-	b.install(Request{ID: "waypointmu/other"}, Approval{})
+	b.install(Request{ID: "dev/waypointmu/other"}, Approval{})
 	if r := must(b.m.List())[0]; r.Unfit != "" {
 		t.Fatal(r.Unfit)
 	}

@@ -218,7 +218,7 @@ func HostVerify(b []byte, o HostVerifyOptions) (HostVerifyResult, error) {
 		if _, certified := p.Records["author"]["path"]; certified {
 			hc := NewClient(o.Chain, "any", "0.0.0")
 			for k, r := range o.Revocations {
-				hc.State.Revocations[k] = r
+				hc.Revocations()[k] = r
 			}
 			if path, err := hc.Verify(p, nil); err == nil && path == Sole {
 				res.Path += ""
@@ -361,7 +361,7 @@ func (s *Source) Covers(id string) bool { return inScope(s.scope, id) }
 
 // Sequence is the highest sequence number this client has seen for the repository (0 when none).
 func (c *Client) Sequence(s *Source) int {
-	if v, ok := c.State.Sequences[s.pin+"|"+s.repoID]; ok {
+	if v, ok := c.State.Sequences[c.sequenceKey(s, s.repoID)]; ok {
 		return v
 	}
 	return c.State.Sequences[s.KeyID]
@@ -370,8 +370,9 @@ func (c *Client) Sequence(s *Source) int {
 // Clone copies a client's state so repositories can be read in parallel; MergeState brings the results back.
 func (c *Client) Clone() *Client {
 	n := *c
-	n.sources = nil
-	n.State = State{Sequences: map[string]int{}, Releases: map[string]string{}, AuthorKeys: map[string]string{}, Revocations: Revocations{}}
+	n.sources, n.standing = nil, nil
+	n.State = cloneState(c.State)
+	n.State.Sequences, n.State.Releases, n.State.AuthorKeys = map[string]int{}, map[string]string{}, map[string]string{}
 	for k, v := range c.State.Sequences {
 		n.State.Sequences[k] = v
 	}
@@ -380,9 +381,6 @@ func (c *Client) Clone() *Client {
 	}
 	for k, v := range c.State.AuthorKeys {
 		n.State.AuthorKeys[k] = v
-	}
-	for k, v := range c.State.Revocations {
-		n.State.Revocations[k] = v
 	}
 	return &n
 }
@@ -401,8 +399,18 @@ func (c *Client) MergeState(o *Client) {
 	for k, v := range o.State.AuthorKeys {
 		c.State.AuthorKeys[k] = v
 	}
-	for k, v := range o.State.Revocations {
-		c.State.Revocations[k] = v
+	mergeAnchors(&c.State, nil, o.State.Anchors, c.Now())
+	if c.Trust != nil && c.Trust.dropped(c.Revocations()) {
+		c.Trust, c.trustRoot = nil, ""
+	}
+	if o.Trust != nil && o.trustRoot == c.Chain.ID() && (c.Trust == nil || c.trustRoot != o.trustRoot || o.Trust.Sequence > c.Trust.Sequence) {
+		c.Trust, c.trustRoot, c.problem = o.Trust, o.trustRoot, ""
+	}
+	for k, v := range o.standing {
+		if c.standing == nil {
+			c.standing = map[string]Standing{}
+		}
+		c.standing[k] = v
 	}
 }
 
@@ -522,12 +530,23 @@ func (c *Client) FetchOne(sources []*Source, id, rng string, maxBytes int) (Host
 		}
 		return HostFetched{}, nil, err
 	}
+	// nothing runs unattended that would have to be asked about
+	if st := c.Standing(step.Package); st.Ask {
+		return HostFetched{}, nil, coded(CodeBlocked, "%s %s cannot run without asking: %s", id, rel.Version, strings.Join(st.Warnings, "; "))
+	}
 	var trust string
+	if step.Path.Asks(step.Package.Manifest, Arrival{}) {
+		return HostFetched{}, nil, coded(CodeBlocked, "%s %s is asked about before it runs (%s)", id, rel.Version, step.Path)
+	}
 	switch step.Path {
 	case Sole:
 		trust = "sole"
 	case Trusted:
 		trust = "trusted"
+	case Scanned:
+		trust = "scanned"
+	case Audited:
+		trust = "audited"
 	default:
 		return HostFetched{}, nil, coded(CodeBlocked, "%s %s could not be shown to run code from this repository (%s)", id, rel.Version, step.Path)
 	}

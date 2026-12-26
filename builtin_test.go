@@ -30,7 +30,7 @@ func TestCheckWarnsOfABundledCairn(t *testing.T) {
 	for file, want := range map[string]bool{"cairn/init.lua": true, "scripts/cairn.js": true, "lib/cairn/core.lua": true,
 		"main_cairn.lua": false, "cairn/notes.txt": false} {
 		dir := t.TempDir()
-		for name, body := range map[string]string{"mudpackage.json": `{"format":1,"id":"test/own","kind":"world","version":"1.0.0","title":"Own",
+		for name, body := range map[string]string{"mudpackage.json": `{"format":1,"id":"dev/test/own","kind":"world","version":"1.0.0","title":"Own",
 			"targets":[{"platform":"waypointmu-engine","versions":"*","sandbox":"enforced"}],
 			"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`, "main.lua": "return {}", file: "return {}"} {
 			p := filepath.Join(dir, filepath.FromSlash(name))

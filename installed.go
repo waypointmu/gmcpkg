@@ -379,9 +379,13 @@ func (m *Manager) stored(r *Installed) (*Package, string, error) {
 }
 
 // rights re-checks the path a record runs under, against today's revocations and choices.
-func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
+// present is false for a copy about to be put back (rollback), which is judged as a new install.
+func (m *Manager) rights(d *disk, r *Installed, pkg *Package, present bool) error {
 	if !r.Path.RunsCode() {
 		return errors.New("nothing vouches for its code")
+	}
+	if nameKind(r.ID) == KindConverted && (r.Path == HostRules || r.Path == Developer) {
+		return errors.New("a converted package never runs unchecked")
 	}
 	if r.Path == HostRules {
 		return nil // accepted under the host's rules; stored() checks the files are unchanged
@@ -391,7 +395,13 @@ func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
 		return err
 	}
 	c.State.AuthorKeys = map[string]string{} // the key was judged when it was installed
+	// an expired certificate does not stop what the player had said yes to
+	c.installed = r.RunApproved
+	c.present = present
 	var src *Source
+	if strings.HasPrefix(r.Origin, "game:") {
+		src = &Source{pin: r.Origin}
+	}
 	switch r.Path {
 	case Developer:
 		if !d.Developer {
@@ -426,13 +436,20 @@ func (m *Manager) rights(d *disk, r *Installed, pkg *Package) error {
 		return err
 	}
 	want := r.Path
+	held := false
 	switch r.Path {
 	case Game:
 		want = Trusted
 	case FileAuthor:
-		want = DataOnly // the signature holds; the trust is the player's, checked above
+		// the signature holds; the trust is the player's, checked above
+		want, held = DataOnly, path == Approved || path == Scanned || path == Audited
+	case Approved:
+		// something stronger may have come since
+		held = path == Sole || path == Scanned || path == Audited
+	case Scanned, Audited:
+		held = path == Scanned || path == Audited || path == Sole
 	}
-	if path != want {
+	if path != want && !held {
 		return fmt.Errorf("no longer %s", r.Path)
 	}
 	return nil
@@ -468,7 +485,7 @@ func (m *Manager) Load(world, id string) (Loaded, error) {
 		}
 		// The set is only as trusted as its least trusted code (part III, section 7.2).
 		if r.Entry != nil || len(r.Provides) > 0 || r == rec {
-			if err := m.rights(d, r, pkg); err != nil {
+			if err := m.rights(d, r, pkg, true); err != nil {
 				if r != rec {
 					err = fmt.Errorf("dependency %s: %w", r.ID, err)
 				}
@@ -934,7 +951,7 @@ func (m *Manager) Revert(world, id string, keepStorage bool) (Installed, error) 
 				return err
 			}
 			if r.Previous.Path.RunsCode() {
-				if err := m.rights(d, r.Previous, pkg); err != nil {
+				if err := m.rights(d, r.Previous, pkg, false); err != nil {
 					return fmt.Errorf("%s %s may no longer run: %w", r.ID, r.Previous.Version, err)
 				}
 			}
@@ -1214,11 +1231,10 @@ func grantKey(where, id, signer string) string { return where + "\x00" + id + "\
 
 // impliedByGame reports whether a package a game delivered for itself needs no such
 // permission: the game already has the text and decides what a command does (part II,
-// section 3; rules.json game_package_implied_permissions). A converted package is a general
-// package for another client rather than the game's own, whoever delivers it: it needs both.
+// section 3; rules.json game_package_implied_permissions). A converted package has no such
+// shortcut: everything it does is asked for.
 func impliedByGame(origin, id, kind, name string) bool {
-	converted := strings.HasPrefix(id, "converted/") || strings.HasPrefix(id, "cv/")
-	return strings.HasPrefix(origin, "game:") && !converted && kind == "world" && slices.Contains(rules.GameImplied, name)
+	return strings.HasPrefix(origin, "game:") && kind == "world" && nameKind(id) != KindConverted && !strings.HasPrefix(id, "converted/") && slices.Contains(rules.GameImplied, name)
 }
 
 // Allowed reports whether a package may use a permission in a world: declared, in scope and

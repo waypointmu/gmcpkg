@@ -41,7 +41,7 @@ func (m *Manager) RunUnverified(world, id string) error {
 			return errors.New("developer mode is off")
 		}
 		r := d.Installed[recordKey(world, id)]
-		if r == nil || !unvouched(r) {
+		if r == nil || !unvouched(r) || nameKind(id) == KindConverted {
 			return fmt.Errorf("%s is not an unsigned package file installed here", id)
 		}
 		c, err := m.newClient(d)

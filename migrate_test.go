@@ -255,7 +255,7 @@ func TestRetiredRecords(t *testing.T) {
 	old := must(b.m.AddHost(HostPackage{Format: FormatGNPK, Name: "vitals", Version: "3.0.0", In: "w",
 		Dir: source(t, "{}", map[string]string{"main.lua": "x"})}))
 	ups, _, err := b.m.Updates(ctx)
-	if err != nil || len(ups) != 1 || ups[0].To != "" || ups[0].Replacement != "waypointmu/vitals" ||
+	if err != nil || len(ups) != 1 || ups[0].To != "" || ups[0].Replacement != "c/waypointmu/vitals" ||
 		!strings.Contains(ups[0].Status, "no .mudcpk replacement is published") {
 		t.Fatalf("%+v %v", ups, err)
 	}
@@ -263,7 +263,18 @@ func TestRetiredRecords(t *testing.T) {
 	refused(t, err, "retired format")
 
 	id := ReplacementID("vitals")
-	b.add("main", b.repo("", 1, nil, false, b.release(pkgSpec{id: id, version: "1.0.0"})), SourceConfig{})
+	// c/ names are a community's: its release signer stands under the community's certificate
+	ns, until := []string{"c/waypointmu/*"}, t0.AddDate(1, 0, 0)
+	communityKey := must(NewKey())
+	community := must(Certify(b.rootKey, CertificateSpec{Role: RoleIntermediate, Public: communityKey.Public(), RootVersion: 1,
+		ValidFrom: t0, ValidUntil: until, Scope: Scope{Namespaces: ns, Attestations: []string{AttestSole}}}))
+	signer := must(under(communityKey, []Object{community}, RoleSole, b.everyday.Public(), Scope{Namespaces: ns, Attestations: []string{AttestSole}}, t0, until))
+	release := must(PackFolder(pkgSpec{id: id, version: "1.0.0"}.app(t), b.everyday, signer, t0, nil, BuildOptions{Parents: []Object{community}}))
+	dir := t.TempDir()
+	must0(t, BuildRepo(dir, RepoOptions{ID: "c/waypointmu/main", Name: "Main", Role: "registry", Namespaces: ns, Sequence: 1, Now: t0, Expires: until,
+		Signer: b.everyday, Cert: must(CertifyRepository(b.rootKey, 1, b.everyday.Public(), ns, t0, until)), Roots: []Object{b.root},
+		Trust: bundle(t, b.rootKey, b.root, 1, t0, nil, nil)}, [][]byte{release}))
+	b.add("main", dir, SourceConfig{})
 	ups, _, err = b.m.Updates(ctx)
 	if err != nil || len(ups) != 1 || ups[0].To != "1.0.0" || ups[0].Status != "" {
 		t.Fatalf("%+v %v", ups, err)

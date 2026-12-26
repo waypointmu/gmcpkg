@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const alsoManifest = `{"format":1,"id":"waypointmu/vitals","kind":"world","version":"1.0.0","title":"Vitals",
+const alsoManifest = `{"format":1,"id":"dev/waypointmu/vitals","kind":"world","version":"1.0.0","title":"Vitals",
 	"targets":[{"platform":"mudlet","versions":">=4.17","sandbox":"enforced"}],
 	"entries":[{"lang":"lua","file":"main.lua","priority":1,"requires":["entry-also"],"also":[{"lang":"js","file":"widgets/comms.js"}]}]}`
 
@@ -81,7 +81,7 @@ func TestAlsoInstalls(t *testing.T) {
 	b.cfg.Contained = []string{"lua", "js"}
 	b.reopen()
 	b.add("main", b.repo("", 1, nil, false, b.pack(t, source(t, alsoManifest, alsoFiles))), SourceConfig{})
-	in := b.install(Request{ID: "waypointmu/vitals"}, Approval{})
+	in := b.install(Request{ID: "dev/waypointmu/vitals"}, Approval{})
 	if len(in) != 1 || in[0].Entry == nil || !slices.Equal(in[0].Entry.Also, []Script{{Lang: "js", File: "widgets/comms.js"}}) {
 		t.Fatalf("installed: %+v", in)
 	}
@@ -98,7 +98,7 @@ func TestAlsoScriptOutsideTheSandboxAsks(t *testing.T) {
 	b.cfg.Contained = []string{"lua"}
 	b.reopen()
 	b.add("main", b.repo("", 1, nil, false, b.pack(t, source(t, alsoManifest, alsoFiles))), SourceConfig{})
-	p := must(b.m.PrepareInstall(ctx, Request{ID: "waypointmu/vitals"}))
+	p := must(b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/vitals"}))
 	if c := p.Plan.Changes[0]; c.Contained || !c.FullAccess || !c.NeedsRun {
 		t.Fatalf("%+v", c)
 	}

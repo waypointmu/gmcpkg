@@ -8,7 +8,7 @@ import (
 	"github.com/waypointmu/gmcpkg/gmcpplus"
 )
 
-const packID = "waypointmu/ship-art"
+const packID = "dev/waypointmu/ship-art"
 
 var drawingJSON = `{"format":1,"source":"a.svg","source_sha256":"` + strings.Repeat("0", 64) + `","viewBox":[0,0,1,1],"layers":[{"id":"hull","box":[0,0,1,1]}]}`
 
@@ -96,11 +96,11 @@ func TestOptionalConflictDoesNotRefuse(t *testing.T) {
 	b.install(Request{ID: appID}, Approval{})
 
 	newer := b.pack(t, artPack(t, packID, "1.3.0", nil))
-	other := b.release(pkgSpec{id: "waypointmu/radar", version: "1.0.0",
+	other := b.release(pkgSpec{id: "dev/waypointmu/radar", version: "1.0.0",
 		extra: `,"requires":[{"id":"` + packID + `","version":"~1.3","optional":true}]`})
 	b.repo(dir, 2, nil, false, one, old, newer, other)
-	b.install(Request{ID: "waypointmu/radar"}, Approval{})
-	want(t, b.ids(), "waypointmu/radar@1.0.0 "+packID+"@1.2.0 "+appID+"@1.0.0")
+	b.install(Request{ID: "dev/waypointmu/radar"}, Approval{})
+	want(t, b.ids(), "dev/waypointmu/radar@1.0.0 "+packID+"@1.2.0 "+appID+"@1.0.0")
 	// An update of the pack stays within what its optional users accept.
 	if err := b.update(packID); err == nil {
 		t.Error("an update left an optional user without its pictures")
@@ -121,10 +121,10 @@ func TestHostFindsPackArtAndSkinsReplaceIt(t *testing.T) {
 	app := b.release(pkgSpec{id: appID, version: "1.0.0",
 		extra: `,"profiles":{"gmcp-plus":{"file":"gmcp.xml"}},"requires":[{"id":"` + packID + `","version":"^1.0","optional":true}]`,
 		files: map[string]string{"gmcp.xml": `<gmcp><art-pack alias="ships" id="` + packID + `"/></gmcp>`, "art/own.mudart": drawingJSON}})
-	dir := b.repo("", 1, nil, false, app, skin("waypointmu/red", "scout.mudart"), skin("waypointmu/blue", "hauler.mudart"))
+	dir := b.repo("", 1, nil, false, app, skin("dev/waypointmu/red", "scout.mudart"), skin("dev/waypointmu/blue", "hauler.mudart"))
 	b.add("main", dir, SourceConfig{})
 	b.install(Request{ID: appID}, Approval{})
-	for _, id := range []string{"waypointmu/red", "waypointmu/blue"} {
+	for _, id := range []string{"dev/waypointmu/red", "dev/waypointmu/blue"} {
 		b.install(Request{ID: id}, Approval{})
 	}
 
@@ -141,10 +141,10 @@ func TestHostFindsPackArtAndSkinsReplaceIt(t *testing.T) {
 	}
 
 	// The pack arrives later and is found.
-	b.repo(dir, 2, nil, false, app, pack, skin("waypointmu/red", "scout.mudart"), skin("waypointmu/blue", "hauler.mudart"))
+	b.repo(dir, 2, nil, false, app, pack, skin("dev/waypointmu/red", "scout.mudart"), skin("dev/waypointmu/blue", "hauler.mudart"))
 	b.install(Request{ID: packID}, Approval{})
 	a = must(b.m.Art("", appID))
-	red, blue := must(b.m.ArtSkin("", "waypointmu/red")), must(b.m.ArtSkin("", "waypointmu/blue"))
+	red, blue := must(b.m.ArtSkin("", "dev/waypointmu/red")), must(b.m.ArtSkin("", "dev/waypointmu/blue"))
 	from := func(name string, look, place *ArtSkin) string {
 		t.Helper()
 		f, err := a.Find("@ships/"+name+".mudart", look, place)
@@ -160,10 +160,10 @@ func TestHostFindsPackArtAndSkinsReplaceIt(t *testing.T) {
 		return f.Package
 	}
 	want(t, from("scout", nil, nil), packID)
-	want(t, from("scout", nil, red), "waypointmu/red")
-	want(t, from("scout", blue, red), "waypointmu/red") // the look lacks it: the place theme
-	want(t, from("hauler", blue, red), "waypointmu/blue")
-	want(t, from("station", blue, red), "waypointmu/blue") // both have it: the player's look
+	want(t, from("scout", nil, red), "dev/waypointmu/red")
+	want(t, from("scout", blue, red), "dev/waypointmu/red") // the look lacks it: the place theme
+	want(t, from("hauler", blue, red), "dev/waypointmu/blue")
+	want(t, from("station", blue, red), "dev/waypointmu/blue") // both have it: the player's look
 	want(t, from("unknown", blue, red), packID)
 
 	f = must(a.Find("@ships/scout.mudart", nil, nil))

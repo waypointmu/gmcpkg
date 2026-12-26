@@ -24,7 +24,7 @@ func TestUpdateDoesNotReinstallARolledBackRelease(t *testing.T) {
 
 func TestVanishedReleaseAndHalfPublishedItem(t *testing.T) {
 	b, _, rel := versions(t, "", "1.0.0", "2.0.0")
-	other := b.release(pkgSpec{id: "waypointmu/other", version: "1.0.0"})
+	other := b.release(pkgSpec{id: "dev/waypointmu/other", version: "1.0.0"})
 	b.install(Request{ID: appID}, Approval{})
 	dir := b.repo("", 3, nil, false, rel[1], other)
 	b.m.RemoveSource("main")
@@ -33,11 +33,11 @@ func TestVanishedReleaseAndHalfPublishedItem(t *testing.T) {
 	if err != nil || len(ups) != 1 || !ups[0].Gone {
 		t.Fatalf("%+v %v", ups, err)
 	}
-	lists := must(filepathGlob(dir, "items/*/waypointmu/other/releases.json"))
+	lists := must(filepathGlob(dir, "items/*/*/waypointmu/other/releases.json"))
 	removeAll(t, lists[0])
 	removeAll(t, b.m.path("cache"))
 	found, warnings, err := b.m.Search(ctx, "")
-	if err != nil || len(found) != 1 || !strings.Contains(strings.Join(warnings, " "), "waypointmu/other") {
+	if err != nil || len(found) != 1 || !strings.Contains(strings.Join(warnings, " "), "dev/waypointmu/other") {
 		t.Fatal("one missing list hid the source:", found, warnings, err)
 	}
 }
@@ -52,13 +52,13 @@ func TestErrorsSayWhatToDo(t *testing.T) {
 	b := newBench(t)
 	want(t, code(b, appID), "no_sources")
 	b, dir, _, _ := standard(t)
-	want(t, code(b, "waypointmu/nothing"), "unknown_name")
+	want(t, code(b, "dev/waypointmu/nothing"), "unknown_name")
 	want(t, code(b, "cairn"), "library_name")
-	a := b.release(pkgSpec{id: "waypointmu/needy", version: "1.0.0", needs: "^7"})
-	c := b.release(pkgSpec{id: "waypointmu/capable", version: "1.0.0", extra: `,"requires":[{"capability":"api:nothing","version":">=1"}]`})
+	a := b.release(pkgSpec{id: "dev/waypointmu/needy", version: "1.0.0", needs: "^7"})
+	c := b.release(pkgSpec{id: "dev/waypointmu/capable", version: "1.0.0", extra: `,"requires":[{"capability":"api:nothing","version":">=1"}]`})
 	b.repo(dir, 2, nil, false, a, c, b.release(pkgSpec{version: "1.0.0"}))
-	want(t, code(b, "waypointmu/needy"), "missing_library")
-	want(t, code(b, "waypointmu/capable"), "missing_feature")
+	want(t, code(b, "dev/waypointmu/needy"), "missing_library")
+	want(t, code(b, "dev/waypointmu/capable"), "missing_feature")
 	removeAll(t, dir)
 	want(t, code(b, appID), "unreachable")
 }

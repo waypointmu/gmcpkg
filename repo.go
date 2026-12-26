@@ -24,6 +24,7 @@ type Release struct {
 		SHA        string      `json:"sha256"`
 		Size       int         `json:"size"`
 		Path       string      `json:"path"`
+		URL        string      `json:"url,omitempty"` // an https address the .mudcpk is fetched from instead of path
 		Alternates []Alternate `json:"alternates,omitempty"`
 	} `json:"archive"`
 	Targets   []Target `json:"targets,omitempty"`
@@ -120,7 +121,10 @@ type RepoOptions struct {
 	Cert           Object   // nil for a self-hosted repository without a certificate
 	Parents        []Object // the certificates above Cert, when it was issued by an intermediate
 	Roots          []Object // root chain, written to root/<n>.json
-	Revocations    []Object
+	// Withdrawn are manifest hashes of releases taken back. Keys are revoked under trust/ only.
+	Withdrawn []string
+	// Trust is the trust.tar.zst to publish beside the repository; nil leaves what the folder has.
+	Trust []byte
 	// Rotation, from Rotate, hands a self-hosted repository over from its previous key to
 	// Signer. It is served as rotation.json beside repo.json (document 12, section 7).
 	Rotation Object
@@ -130,6 +134,10 @@ type RepoOptions struct {
 	// Replace, for a rehearsal repository only, lets a version already in the output folder
 	// be written again with a different manifest. Hosts that have seen it will refuse it.
 	Replace bool
+	// AssetURL, when set, is where this publish's release assets are uploaded: a release without an address of its
+	// own gets archive.url AssetURL/<its file in blob/>. Asset is told of each file that belongs there.
+	AssetURL string
+	Asset    func(file, url string)
 }
 
 func writeJSON(dir, name string, v any) (string, error) {
@@ -192,6 +200,11 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		latest      Manifest
 		before      map[string]Release
 	}
+	for _, sha := range o.Withdrawn {
+		if !sha256Hex.MatchString(sha) {
+			return fmt.Errorf("withdrawn: %q is not a release's manifest hash (keys are revoked under trust/, not here)", sha)
+		}
+	}
 	items := map[string]*built{}
 	blobs := map[string][]byte{}
 	for _, b := range archives {
@@ -225,6 +238,15 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		}
 		r.Archive.SHA, r.Archive.Size, r.Archive.Path = Hash(b), len(b), "blob/"+Hash(b)+".mudcpk"
 		blobs[r.Archive.Path] = b
+		// an address once given is kept with its bytes: what was uploaded there stays where it is
+		if old, ok := it.before[m.Version]; ok && old.Archive.SHA == r.Archive.SHA && old.Archive.URL != "" {
+			r.Archive.URL = old.Archive.URL
+		} else if o.AssetURL != "" {
+			r.Archive.URL = strings.TrimSuffix(o.AssetURL, "/") + "/" + path.Base(r.Archive.Path)
+		}
+		if o.AssetURL != "" && o.Asset != nil && r.Archive.URL == strings.TrimSuffix(o.AssetURL, "/")+"/"+path.Base(r.Archive.Path) {
+			o.Asset(r.Archive.Path, r.Archive.URL)
+		}
 		if o.TarZstd {
 			if z, err := ToTarZstd(b); err == nil {
 				a := Alternate{ContainerTarZstd, Hash(z), len(z), "blob/" + Hash(z) + ".wpkz"}
@@ -250,7 +272,7 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 			return -1
 		})
 		folder := path.Join("items", kindFolders[it.kind], id)
-		owner, _, _ := strings.Cut(id, "/")
+		owner := publisherName(id)
 		if _, err := writeJSON(dir, folder+"/item.json", Object{"id": id, "kind": it.kind, "title": it.title, "owner": owner}); err != nil {
 			return err
 		}
@@ -277,8 +299,13 @@ func BuildRepo(dir string, o RepoOptions, archives [][]byte) error {
 		return err
 	}
 	entries := []any{}
-	for _, e := range o.Revocations {
-		entries = append(entries, e)
+	for _, sha := range o.Withdrawn {
+		entries = append(entries, Object{"target": sha, "target_type": "release", "reason": "withdrawn"})
+	}
+	if o.Trust != nil {
+		if err := writeFileAtomic(filepath.Join(dir, TrustFile), o.Trust, 0o644); err != nil {
+			return err
+		}
 	}
 	rh, err := writeJSON(dir, "revocations.json", Object{"format": 1, "sequence": o.Sequence, "generated_at": stamp(o.Now), "entries": entries})
 	if err != nil {

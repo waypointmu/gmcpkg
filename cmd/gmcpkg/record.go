@@ -27,7 +27,7 @@ func recordCommand(cmd string, args []string) error {
 		keyPath  = f.String("key", "", "signing key file")
 		certPath = f.String("cert", "", "the key's sole-signer certificate")
 		rootPath = f.String("root", "", "root files, comma separated")
-		id       = f.String("id", "", "tool id, for example waypointmu/gmcpkg-tool")
+		id       = f.String("id", "", "tool id, for example c/waypointmu/gmcpkg-tool")
 		ver      = f.String("pkg-version", "", "tool version")
 		seq      = f.Int("sequence", 0, "release sequence, higher every release")
 		plats    = f.String("platforms", "", "platforms in the release, comma separated")

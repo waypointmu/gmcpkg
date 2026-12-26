@@ -17,7 +17,7 @@ import (
 
 // CoreLibrary names a library package the host ships.
 type CoreLibrary struct {
-	ID string // the package, for example "waypointmu/cairn-lua"
+	ID string // the package, for example "c/waypointmu/cairn-lua"
 	// Line is the compatibility line the host was built against: what a bare require gets
 	// unless the player chooses another (SetDefaultLine).
 	Line string

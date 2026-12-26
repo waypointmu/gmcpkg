@@ -1,0 +1,1401 @@
+{
+  "format": 1,
+  "root": "root/1.json",
+  "cases": [
+    {
+      "name": "sole-signer",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-signer.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ThEjkIbOKqCDMCNrOiuF+LfDlQzRuF4avd9sDCpQ08M=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "sole-signer-expired-release-not-notarized",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-signer-expired-release-not-notarized.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:bVtF8YSdYKC4VLHhRcl5JqBf3A7trU2HKPbL3PLTSJY=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "lapsed": true
+    },
+    {
+      "name": "sole-signer-expired-release-notarized",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-signer-expired-release-notarized.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:bVtF8YSdYKC4VLHhRcl5JqBf3A7trU2HKPbL3PLTSJY=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "notarized": "2027-01-11T00:00:00Z"
+    },
+    {
+      "name": "intermediate",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/intermediate.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:HCMvyu1bzNuXnJGnK2KB3HxNVU5mn2/pN80oAKsTsaM="
+    },
+    {
+      "name": "author-under-staff",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-under-staff.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ld8TGKjik4/BlKoSaw6QUZ6ycY9c9D4EWdkx3HHOF2M=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "chain-of-four",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/chain-of-four.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:Ac65045F5zR58z7NQP93+tRLyRNtWxu/jc359R+9/dg=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "delegate-of-author",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-of-author.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:cM3TCjO/qNW8j6Es7lbSqfMJzRMQ3idQYDrYnOaDYbo=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "delegate-under-root",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-under-root.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:iAaI3i7SL+3hhNnermfiFslyww+ph8pvnt6bwlzGwDI=",
+      "id": "dev/waypointmu/tool"
+    },
+    {
+      "name": "game-at-its-address",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/game-at-its-address.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:zgpN934WiWiE+z1pRef1y8934i78FHBPS7tr4PNLwMk=",
+      "id": "mu/arcadia/map",
+      "origin": "game.example:1701"
+    },
+    {
+      "name": "expired",
+      "check": "path",
+      "expect": "expired",
+      "now": "2027-02-02T00:00:00Z",
+      "file": "cases/expired.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:bVtF8YSdYKC4VLHhRcl5JqBf3A7trU2HKPbL3PLTSJY=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "revoked",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/revoked.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:QtEQltHL9T/SsIaMG54gN+s0X2nKo1Dvpn/k/mKpo58=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "revoked-release-notarized-before",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/revoked-release-notarized-before.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:QtEQltHL9T/SsIaMG54gN+s0X2nKo1Dvpn/k/mKpo58=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "notarized": "2027-01-11T00:00:00Z"
+    },
+    {
+      "name": "revoked-release-installed-not-notarized",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/revoked-release-installed-not-notarized.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:QtEQltHL9T/SsIaMG54gN+s0X2nKo1Dvpn/k/mKpo58=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "installed": true,
+      "present": true
+    },
+    {
+      "name": "distrusted-release-notarized-before",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/distrusted-release-notarized-before.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:XVJCm1Sn2/+BGATkHYuMAPWcphwpVb5MGjWukt38PEA=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "notarized": "2027-01-11T00:00:00Z"
+    },
+    {
+      "name": "game-wrong-port",
+      "check": "path",
+      "expect": "wrong_origin",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/game-wrong-port.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:zgpN934WiWiE+z1pRef1y8934i78FHBPS7tr4PNLwMk=",
+      "id": "mu/arcadia/map",
+      "origin": "game.example:1702"
+    },
+    {
+      "name": "over-claim",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/over-claim.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/elsewhere/map"
+    },
+    {
+      "name": "reserved-name",
+      "check": "path",
+      "expect": "reserved",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/reserved-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/reserved/map"
+    },
+    {
+      "name": "taken-name",
+      "check": "path",
+      "expect": "name_taken",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/taken-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:XcCyQdsxl51MeHkTuofDk8/vRP6DGUFuOimw2bwBiYI=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "empty-namespaces-grant-nothing",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/empty-namespaces-grant-nothing.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "fifth-certificate",
+      "check": "path",
+      "expect": "too_deep",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/fifth-certificate.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "unknown-member",
+      "check": "path",
+      "expect": "unknown_member",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/unknown-member.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:QtEQltHL9T/SsIaMG54gN+s0X2nKo1Dvpn/k/mKpo58=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "staff-signed-not-listed",
+      "check": "path",
+      "expect": "unlisted",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/staff-signed-not-listed.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "delegate-wider-than-its-signer",
+      "check": "path",
+      "expect": "reserved",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-wider-than-its-signer.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:cM3TCjO/qNW8j6Es7lbSqfMJzRMQ3idQYDrYnOaDYbo=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "delegate-signing-releases-under-an-author",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-signing-releases-under-an-author.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:cM3TCjO/qNW8j6Es7lbSqfMJzRMQ3idQYDrYnOaDYbo=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "delegate-too-long",
+      "check": "path",
+      "expect": "dates",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-too-long.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:cM3TCjO/qNW8j6Es7lbSqfMJzRMQ3idQYDrYnOaDYbo=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "delegate-certifies",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-certifies.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/quill/map"
+    },
+    {
+      "name": "retired-release-installed",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/retired-release-installed.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:qtIki1y3/ko8P+zuKfbYPjKo1Hom7flES2V+IUp73kw=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "installed": true,
+      "present": true
+    },
+    {
+      "name": "retired-release-new-install",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/retired-release-new-install.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:qtIki1y3/ko8P+zuKfbYPjKo1Hom7flES2V+IUp73kw=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true
+    },
+    {
+      "name": "retired-release-new-install-notarized-before",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/retired-release-new-install-notarized-before.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:qtIki1y3/ko8P+zuKfbYPjKo1Hom7flES2V+IUp73kw=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "notarized": "2027-01-11T00:00:00Z"
+    },
+    {
+      "name": "distrusted-release-installed",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/distrusted-release-installed.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:XVJCm1Sn2/+BGATkHYuMAPWcphwpVb5MGjWukt38PEA=",
+      "id": "dev/waypointmu/map",
+      "signed_at": "2027-01-10T00:00:00Z",
+      "release": true,
+      "installed": true,
+      "notarized": "2027-01-11T00:00:00Z",
+      "present": true
+    },
+    {
+      "name": "retired-signing",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/retired-signing.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:qtIki1y3/ko8P+zuKfbYPjKo1Hom7flES2V+IUp73kw=",
+      "id": "dev/waypointmu/map"
+    },
+    {
+      "name": "delegate-under-root-with-sole",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-under-root-with-sole.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:iAaI3i7SL+3hhNnermfiFslyww+ph8pvnt6bwlzGwDI=",
+      "id": "dev/waypointmu/tool"
+    },
+    {
+      "name": "delegate-under-a-community-with-sole",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/delegate-under-a-community-with-sole.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:iAaI3i7SL+3hhNnermfiFslyww+ph8pvnt6bwlzGwDI=",
+      "id": "c/waypointmu/tool"
+    },
+    {
+      "name": "tool-sole-signer",
+      "check": "tool",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/tool-sole-signer.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:v4f9eJRLyaDD8xhZupO8yEXe7/ACCWkxczCz7m0m2Vg=",
+      "id": "dev/waypointmu/tool"
+    },
+    {
+      "name": "tool-sole-signer-without-sign-release",
+      "check": "tool",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/tool-sole-signer-without-sign-release.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ThEjkIbOKqCDMCNrOiuF+LfDlQzRuF4avd9sDCpQ08M=",
+      "id": "dev/waypointmu/tool"
+    },
+    {
+      "name": "tool-delegate",
+      "check": "tool",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/tool-delegate.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:iAaI3i7SL+3hhNnermfiFslyww+ph8pvnt6bwlzGwDI=",
+      "id": "dev/waypointmu/tool"
+    },
+    {
+      "name": "tool-community-release-key",
+      "check": "tool",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/tool-community-release-key.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:v4f9eJRLyaDD8xhZupO8yEXe7/ACCWkxczCz7m0m2Vg=",
+      "id": "c/waypointmu/tool"
+    },
+    {
+      "name": "name-own-publisher",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-own-publisher.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/alice/map"
+    },
+    {
+      "name": "name-other-owner-is-another-publisher",
+      "check": "path",
+      "expect": "namespace",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-other-owner-is-another-publisher.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/bob/map"
+    },
+    {
+      "name": "name-other-kind-is-another-publisher",
+      "check": "path",
+      "expect": "namespace",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-other-kind-is-another-publisher.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "mu/alice/map"
+    },
+    {
+      "name": "name-server-community",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-server-community.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ="
+    },
+    {
+      "name": "name-author-one-community-id",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-author-one-community-id.json",
+      "trust": "cases/maintainer-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "name-community-holds-a-game-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-community-holds-a-game-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "mu/trekgame/map"
+    },
+    {
+      "name": "name-community-holds-a-developer-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-community-holds-a-developer-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/alice/map"
+    },
+    {
+      "name": "name-game-outside-mu",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-game-outside-mu.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/arcadia/map"
+    },
+    {
+      "name": "name-game-holds-a-client-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-game-holds-a-client-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "name-author-holds-a-game-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-author-holds-a-game-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "mu/arcadia/map"
+    },
+    {
+      "name": "name-author-wildcard-in-a-community",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-author-wildcard-in-a-community.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "name-author-id-of-another-community",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-author-id-of-another-community.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/other/map"
+    },
+    {
+      "name": "name-root-signer-holds-a-client-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-root-signer-holds-a-client-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "name-root-signer-holds-a-server-name",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-root-signer-holds-a-server-name.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "srv/cobramush/map"
+    },
+    {
+      "name": "name-signer-under-another-community",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-signer-under-another-community.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "srv/cobramush/map"
+    },
+    {
+      "name": "name-game-as-sole-signer",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-game-as-sole-signer.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "mu/alice/map"
+    },
+    {
+      "name": "name-two-parts",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-two-parts.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "alice/map"
+    },
+    {
+      "name": "name-unknown-kind",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-unknown-kind.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "app/alice/map"
+    },
+    {
+      "name": "name-wildcard-owner",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-wildcard-owner.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/map"
+    },
+    {
+      "name": "name-four-parts",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-four-parts.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/alice/tools/map"
+    },
+    {
+      "name": "backdated-record",
+      "check": "path",
+      "expect": "backdated",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/backdated-record.json",
+      "trust": "cases/backdated.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:I/hLW6XcR4nCmjuiVqfXxuaM9ys925+0VLRHDHafmoM=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-ended",
+      "check": "path",
+      "expect": "expired",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/web-key-ended.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:I/hLW6XcR4nCmjuiVqfXxuaM9ys925+0VLRHDHafmoM=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-signed-staff-after-the-web-key-ended",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/web-signed-staff-after-the-web-key-ended.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:oUmoTLTUeKSKo9MAcM3Uls374finIvV31G1zy9jLJQc=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-signed-author-after-the-web-key-ended",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/web-signed-author-after-the-web-key-ended.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-signed-not-listed",
+      "check": "path",
+      "expect": "unlisted",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-signed-not-listed.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-signed-first-seen-after-the-web-key-ended",
+      "check": "path",
+      "expect": "backdated",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/web-signed-first-seen-after-the-web-key-ended.json",
+      "trust": "cases/web-backdated.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-signed-before-the-web-key-was-stolen",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-03T00:00:00Z",
+      "file": "cases/web-signed-before-the-web-key-was-stolen.json",
+      "trust": "cases/web-stolen-later.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-stolen-time-unknown",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-stolen-time-unknown.json",
+      "trust": "cases/web-stolen.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-retired",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-retired.json",
+      "trust": "cases/web-retired.tar.zst",
+      "public_key": "ed25519:I/hLW6XcR4nCmjuiVqfXxuaM9ys925+0VLRHDHafmoM=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-from-the-root",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-from-the-root.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:I/hLW6XcR4nCmjuiVqfXxuaM9ys925+0VLRHDHafmoM=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-certifies-a-web-key",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-certifies-a-web-key.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-certifies-a-delegate",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-certifies-a-delegate.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-too-long",
+      "check": "path",
+      "expect": "dates",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-too-long.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:I/hLW6XcR4nCmjuiVqfXxuaM9ys925+0VLRHDHafmoM=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-signs-after-it-ended",
+      "check": "path",
+      "expect": "dates",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-signs-after-it-ended.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "web-key-makes-a-sole-signer-without-the-attestation",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/web-key-makes-a-sole-signer-without-the-attestation.json",
+      "trust": "cases/web-list.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "c/waypointmu/map"
+    },
+    {
+      "name": "list",
+      "check": "list",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "repo/trust.tar.zst"
+    },
+    {
+      "name": "list-expired",
+      "check": "list",
+      "expect": "list_expired",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "repo/trust.tar.zst"
+    },
+    {
+      "name": "older-list",
+      "check": "list",
+      "expect": "list_older",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/older-list.tar.zst",
+      "previous": "repo/trust.tar.zst"
+    },
+    {
+      "name": "list-rewrites-first-seen",
+      "check": "list",
+      "expect": "list_history",
+      "now": "2027-02-01T02:00:00Z",
+      "file": "cases/rewritten-list.tar.zst",
+      "previous": "repo/trust.tar.zst"
+    },
+    {
+      "name": "next-list",
+      "check": "list",
+      "expect": "ok",
+      "now": "2027-02-01T02:00:00Z",
+      "file": "cases/next-list.tar.zst",
+      "previous": "repo/trust.tar.zst"
+    },
+    {
+      "name": "list-behind-a-stolen-key",
+      "check": "list",
+      "expect": "list_older",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/unrevoked-list.tar.zst",
+      "then": [
+        "cases/stolen-list.tar.zst"
+      ],
+      "previous": "repo/trust.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-after-the-stolen-key-is-revoked",
+      "check": "list",
+      "expect": "ok",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/recovery-list.tar.zst",
+      "then": [
+        "cases/stolen-list.tar.zst"
+      ],
+      "previous": "repo/trust.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-after-only-the-stolen-key",
+      "check": "list",
+      "expect": "ok",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/recovery-list.tar.zst",
+      "previous": "cases/stolen-list.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-after-revocation-below-the-honest-floor",
+      "check": "list",
+      "expect": "list_older",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/recovery-list-below-honest.tar.zst",
+      "then": [
+        "cases/stolen-list.tar.zst"
+      ],
+      "previous": "repo/trust.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-after-revocation-dated-before-it",
+      "check": "list",
+      "expect": "list_older",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/recovery-list-dated-before.tar.zst",
+      "previous": "cases/stolen-list.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-behind-a-rotated-key",
+      "check": "list",
+      "expect": "list_older",
+      "now": "2027-02-01T04:00:00Z",
+      "file": "cases/rotated-list.tar.zst",
+      "then": [
+        "cases/stolen-list.tar.zst"
+      ],
+      "previous": "repo/trust.tar.zst",
+      "previous_now": "2027-02-01T02:00:00Z"
+    },
+    {
+      "name": "list-with-an-unknown-revocation-reason",
+      "check": "list",
+      "expect": "list_invalid",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/unknown-reason-list.tar.zst"
+    },
+    {
+      "name": "request",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request.json"
+    },
+    {
+      "name": "request-web-key",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-web-key.json"
+    },
+    {
+      "name": "request-expired",
+      "check": "request",
+      "expect": "expired",
+      "now": "2027-05-01T00:00:00Z",
+      "file": "cases/request-expired.json"
+    },
+    {
+      "name": "request-altered",
+      "check": "request",
+      "expect": "bad_signature",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-altered.json"
+    },
+    {
+      "name": "request-game-name",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-game-name.json"
+    },
+    {
+      "name": "request-author-one-community-id",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-author-one-community-id.json"
+    },
+    {
+      "name": "request-server-community",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-server-community.json"
+    },
+    {
+      "name": "request-game-outside-mu",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-game-outside-mu.json"
+    },
+    {
+      "name": "request-author-game-name",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-author-game-name.json"
+    },
+    {
+      "name": "request-author-community-wildcard",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-author-community-wildcard.json"
+    },
+    {
+      "name": "request-community-developer-name",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-community-developer-name.json"
+    },
+    {
+      "name": "request-converter",
+      "check": "request",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-converter.json"
+    },
+    {
+      "name": "request-converter-other-names",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-converter-other-names.json"
+    },
+    {
+      "name": "request-two-part-name",
+      "check": "request",
+      "expect": "malformed",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/request-two-part-name.json"
+    },
+    {
+      "name": "client-sole-with-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-package.mudcpk",
+      "trust": "repo/trust.tar.zst",
+      "package_path": "sole-signed"
+    },
+    {
+      "name": "client-sole-no-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-package.mudcpk",
+      "package_path": "sole-signed",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-sole-expired-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/sole-package.mudcpk",
+      "trust": "repo/trust.tar.zst",
+      "package_path": "sole-signed",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-approved-with-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "trust": "repo/trust.tar.zst",
+      "package_path": "approved",
+      "question": true
+    },
+    {
+      "name": "client-approved-no-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "package_path": "data only",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-approved-expired-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-04-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "trust": "repo/trust.tar.zst",
+      "package_path": "data only",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-staff-signed-no-list",
+      "check": "client",
+      "expect": "unlisted",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/staff-author-package.mudcpk"
+    },
+    {
+      "name": "client-name-exception-no-list",
+      "check": "client",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-exception-package.mudcpk"
+    },
+    {
+      "name": "client-name-moved",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T02:00:00Z",
+      "file": "cases/moved-name-package.mudcpk",
+      "trust": "cases/moved-list.tar.zst",
+      "previous": "repo/trust.tar.zst",
+      "package_path": "data only",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "list-signed-by-an-ended-key",
+      "check": "list",
+      "expect": "expired",
+      "now": "2027-01-25T00:00:00Z",
+      "file": "cases/ended-list-key.tar.zst"
+    },
+    {
+      "name": "list-accepted-before-its-key-ended",
+      "check": "list",
+      "expect": "ok",
+      "now": "2027-01-25T00:00:00Z",
+      "file": "cases/ended-list-key.tar.zst",
+      "previous": "cases/ended-list-key.tar.zst",
+      "previous_now": "2027-01-19T00:00:00Z"
+    },
+    {
+      "name": "repo-certified",
+      "check": "repo",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/repo-certified",
+      "trust": "repo/trust.tar.zst",
+      "pin": "repo:c/waypointmu/main"
+    },
+    {
+      "name": "repo-id-outside-its-names",
+      "check": "repo",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/repo-id-outside-its-names",
+      "trust": "repo/trust.tar.zst",
+      "pin": "234f9fe24738d86206a89430535f7c91c3b4ad38510444219ba989aef90d2eee"
+    },
+    {
+      "name": "repo-wider-than-its-certificate",
+      "check": "repo",
+      "expect": "namespace",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/repo-wider-than-its-certificate",
+      "trust": "repo/trust.tar.zst"
+    },
+    {
+      "name": "client-scan-listed-while-signer-good",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "trust": "cases/scan-listed-while-signer-good.tar.zst",
+      "package_path": "scanned",
+      "question": true
+    },
+    {
+      "name": "client-audit-listed",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "trust": "cases/audit-listed.tar.zst",
+      "package_path": "audited"
+    },
+    {
+      "name": "client-scan-listed-after-signer-ended",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/author-package.mudcpk",
+      "trust": "cases/scan-listed-after-signer-ended.tar.zst",
+      "package_path": "approved",
+      "question": true
+    },
+    {
+      "name": "client-list-lost-name-still-held",
+      "check": "client",
+      "expect": "name_taken",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/squatter-package.mudcpk",
+      "previous": "repo/trust.tar.zst",
+      "list_lost": true
+    },
+    {
+      "name": "client-list-lost-no-name-exception",
+      "check": "client",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/name-exception-package.mudcpk",
+      "previous": "repo/trust.tar.zst",
+      "list_lost": true
+    },
+    {
+      "name": "roots-renewed",
+      "check": "roots",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/roots-renewed.json",
+      "same": true
+    },
+    {
+      "name": "roots-sharing-only-a-key",
+      "check": "roots",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/roots-sharing-only-a-key.json"
+    },
+    {
+      "name": "converter",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converter.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:rGF/14e/edDcjB6+Xx6nx1rlkhcENz89snoqvej8pLg=",
+      "id": "cv/mudlet/map-helper-cdcdcdcd"
+    },
+    {
+      "name": "converter-outside-cv",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converter-outside-cv.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "dev/elsewhere/map"
+    },
+    {
+      "name": "sole-signer-claims-cv-names",
+      "check": "path",
+      "expect": "scope",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/sole-signer-claims-cv-names.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "cv/mudlet/map-helper-cdcdcdcd"
+    },
+    {
+      "name": "community-certifies-a-converter",
+      "check": "path",
+      "expect": "issuer",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/community-certifies-a-converter.json",
+      "trust": "repo/trust.tar.zst",
+      "public_key": "ed25519:ypfWyN4gfKD7xB1B72D6F1Nq/QLklwziega3/EGcPoQ=",
+      "id": "cv/mudlet/map-helper-cdcdcdcd"
+    },
+    {
+      "name": "client-converted-with-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "repo/trust.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-no-list",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "package_path": "data only",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-without-certificate",
+      "check": "client",
+      "expect": "namespace",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-unsigned-name.mudcpk",
+      "trust": "repo/trust.tar.zst"
+    },
+    {
+      "name": "conversion",
+      "check": "conversion",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/conversion.json",
+      "trust": "repo/trust.tar.zst"
+    },
+    {
+      "name": "conversion-signed-by-a-scanner",
+      "check": "conversion",
+      "expect": "wrong_role",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/conversion-signed-by-a-scanner.json",
+      "trust": "repo/trust.tar.zst"
+    },
+    {
+      "name": "conversion-changed-after-signing",
+      "check": "conversion",
+      "expect": "bad_signature",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/conversion-changed-after-signing.json",
+      "trust": "repo/trust.tar.zst"
+    },
+    {
+      "name": "client-converted-blocked",
+      "check": "client",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-blocked.tar.zst"
+    },
+    {
+      "name": "client-converted-block-lifted",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-block-lifted.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-block-without-the-right",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-block-without-the-right.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-block-by-an-ended-web-key",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-block-by-an-ended-web-key.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-unblock-by-an-ended-web-key",
+      "check": "client",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-unblock-by-an-ended-web-key.tar.zst"
+    },
+    {
+      "name": "client-converted-unblock-by-a-web-key",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-unblock-by-a-web-key.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "client-converted-block-outside-its-signers-time",
+      "check": "client",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-block-outside-its-signers-time.tar.zst"
+    },
+    {
+      "name": "client-converted-unblock-by-a-revoked-web-key",
+      "check": "client",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-unblock-by-a-revoked-web-key.tar.zst"
+    },
+    {
+      "name": "client-converted-root-block-not-lifted-by-a-community",
+      "check": "client",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-root-block-not-lifted-by-a-community.tar.zst"
+    },
+    {
+      "name": "client-converted-root-block-lifted-by-the-root",
+      "check": "client",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/converted-package.mudcpk",
+      "trust": "cases/client-converted-root-block-lifted-by-the-root.tar.zst",
+      "package_path": "approved",
+      "question": true,
+      "ask": true
+    },
+    {
+      "name": "revocation-by-a-web-key-listed-in-time",
+      "check": "path",
+      "expect": "revoked",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/revocation-by-a-web-key-listed-in-time.json",
+      "trust": "cases/web-revocation-kept.tar.zst",
+      "public_key": "ed25519:NsNgNM9c93CVr1c/jeYQYdH3vJ2jg50xaJzw6y46LBI=",
+      "id": "c/waypointmu/webmade"
+    },
+    {
+      "name": "revocation-by-an-ended-web-key",
+      "check": "path",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/revocation-by-an-ended-web-key.json",
+      "trust": "cases/web-revocation-late.tar.zst",
+      "public_key": "ed25519:NsNgNM9c93CVr1c/jeYQYdH3vJ2jg50xaJzw6y46LBI=",
+      "id": "c/waypointmu/webmade"
+    },
+    {
+      "name": "login",
+      "check": "login",
+      "expect": "ok",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/login.json",
+      "server": "https://packages.example",
+      "code": "K7QJ-2M4X"
+    },
+    {
+      "name": "login-for-another-server",
+      "check": "login",
+      "expect": "bad_signature",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/login.json",
+      "server": "https://elsewhere.example",
+      "code": "K7QJ-2M4X"
+    },
+    {
+      "name": "login-with-another-code",
+      "check": "login",
+      "expect": "bad_signature",
+      "now": "2027-02-01T00:00:00Z",
+      "file": "cases/login.json",
+      "server": "https://packages.example",
+      "code": "AAAA-AAAA"
+    }
+  ]
+}

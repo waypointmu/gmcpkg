@@ -65,19 +65,21 @@ func source(t *testing.T, dir, id string) string {
 }
 
 func TestHostCommands(t *testing.T) {
-	t.Setenv("GMCPKG_PASSPHRASE", "")
+	t.Setenv("GMCPKG_PASSPHRASE", "throwaway passphrase")
 	d := t.TempDir()
 	p := func(n string) string { return filepath.Join(d, n) }
 	// a certified repository (sole signer under the root) and a self-hosted one with its own key
 	mustRun(t, "keygen", "-out", p("root.key"))
 	mustRun(t, "keygen", "-out", p("day.key"))
 	mustRun(t, "keygen", "-out", p("k2.key"))
-	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "demo/*", "-out", p("root-1.json"))
-	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-subject", p("day.key"), "-namespaces", "demo/*", "-out", p("cert.json"))
-	mustRun(t, "pack", "-key", p("day.key"), "-cert", p("cert.json"), "-dir", source(t, d, "demo/hello"), "-out", p("hello.mudcpk"))
-	mustRun(t, "repo", "-key", p("day.key"), "-cert", p("cert.json"), "-root", p("root-1.json"), "-id", "demo/main", "-namespaces", "demo/*", "-sequence", "1", "-out", p("repo"), p("hello.mudcpk"))
-	mustRun(t, "pack", "-key", p("k2.key"), "-dir", source(t, d, "studio/ship"), "-out", p("ship.mudcpk"))
-	mustRun(t, "repo", "-key", p("k2.key"), "-id", "studio/main", "-namespaces", "studio/*", "-sequence", "1", "-out", p("repo2"), p("ship.mudcpk"))
+	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "dev/demo/*", "-out", p("root-1.json"))
+	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-subject", p("day.key"), "-namespaces", "dev/demo/*", "-out", p("cert.json"))
+	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-role", "repository", "-subject", p("day.key"), "-namespaces", "dev/demo/*", "-out", p("repocert.json"))
+	mustRun(t, "pack", "-key", p("day.key"), "-cert", p("cert.json"), "-dir", source(t, d, "dev/demo/hello"), "-out", p("hello.mudcpk"))
+	mustRun(t, "repo", "-key", p("day.key"), "-cert", p("repocert.json"), "-root", p("root-1.json"), "-id", "dev/demo/main", "-namespaces", "dev/demo/*", "-sequence", "1", "-out", p("repo"), p("hello.mudcpk"))
+	giveList(t, p("root.key"), p("root-1.json"), p("repo"))
+	mustRun(t, "pack", "-key", p("k2.key"), "-dir", source(t, d, "dev/studio/ship"), "-out", p("ship.mudcpk"))
+	mustRun(t, "repo", "-key", p("k2.key"), "-id", "dev/studio/main", "-namespaces", "dev/studio/*", "-sequence", "1", "-out", p("repo2"), p("ship.mudcpk"))
 
 	if o, st := host(t, "contract"); !o.OK || st != 0 || o.Result["commands"] == nil {
 		t.Fatal("contract", o.Raw)
@@ -94,7 +96,7 @@ func TestHostCommands(t *testing.T) {
 	if o.Result["verdict"] != "verified" || o.Result["path"] != "sole" || o.Result["label"] != "the studio" {
 		t.Fatal("verified", o.Raw)
 	}
-	if o, _ := host(t, "verify", "-trust-keys", p("trust"), "-expect-id", "demo/other", p("hello.mudcpk")); o.Result["verdict"] != "bad" || o.Result["path"] != "none" {
+	if o, _ := host(t, "verify", "-trust-keys", p("trust"), "-expect-id", "dev/demo/other", p("hello.mudcpk")); o.Result["verdict"] != "bad" || o.Result["path"] != "none" {
 		t.Fatal("expect-id", o.Raw)
 	}
 	if err := os.WriteFile(p("badtrust"), []byte("nonsense\n"), 0o644); err != nil {
@@ -136,11 +138,11 @@ func TestHostCommands(t *testing.T) {
 	args := func(rest ...string) []string {
 		return append([]string{"fetch", "-root", p("root-1.json"), "-state", p("state"), "-repos", p("repos")}, rest...)
 	}
-	o, _ = host(t, args("-repo", "official", "-out", p("got1.mudcpk"), "demo/hello")...)
+	o, _ = host(t, args("-repo", "official", "-out", p("got1.mudcpk"), "dev/demo/hello")...)
 	if !o.OK || o.Result["trust"] != "sole" {
 		t.Fatal("sole fetch", o.Raw)
 	}
-	o, _ = host(t, args("-repo", "studio", "-out", p("got2.mudcpk"), "studio/ship")...)
+	o, _ = host(t, args("-repo", "studio", "-out", p("got2.mudcpk"), "dev/studio/ship")...)
 	if !o.OK || o.Result["trust"] != "trusted" {
 		t.Fatal("trusted fetch", o.Raw)
 	}
@@ -149,21 +151,21 @@ func TestHostCommands(t *testing.T) {
 			t.Fatal("the written file is not the one reported", f, err)
 		}
 	}
-	if o, _ := host(t, args("-repo", "wrong", "-out", p("x.mudcpk"), "studio/ship")...); o.Error.Code != "key_mismatch" {
+	if o, _ := host(t, args("-repo", "wrong", "-out", p("x.mudcpk"), "dev/studio/ship")...); o.Error.Code != "key_mismatch" {
 		t.Fatal("key_mismatch", o.Raw)
 	}
-	if o, _ := host(t, args("-repo", "official", "-out", p("x.mudcpk"), "demo/none")...); o.Error.Code != "unknown_name" {
+	if o, _ := host(t, args("-repo", "official", "-out", p("x.mudcpk"), "dev/demo/none")...); o.Error.Code != "unknown_name" {
 		t.Fatal("unknown_name", o.Raw)
 	}
 	if _, err := os.Stat(p("x.mudcpk")); err == nil {
 		t.Fatal("a refused fetch must write nothing")
 	}
-	if o, _ := host(t, "fetch", "-state", p("s3"), "-repos", p("repos"), "-repo", "official", "-out", p("x.mudcpk"), "demo/hello"); o.Error.Code != "uncertified" {
+	if o, _ := host(t, "fetch", "-state", p("s3"), "-repos", p("repos"), "-repo", "official", "-out", p("x.mudcpk"), "dev/demo/hello"); o.Error.Code != "uncertified" {
 		t.Fatal("no root: uncertified", o.Raw)
 	}
 
 	// updates
-	if err := os.WriteFile(p("inst.json"), []byte(`[{"id":"demo/hello","version":"0.9.0","manifest_sha256":"old","repo":"official"}]`), 0o644); err != nil {
+	if err := os.WriteFile(p("inst.json"), []byte(`[{"id":"dev/demo/hello","version":"0.9.0","manifest_sha256":"old","repo":"official"}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	o, _ = host(t, "updates", "-root", p("root-1.json"), "-state", p("state"), "-repos", p("repos"), "-repo", "official", "-installed", p("inst.json"))
@@ -176,11 +178,11 @@ func TestHostCommands(t *testing.T) {
 // The lifeline (-lifeline): the caller keeps the write end of a pipe on our standard input. When it goes, the command is
 // cancelled and stdout holds one JSON object with the code lifeline.
 func TestHostLifeline(t *testing.T) {
-	t.Setenv("GMCPKG_PASSPHRASE", "")
+	t.Setenv("GMCPKG_PASSPHRASE", "throwaway passphrase")
 	d := t.TempDir()
 	p := func(n string) string { return filepath.Join(d, n) }
 	mustRun(t, "keygen", "-out", p("k.key"))
-	mustRun(t, "pack", "-key", p("k.key"), "-dir", source(t, d, "studio/ship"), "-out", p("ship.mudcpk"))
+	mustRun(t, "pack", "-key", p("k.key"), "-dir", source(t, d, "dev/studio/ship"), "-out", p("ship.mudcpk"))
 
 	// 1. the caller is alive (the pipe stays open): the command runs normally
 	pr, pw := io.Pipe()
@@ -235,7 +237,7 @@ func TestHostCapabilitiesAndLifelineStdin(t *testing.T) {
 // host verify answers with the manifest's profiles and targets, so a game can require the marker of a GMCP+
 // package (profiles["gmcp-plus"] and a target of platform "gnext").
 func TestHostVerifyCarriesProfilesAndTargets(t *testing.T) {
-	t.Setenv("GMCPKG_PASSPHRASE", "")
+	t.Setenv("GMCPKG_PASSPHRASE", "throwaway passphrase")
 	d := t.TempDir()
 	p := func(n string) string { return filepath.Join(d, n) }
 	mustRun(t, "keygen", "-out", p("day.key"))
@@ -243,7 +245,7 @@ func TestHostVerifyCarriesProfilesAndTargets(t *testing.T) {
 	if err := os.MkdirAll(src, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	man := `{"format":1,"id":"demo/ui","kind":"world","version":"1.0.0","title":"T","description":"d","publisher":{"name":"x"},"license":"MIT",` +
+	man := `{"format":1,"id":"dev/demo/ui","kind":"world","version":"1.0.0","title":"T","description":"d","publisher":{"name":"x"},"license":"MIT",` +
 		`"scope":"world","profiles":{"gmcp-plus":{"file":"gmcp.json"}},` +
 		`"targets":[{"platform":"gnext","versions":"1","features":["gnext-api-1"],"sandbox":"enforced"}]}`
 	for name, body := range map[string]string{"mudpackage.json": man, "gmcp.json": `{"format":1}`} {

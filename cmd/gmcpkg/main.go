@@ -18,10 +18,13 @@ import (
 )
 
 const usage = `usage:
-  gmcpkg keygen  -out FILE
+  gmcpkg keygen  -out FILE [-delegate]   (only a delegate key may be stored without a password)
   gmcpkg root    -key ROOTKEY -namespaces ns/*,... [-revocations-url https://...] -out root-1.json
   gmcpkg renew-root -key ROOTKEY -root root-1.json[,root-2.json...] [-revocations-url URL]
                     [-min-cert-version N] -out root-2.json
+  gmcpkg root add-holder    -key HOLDERKEY -root root-1.json[,...] -new NEWKEY -out root-2.json
+  gmcpkg root remove-holder -key HOLDERKEY -root root-1.json[,...] -remove KEY|KEYID [-min-cert-version N] -out root-3.json
+                    (any one holder signs for the root; NEWKEY and KEY are key files, read without a passphrase)
   gmcpkg certify -key ROOTKEY -root root-1.json -subject everyday.key -namespaces ns/* -out cert.json
   gmcpkg pack    -key everyday.key -cert cert.json -dir SRC -out NAME.mudcpk [-rotation rotation.json] [-with BASE.mudcpk,...]
   gmcpkg check   [-json] [-ignore PATTERN,...] [-no-default-ignore] [-art-pack DIR,...] [-with BASE.mudcpk,...] [-key KEY] SRC     check a source folder, list what ships
@@ -31,8 +34,8 @@ const usage = `usage:
   gmcpkg open    -out DIR -data DATA -from SOURCE [-pkg-version RANGE] ID   the same, from a source or repository
   gmcpkg rotate  -key OLDKEY -subject new.key -out rotation.json
   gmcpkg wpkz    -out NAME.wpkz FILE.mudcpk
-  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-revocations a.json,b.json] [-wpkz] [-rotation rotation.json] [-replace] FILE.mudcpk...
-  gmcpkg certify ... [-days N] [-attestations sole] [-kinds doc,script]   (the certificate lasts N days, at most 365)
+  gmcpkg repo    -key everyday.key -cert cert.json -root root-1.json -id ns/name -namespaces ns/* -sequence N -out DIR [-withdraw SHA,...] [-trust trust.tar.zst] [-wpkz] [-rotation rotation.json] [-asset-url https://...] [-replace] FILE.mudcpk...
+  gmcpkg certify ... [-days N] [-attestations sole] [-kinds doc,script] [-rights -origins -platforms]
   gmcpkg sign-record tool-release -key K -cert cert.json -id ID -pkg-version V -sequence N -sums SHA256SUMS -out SHA256SUMS.sig.json [-platforms a,b] [-root R]
   gmcpkg verify-record tool-release -root R[,R2] -record SHA256SUMS.sig.json -sums SHA256SUMS -id ID [-revocations FILE|-fetch-revocations] [-min-sequence N] [-min-version V]
   gmcpkg key-check -key K                 (opens a key with GMCPKG_PASSPHRASE and prints its id)
@@ -41,7 +44,8 @@ const usage = `usage:
   gmcpkg cert-check -root R -cert C -key K -id ID [-revocations FILE]
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
-
+` + trustUsage + `
+` + webUsage + `
 Set GMCPKG_PASSPHRASE to encrypt new keys and to open encrypted ones.
 
 ` + managerUsage
@@ -114,6 +118,15 @@ func run(args []string) error {
 	if cmd == "key-check" || cmd == "key-rekey" || cmd == "cert-check" || cmd == "seal" || cmd == "unseal" {
 		return keyAdminCommand(cmd, args[1:])
 	}
+	if cmd == "trust" || cmd == "request" || cmd == "approve" || cmd == "device" || cmd == "login" {
+		return trustCommand(args)
+	}
+	if cmd == "apply" || cmd == "submit" {
+		return webCommand(cmd, args[1:])
+	}
+	if cmd == "root" && len(args) > 1 && (args[1] == "add-holder" || args[1] == "remove-holder") {
+		return holderCommand(args[1], args[2:])
+	}
 	if cmd == "origin" {
 		return originCommand(args[1:])
 	}
@@ -133,12 +146,18 @@ func run(args []string) error {
 		rootPath   = f.String("root", "", "root version file(s), comma separated, oldest first")
 		certPath   = f.String("cert", "", "certificate, or the path: own certificate first, then each one above it, up to the one the root issued (comma separated)")
 		issuerCert = f.String("issuer-cert", "", "certify/revoke: the issuing key is an intermediate; its own certificate path (comma separated, its own first)")
-		role       = f.String("role", "sole-signer", "certify: sole-signer or intermediate")
+		role       = f.String("role", "sole-signer", "certify: the role")
 		subject    = f.String("subject", "", "key file to certify")
 		ns         = f.String("namespaces", "", "comma separated")
-		attest     = f.String("attestations", "sole", "certify: attestations granted, comma separated (must include sole)")
+		attest     = f.String("attestations", "", "certify: attestations granted, comma separated")
+		rights     = f.String("rights", "", "certify: rights granted, comma separated")
+		origins    = f.String("origins", "", "certify: host:port, comma separated")
+		platforms  = f.String("platforms", "", "certify: narrow to these platforms, comma separated")
+		withdraw   = f.String("withdraw", "", "repo: manifest hashes of releases taken back, comma separated")
+		trustFile  = f.String("trust", "", "repo: the trust.tar.zst to publish with it")
+		delegate   = f.Bool("delegate", false, "keygen: a delegate's key, which may be stored without a password")
 		kinds      = f.String("kinds", "", "certify: narrow the certificate to these package kinds, comma separated")
-		days       = f.Int("days", 365, "certify: days the certificate lasts (at most 365)")
+		days       = f.Int("days", 0, "certify: days the certificate lasts (default: the longest, up to 365)")
 		dir        = f.String("dir", ".", "source folder")
 		id         = f.String("id", "", "repository id")
 		seq        = f.Int("sequence", 0, "repository sequence, higher every publish")
@@ -146,9 +165,10 @@ func run(args []string) error {
 		target     = f.String("target", "", "key id to revoke")
 		revURL     = f.String("revocations-url", "", "https address of the revocation list, kept in the root")
 		minCert    = f.Int("min-cert-version", 0, "refuse certificates of root versions before this one")
-		reason     = f.String("reason", "compromised", "rotated, expired, compromised or retired")
+		reason     = f.String("reason", "compromised", "rotated, expired, retired, compromised or distrusted")
 		rotation   = f.String("rotation", "", "rotation record to carry")
 		wpkz       = f.Bool("wpkz", false, "also post tar+zstd renditions")
+		assetURL   = f.String("asset-url", "", "repo: the https address this publish's release assets are uploaded under")
 		replace    = f.Bool("replace", false, "rehearsals only: rewrite a published version with a different manifest")
 		ignore     = f.String("ignore", "", "further patterns that do not ship, comma separated")
 		noIgnore   = f.Bool("no-default-ignore", false, "ship what is left out by default")
@@ -221,10 +241,15 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if pass != "" {
+		switch {
+		case pass != "":
 			err = k.Save(*out, pass)
-		} else if err = k.SaveUnprotected(*out); err == nil {
-			fmt.Fprintln(os.Stderr, "warning: key stored unencrypted (set GMCPKG_PASSPHRASE to encrypt)")
+		case !*delegate:
+			return errors.New("set GMCPKG_PASSPHRASE: only a delegate key (-delegate) may be stored without a password")
+		default:
+			if err = k.SaveUnprotected(*out); err == nil {
+				fmt.Fprintln(os.Stderr, "warning: key stored unencrypted: it signs only what a delegate signs")
+			}
 		}
 		if err != nil {
 			return err
@@ -283,34 +308,77 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if *days < 1 || *days > 365 {
-			return errors.New("-days is from 1 to 365")
+		if !sub.Encrypted && *role != gmcpkg.RoleDelegate {
+			return errors.New("only a delegate key may be stored without a password")
 		}
-		scope := gmcpkg.Scope{Namespaces: list(*ns), Attestations: list(*attest), Kinds: list(*kinds)}
-		var o gmcpkg.Object
+		defaulted := *days == 0
+		if *role == gmcpkg.RoleWeb && *issuerCert != "" {
+			community, _, err := readCerts(*issuerCert)
+			if err != nil {
+				return err
+			}
+			all, err := gmcpkg.WebScope(community)
+			if err != nil {
+				return err
+			}
+			if *ns == "" {
+				*ns = strings.Join(all.Namespaces, ",")
+			}
+			if *rights == "" {
+				*rights = strings.Join(all.Rights, ",")
+			}
+			if *attest == "" {
+				*attest = strings.Join(all.Attestations, ",")
+			}
+		}
+		if defaulted {
+			*days = min(gmcpkg.MaxDays(*role), 365)
+			if *role == gmcpkg.RoleDelegate {
+				*days = gmcpkg.DefaultDelegateDays
+			}
+		}
+		if *days < 1 || *days > gmcpkg.MaxDays(*role) {
+			return fmt.Errorf("-days is from 1 to %d", gmcpkg.MaxDays(*role))
+		}
+		scope := gmcpkg.Scope{Namespaces: list(*ns), Attestations: list(*attest), Kinds: list(*kinds), Rights: list(*rights),
+			Origins: list(*origins), Platforms: list(*platforms)}
+		if scope.Attestations == nil && *role == gmcpkg.RoleSole {
+			scope.Attestations = []string{gmcpkg.AttestSole}
+		}
+		if scope.Rights == nil && *role == gmcpkg.RoleRepository {
+			scope.Rights = []string{gmcpkg.RightSignRepo}
+		}
+		spec := gmcpkg.CertificateSpec{Role: *role, Public: sub.Public, Scope: scope, ValidFrom: now, ValidUntil: now.AddDate(0, 0, *days)}
 		if *issuerCert != "" {
-			// the issuing key is an intermediate: it issues below its own certificate
 			ic, ip, err := readCerts(*issuerCert)
 			if err != nil {
 				return err
 			}
-			o, err = gmcpkg.CertifyUnder(k, append([]gmcpkg.Object{ic}, ip...), *role, sub.Public, scope, now, now.AddDate(0, 0, *days))
-			if err != nil {
-				return err
-			}
+			spec.IssuerPath = append([]gmcpkg.Object{ic}, ip...)
 		} else {
 			r, err := roots()
 			if err != nil {
 				return err
 			}
-			if *role == "intermediate" {
-				o, err = gmcpkg.CertifyIntermediate(k, len(r), sub.Public, scope, now, now.AddDate(0, 0, *days))
-			} else {
-				o, err = gmcpkg.CertifySoleScope(k, len(r), sub.Public, scope, now, now.AddDate(0, 0, *days))
+			spec.RootVersion = len(r)
+			// the longest by default is no longer than the root has left
+			var top struct {
+				Expires time.Time `json:"expires"`
 			}
+			b, err := gmcpkg.Canonical(r[len(r)-1])
 			if err != nil {
 				return err
 			}
+			if err := json.Unmarshal(b, &top); err != nil {
+				return err
+			}
+			if defaulted && spec.ValidUntil.After(top.Expires) {
+				spec.ValidUntil = top.Expires
+			}
+		}
+		o, err := gmcpkg.Certify(k, spec)
+		if err != nil {
+			return err
 		}
 		return writeObject(*out, o)
 	case "revoke":
@@ -484,6 +552,9 @@ func run(args []string) error {
 		}
 		return os.WriteFile(*out, z, 0o644)
 	case "repo":
+		if *revs != "" {
+			return errors.New("repo takes no -revocations: keys are revoked under trust/ (-trust), and -withdraw takes back releases by manifest hash")
+		}
 		k, err := key()
 		if err != nil {
 			return err
@@ -502,12 +573,18 @@ func run(args []string) error {
 				return err
 			}
 		}
-		for _, p := range list(*revs) {
-			r, err := readObject(p)
-			if err != nil {
+		o.Withdrawn = list(*withdraw)
+		if *assetURL != "" {
+			if !strings.HasPrefix(*assetURL, "https://") {
+				return errors.New("-asset-url takes an https address")
+			}
+			o.AssetURL = *assetURL
+			o.Asset = func(file, url string) { fmt.Printf("release asset: %s -> %s\n", filepath.Join(*out, file), url) }
+		}
+		if *trustFile != "" {
+			if o.Trust, err = os.ReadFile(*trustFile); err != nil {
 				return err
 			}
-			o.Revocations = append(o.Revocations, r)
 		}
 		if *rotation != "" {
 			if o.Rotation, err = readObject(*rotation); err != nil {
@@ -542,7 +619,7 @@ func run(args []string) error {
 				}
 				rb = append(rb, b)
 			}
-			if err := c.State.Revocations.AddRevocationFiles(chain, rb); err != nil {
+			if err := c.Revocations().AddRevocationFiles(chain, rb); err != nil {
 				return fmt.Errorf("-revocations: %w", err)
 			}
 		}
@@ -572,16 +649,13 @@ func readCerts(spec string) (cert gmcpkg.Object, parents []gmcpkg.Object, err er
 	if spec == "" {
 		return nil, nil, nil
 	}
-	for i, f := range strings.Split(spec, ",") {
-		o, err := readObject(strings.TrimSpace(f))
+	var all []gmcpkg.Object
+	for _, f := range strings.Split(spec, ",") {
+		p, err := readPath(strings.TrimSpace(f))
 		if err != nil {
 			return nil, nil, err
 		}
-		if i == 0 {
-			cert = o
-		} else {
-			parents = append(parents, o)
-		}
+		all = append(all, p...)
 	}
-	return cert, parents, nil
+	return all[0], all[1:], nil
 }

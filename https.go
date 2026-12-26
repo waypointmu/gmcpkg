@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,6 +23,56 @@ func checkHTTPS(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("not an https address: %s", u.Redacted())
 	}
 	return u, nil
+}
+
+// githubAssetHosts are where github.com sends a release asset download (the "actions" domains of
+// https://api.github.com/meta).
+var githubAssetHosts = []string{"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+
+// redirectHosts are the hosts a fetch of u may end at. What comes back is still checked against its listed hash.
+func redirectHosts(u *url.URL, allow []string) []string {
+	hosts := append([]string{u.Hostname()}, allow...)
+	if strings.EqualFold(u.Host, "github.com") && strings.Contains(u.Path, "/releases/") {
+		hosts = append(hosts, githubAssetHosts...)
+	}
+	return hosts
+}
+
+// archiveAddress checks a release's own address against the repository that lists it (part VI, section 6): its own
+// origin; a GitHub release asset when the repository is on GitHub; or a host the player allowed. Off its own origin
+// the address must also be a public one, and the options that come back say so to the fetch.
+func archiveAddress(files fs.FS, raw string, o HTTPOptions) (HTTPOptions, error) {
+	u, err := checkHTTPS(raw)
+	if err != nil {
+		return o, err
+	}
+	var repo *url.URL
+	if h, ok := files.(*httpRepo); ok {
+		repo = h.base
+	}
+	if repo != nil && strings.EqualFold(u.Host, repo.Host) {
+		return o, nil
+	}
+	onGitHub := repo != nil && (strings.EqualFold(repo.Host, "github.com") || strings.EqualFold(repo.Host, "raw.githubusercontent.com"))
+	release := onGitHub && strings.EqualFold(u.Host, "github.com") && strings.Contains(u.Path, "/releases/download/")
+	if !release && !slices.ContainsFunc(o.AllowHosts, func(h string) bool { return strings.EqualFold(h, u.Hostname()) }) {
+		return o, fmt.Errorf("refused an archive address on another host, %s", u.Hostname())
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	ip, err := netip.ParseAddr(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") ||
+		strings.HasSuffix(host, ".internal") || err == nil && !publicAddr(ip) {
+		return o, fmt.Errorf("refused an archive address on a private host, %s", host)
+	}
+	o.publicOnly = true
+	return o, nil
+}
+
+var sharedSpace = netip.MustParsePrefix("100.64.0.0/10") // carrier NAT (RFC 6598)
+
+func publicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedSpace.Contains(ip)
 }
 
 type httpRepo struct {

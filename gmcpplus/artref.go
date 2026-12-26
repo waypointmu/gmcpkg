@@ -29,7 +29,7 @@ var ErrArtName = errors.New(ArtNameRefused)
 
 var (
 	reAlias     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	rePackID    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
+	rePackID    = regexp.MustCompile(`^(?:dev|mu|srv|c)/[a-z0-9][a-z0-9._-]{0,63}/[a-z0-9][a-z0-9._-]{0,63}$`)
 	reFolder    = regexp.MustCompile(`^[A-Za-z0-9._-]*[A-Za-z0-9_-]$`)
 	reNameText  = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
 	reNameValue = regexp.MustCompile(`^[a-z0-9_.-]+$`)

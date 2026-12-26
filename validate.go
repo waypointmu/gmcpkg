@@ -79,7 +79,7 @@ func (m Manifest) problems() FieldErrors {
 		e.add("format", "unknown manifest format")
 	}
 	if !idRe.MatchString(m.ID) {
-		e.add("id", "bad id %q: <namespace>/<name> in lower case", m.ID)
+		e.add("id", "bad id %q: <kind>/<owner>/<package> in lower case, kind dev, mu, srv, c or cv", m.ID)
 	}
 	if !fullSemverRe.MatchString(m.Version) {
 		e.add("version", "bad version %q", m.Version)

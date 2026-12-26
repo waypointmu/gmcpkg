@@ -21,6 +21,8 @@ type HTTPOptions struct {
 	// AllowHosts are other hosts a redirect (or a game's offer) may lead to. The player
 	// allows them (document 07, section 1).
 	AllowHosts []string
+
+	publicOnly bool // the browser connects; only the address as written is checked
 }
 
 // FetchResponse is the answer to a registered Fetcher's request.
@@ -57,7 +59,7 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	hosts := append([]string{u.Hostname()}, o.AllowHosts...)
+	hosts := redirectHosts(u, o.AllowHosts)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	// a transport failure is a *url.Error, as net/http gives: ErrorCode reads it as unreachable

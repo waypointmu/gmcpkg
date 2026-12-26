@@ -70,11 +70,19 @@ type Change struct {
 	ClientWide    bool `json:"client_wide,omitempty"`
 	CanClientWide bool `json:"can_client_wide,omitempty"`
 
-	Trust     Path   `json:"trust,omitempty"` // why its code may run, or "data only"
-	Signer    string `json:"signer,omitempty"`
-	OldSigner string `json:"old_signer,omitempty"`
-	Publisher string `json:"publisher,omitempty"`
-	License   string `json:"license,omitempty"`
+	Trust Path `json:"trust,omitempty"` // why its code may run, or "data only"
+	// Scan is what to show the player of the scan: ScanPassed, ScanFailed or ScanNone.
+	Scan string `json:"scan,omitempty"`
+	// ScanAnswers: a passing scan answers for this change (Path.Asks), so a host need not ask before installing it.
+	ScanAnswers bool `json:"scan_answers,omitempty"`
+	// Converted is set for a package converted from another client's, which is always asked about.
+	Converted *ConvertedInfo `json:"converted,omitempty"`
+	// InputFlow is what the scans found the package does with what the player types; nil when none says.
+	InputFlow *InputFlow `json:"input_flow,omitempty"`
+	Signer    string     `json:"signer,omitempty"`
+	OldSigner string     `json:"old_signer,omitempty"`
+	Publisher string     `json:"publisher,omitempty"`
+	License   string     `json:"license,omitempty"`
 
 	Autorun    bool   `json:"autorun"`            // starts by itself unless the player says otherwise
 	Language   string `json:"language,omitempty"` // of the code that would run
@@ -124,6 +132,7 @@ var ErrNotApproved = errors.New("the player has not approved this")
 var ErrStale = errors.New("installed packages changed; plan again")
 
 type item struct {
+	fromGame bool // the connected game sent it itself (Arrival.FromGame)
 	*planned
 	change   Change
 	explicit bool
@@ -584,13 +593,14 @@ func (m *Manager) openFile(ctx context.Context, s *session, path string, req Fil
 	it.change.File = path
 	it.local = !strings.Contains(path, "://")
 	id := pkg.Manifest.ID
-	if req.Unverified {
+	if req.Unverified && nameKind(id) != KindConverted {
 		it.Path, it.origin = Developer, "unverified:file"
 		return it, nil
 	}
 	if it.Path, err = s.c.Verify(pkg, nil); err != nil {
 		return nil, err
 	}
+	it.Path = s.c.offerPath(pkg, it.Path)
 	key := "file|" + id + "|" + pkg.Manifest.Version
 	if old, ok := s.c.State.Releases[key]; ok && old != pkg.SHA {
 		return nil, fmt.Errorf("%s %s changed after it was first seen", id, pkg.Manifest.Version)
@@ -602,7 +612,7 @@ func (m *Manager) openFile(ctx context.Context, s *session, path string, req Fil
 		case old == signer:
 			it.Path = FileAuthor
 		case old != "":
-			handed, err := rotated(pkg, s.c.State.Revocations, old, signer, s.c.Now())
+			handed, err := rotated(pkg, s.c.Revocations(), old, signer, s.c.Now())
 			if err != nil {
 				return nil, err
 			}
@@ -619,11 +629,19 @@ func (m *Manager) openFile(ctx context.Context, s *session, path string, req Fil
 }
 
 // signerOf is the author key id of an already verified package, or "".
+// For a delegate it is the key it acts for, proven by that key's signature on the delegation.
 func signerOf(p *Package) string {
-	public, _ := p.Records["author"]["public_key"].(string)
+	rec := p.Records["author"]
+	public, _ := rec["public_key"].(string)
 	_, id, err := ParsePublic(public)
 	if err != nil {
 		return ""
+	}
+	if path := paths(rec); len(path) > 1 && path[0]["role"] == RoleDelegate && path[0]["public_key"] == public {
+		issuer, _ := path[1]["public_key"].(string)
+		if _, as, err := ParsePublic(issuer); err == nil && selfSigned(SigCertificate, path[0], issuer) == nil {
+			return as
+		}
 	}
 	return id
 }
@@ -645,6 +663,9 @@ func (m *Manager) PrepareFolder(ctx context.Context, dir, world string, link boo
 	b, pkg, err := buildFolder(dir)
 	if err != nil {
 		return nil, err
+	}
+	if nameKind(pkg.Manifest.ID) == KindConverted {
+		return nil, fmt.Errorf("%s: a converted package is only installed as its converter signed it", pkg.Manifest.ID)
 	}
 	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: Developer}}, origin: "unverified:folder", explicit: true}
 	it.change.File = dir
@@ -757,7 +778,7 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, rela
 		return nil, errors.New("a game's package is world scope and never an extension")
 	}
 	// a game-bound release (L4) is refused unless it is vouched for the address actually connected to
-	vouch, err := checkGameVouch(pkg, origin, time.Now(), m.cfg.Pins, relayed)
+	vouch, err := checkGameVouch(pkg, origin, time.Now(), m.cfg.Pins, relayed, s.c.Revocations())
 	if err != nil {
 		return nil, err
 	}
@@ -770,9 +791,10 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, rela
 	if err != nil {
 		return nil, err
 	}
+	path = s.c.offerPath(pkg, path)
 	s.c.State.Releases[key] = pkg.SHA
 	m.cache.put(from, o.Manifest, b)
-	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true}
+	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true, fromGame: !relayed}
 	it.change.Vouch = vouch
 	if path == Trusted {
 		it.Path = Game
@@ -877,7 +899,11 @@ func (m *Manager) contained(man Manifest, lang string, trust Path) bool {
 		return false
 	}
 	// A sole-signed release runs unasked only when written for a sandbox (part V, 4A).
-	return trust != Sole || slices.Contains(says, "enforced")
+	switch trust {
+	case Sole, Scanned, Audited:
+		return slices.Contains(says, "enforced")
+	}
+	return true
 }
 
 // wasContained reports whether the installed release ran in a sandbox.
@@ -1020,13 +1046,31 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		}
 		c.FullAccess = !c.Contained
 		// An earlier yes counts only if it was a yes to full access.
-		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin && !m.wasContained(rec)
-		c.NeedsRun = it.Path.RunsCode() && !c.Contained && !approved
+		approved := rec != nil && rec.RunApproved && rec.Signer == c.Signer && rec.Origin == it.origin && (c.Contained || !m.wasContained(rec))
+		// an approval removes only the trust question; what the trust list says can require asking again
+		st := r.c.Standing(it.Package)
+		// a converted package made again is asked about again: what it can do may have changed
+		if (st.Ask || nameKind(man.ID) == KindConverted) && rec != nil && rec.Manifest != it.Package.SHA {
+			approved = false
+		}
+		c.NeedsRun = it.Path.RunsCode() && (!c.Contained || it.Path.Asks(man, arrival(r.c, it, world)) || st.Ask) && !approved
+	}
+	c.Scan = scanWord(r.c, it.Package)
+	c.InputFlow = inputFlow(reviewsOf(r.c, it.Package))
+	if nameKind(man.ID) == KindConverted {
+		c.Converted = convertedInfo(r.c, it.Package)
+	}
+	if c.HasCode {
+		// said also when it is why the code will not run
+		p.Plan.Warnings = append(p.Plan.Warnings, r.c.Standing(it.Package).Warnings...)
 	}
 	n := newcomer{man.ID, it.origin, c.Signer, it.Path, it.Package}
 	if prior := installedSeen(d, world, man.ID); prior != nil && !n.sameAs(d, prior, r.c) {
 		c.Takeover = m.handover(d, prior)
 	}
+	// the host may go ahead without a question: nothing about this release calls for one
+	c.ScanAnswers = it.Path == Scanned && !it.Path.Asks(man, arrival(r.c, it, world)) &&
+		(!c.HasCode || c.Contained) && !r.c.Standing(it.Package).Ask && c.Takeover == nil
 	if world == "" && man.Allows("global") {
 		// An update never switches client-wide use on, or back on, unasked.
 		if rec == nil || rec.ClientWide && c.Takeover == nil {
@@ -1481,7 +1525,7 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 				Permissions: man.Permissions, ClientWide: c.ClientWide || c.CanClientWide && slices.Contains(a.ClientWide, c.ID),
 				Explicit: it.explicit, Default: !p.noActivate, Pinned: p.pin && it.explicit,
 				Autorun:     man.Autorun == nil || *man.Autorun,
-				RunApproved: c.FullAccess && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
+				RunApproved: (c.FullAccess || c.NeedsRun) && (slices.Contains(a.Run, c.ID) || c.CanTrustFile && slices.Contains(a.TrustFile, c.ID)),
 				InstalledAt: now, UpdatedAt: now}
 			rec.Linked, rec.Local, rec.UsesCodeOf = it.linked, it.local, c.UsesCodeOf
 			if old != nil && old.Manifest == rec.Manifest && rec.Entry != nil {
@@ -1638,4 +1682,15 @@ func (p *Pending) Commit(a Approval) ([]Installed, error) {
 		return append(out, theirs...), err
 	}
 	return append(out, theirs...), m.cache.Prune(m.cfg.CacheLimit)
+}
+
+// arrival is what Path.Asks needs to know of how an item came and what was found in it.
+func arrival(c *Client, it *item, world string) Arrival {
+	a := Arrival{World: world, FromGame: it.fromGame}
+	if t := c.trustView(); t != nil {
+		for _, r := range t.Reviews[it.Package.SHA] {
+			a.Found = append(a.Found, r.Permissions...)
+		}
+	}
+	return a
 }

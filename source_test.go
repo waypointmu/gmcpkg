@@ -10,10 +10,10 @@ import (
 
 func TestCheckSourceReportsByField(t *testing.T) {
 	long := strings.Repeat("é", rules.Limits.Title+1)
-	dir := source(t, `{"format":1,"id":"a/b","kind":"world","version":"1.0.0","title":"`+long+`","extra":1,
+	dir := source(t, `{"format":1,"id":"dev/a/b","kind":"world","version":"1.0.0","title":"`+long+`","extra":1,
 		"targets":[{"platform":"mudlet","versions":">=4","sandbox":"maybe","oops":true}],
 		"permissions":[{"name":"notify","reason":""}],
-		"entries":[{"lang":"lua","file":"gone.lua","priority":0,"libraries":[{"id":"a/lib","version":"^1"}]}]}`,
+		"entries":[{"lang":"lua","file":"gone.lua","priority":0,"libraries":[{"id":"dev/a/lib","version":"^1"}]}]}`,
 		map[string]string{"main.lua": "x"})
 	r := must(CheckSource(dir, BuildOptions{}))
 	var fields []string
@@ -29,11 +29,11 @@ func TestCheckSourceReportsByField(t *testing.T) {
 	if _, err := Build(dir, BuildOptions{}); err == nil {
 		t.Fatal("built an invalid source")
 	}
-	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"doc","version":"1.0.0","title":"ok"}`)); len(e) != 0 {
+	if e := CheckManifest([]byte(`{"format":1,"id":"dev/a/b","kind":"doc","version":"1.0.0","title":"ok"}`)); len(e) != 0 {
 		t.Fatal(e)
 	}
 	// The limit is in characters, however many bytes they take.
-	if e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"doc","version":"1.0.0","title":"` + long[:2*rules.Limits.Title] + `"}`)); len(e) != 0 {
+	if e := CheckManifest([]byte(`{"format":1,"id":"dev/a/b","kind":"doc","version":"1.0.0","title":"` + long[:2*rules.Limits.Title] + `"}`)); len(e) != 0 {
 		t.Fatal(e)
 	}
 }
@@ -42,7 +42,7 @@ func TestWhatShips(t *testing.T) {
 	files := map[string]string{"main.lua": "x", "README.md": "r", "tools/build.py": "p", "source/a.ts": "t",
 		"node_modules/x/index.js": "n", "docs/README.md": "kept", "data/table.py": "kept", "secret.key": "k",
 		"notes.txt": "n", ".gmcpkgignore": "# mine\nnotes.txt\n!/README.md\n"}
-	manifest := `{"format":1,"id":"a/b","kind":"world","version":"1.0.0","title":"t",
+	manifest := `{"format":1,"id":"dev/a/b","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"any","versions":"*"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`
 	dir := source(t, manifest, files)
 	paths := func(o BuildOptions) string {
@@ -89,7 +89,7 @@ func TestSpecSourceFixtures(t *testing.T) {
 
 // A Mudlet package file is carried like any other file, under an entry of lang "mpackage".
 func TestCarriedMpackage(t *testing.T) {
-	manifest := `{"format":1,"id":"a/healer","kind":"world","version":"1.2.0","title":"Healer",
+	manifest := `{"format":1,"id":"dev/a/healer","kind":"world","version":"1.2.0","title":"Healer",
 		"targets":[{"platform":"mudlet","versions":">=4.17","sandbox":"none"}],
 		"entries":[{"lang":"mpackage","file":"healer.mpackage","priority":1}]}`
 	big := strings.Repeat("x", rules.Limits.Script+1) // not a script module: no script limit
@@ -115,7 +115,7 @@ func TestCarriedMpackage(t *testing.T) {
 		t.Fatalf("%+v", p.Manifest)
 	}
 	for _, kind := range []string{`"world","scope":"global"`, `"extension","scope":"world"`} {
-		e := CheckManifest([]byte(`{"format":1,"id":"a/b","version":"1.0.0","title":"t","targets":[{"platform":"mudlet","versions":"*"}],"kind":` + kind + `}`))
+		e := CheckManifest([]byte(`{"format":1,"id":"dev/a/b","version":"1.0.0","title":"t","targets":[{"platform":"mudlet","versions":"*"}],"kind":` + kind + `}`))
 		if len(e) == 0 {
 			t.Fatal("accepted", kind)
 		}
@@ -126,7 +126,7 @@ func TestDocumentPacksAndAttributes(t *testing.T) {
 	b := newBench(t)
 	b.cfg.Accepts = []string{"*"}
 	b.reopen()
-	dir := source(t, `{"format":1,"id":"waypointmu/help","kind":"doc","version":"1.0.0","title":"Help",
+	dir := source(t, `{"format":1,"id":"dev/waypointmu/help","kind":"doc","version":"1.0.0","title":"Help",
 		"attributes":{"role":"manual","audience":["player"],"categories":["start"],"icon":"art/i.png","waypointmu-client":{"menu":"Help"}}}`,
 		map[string]string{"art/i.png": "p", "docs/packages.md": "---\ntitle: Packages\ntopics: [package manager, wpk]\nsection: Lua\norder: 70\n---\ntext\n",
 			"docs/other.md": "# Other things\n"})
@@ -146,7 +146,7 @@ func TestDocumentPacksAndAttributes(t *testing.T) {
 	}
 	for field, attrs := range map[string]string{"attributes.icon": `{"icon":"../x"}`, "attributes.audience": `{"audience":["root"]}`, "attributes.documents": `{"documents":[{"id":"nope"}]}`,
 		"attributes": `{"x":"` + strings.Repeat("y", 17000) + `"}`} {
-		e := CheckManifest([]byte(`{"format":1,"id":"a/b","kind":"skin","version":"1.0.0","title":"t","files":[],"attributes":` + attrs + `}`))
+		e := CheckManifest([]byte(`{"format":1,"id":"dev/a/b","kind":"skin","version":"1.0.0","title":"t","files":[],"attributes":` + attrs + `}`))
 		if !slices.ContainsFunc(e, func(f FieldError) bool { return f.Field == field }) {
 			t.Error(field, e)
 		}
@@ -157,18 +157,18 @@ func TestOpenAsProject(t *testing.T) {
 	b := newBench(t)
 	files := map[string]string{"main.lua": "x", "README.md": "shipped on purpose", "src/helper.lua": "y",
 		".gmcpkgignore": "!/README*\n!/src/\n"}
-	orig := b.pack(t, source(t, `{"format":1,"id":"waypointmu/tool","kind":"world","version":"1.0.0","title":"t",
+	orig := b.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/tool","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"qmud","versions":"*"}],"entries":[{"lang":"lua","file":"main.lua","priority":1}]}`, files))
 	dir := filepath.Join(t.TempDir(), "project")
 	b.add("main", b.repo("", 1, nil, false, orig), SourceConfig{})
 	// Not for this platform, so not installable, but it can be opened.
-	if _, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/tool"}); err == nil {
+	if _, err := b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/tool"}); err == nil {
 		t.Fatal("installable")
 	}
 	if all, _, err := b.m.Browse(ctx, Filter{}); err != nil || len(all) != 1 || all[0].Fits {
 		t.Fatal(all, err)
 	}
-	p, err := b.m.OpenProject(ctx, ProjectRequest{Dir: dir, ID: "waypointmu/tool", Source: "main"})
+	p, err := b.m.OpenProject(ctx, ProjectRequest{Dir: dir, ID: "dev/waypointmu/tool", Source: "main"})
 	if err != nil || p.Signature.Status != "valid" || !p.Signature.SoleSigned || p.Manifest != must(Open(orig)).SHA {
 		t.Fatalf("%+v %v", p, err)
 	}

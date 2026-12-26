@@ -11,7 +11,7 @@ import (
 // a library for another platform than the bench's ("mudlet"): a package a different program uses
 func (b *bench) otherPlatform(version string) []byte {
 	b.t.Helper()
-	return b.pack(b.t, source(b.t, `{"format":1,"id":"waypointmu/gui-only","kind":"library","version":"`+version+`","title":"gui",
+	return b.pack(b.t, source(b.t, `{"format":1,"id":"dev/waypointmu/gui-only","kind":"library","version":"`+version+`","title":"gui",
 		"targets":[{"platform":"other-client","versions":">=0.0.0","sandbox":"enforced"}],
 		"provides":[{"id":"guilib","lang":"lua","version":"`+version+`","module":"lib/g.lua"}]}`, map[string]string{"lib/g.lua": "return 1\n"}))
 }
@@ -98,7 +98,7 @@ func TestSharedLayer(t *testing.T) {
 	other := b.cfg
 	other.Dir, other.Platform, other.Version, other.Accepts = t.TempDir(), "other-client", "1.0.0", []string{"library"}
 	om := must(OpenManager(other))
-	if got := must(om.AdoptShared(ctx)); len(got) != 1 || got[0].ID != "waypointmu/gui-only" {
+	if got := must(om.AdoptShared(ctx)); len(got) != 1 || got[0].ID != "dev/waypointmu/gui-only" {
 		t.Fatalf("%+v", got)
 	}
 
@@ -171,7 +171,7 @@ func TestAdoptSharedSkipsWhatItCannotTake(t *testing.T) {
 	for _, r := range got {
 		found[r.ID] = true
 	}
-	if !found[libID] || found["waypointmu/gui-only"] {
+	if !found[libID] || found["dev/waypointmu/gui-only"] {
 		t.Fatalf("%+v", found)
 	}
 }

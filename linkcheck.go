@@ -92,7 +92,7 @@ func wouldLink(id string, s Signing, dependency *Package) LinkReason {
 		return LinkBadSignature
 	}
 	certified := s.Chain.Reserved(id) || s.Chain.Reserved(theirs.id)
-	return samePublisher(mine, theirs, certified, c.State.Revocations, s.Now)
+	return samePublisher(mine, theirs, certified, c.Revocations(), s.Now)
 }
 
 var linkAdvice = map[LinkReason]string{
@@ -121,7 +121,7 @@ func (t *sourceTree) checkLinks(m Manifest, o BuildOptions) error {
 	}
 	artPacks = append(artPacks, slices.Collect(maps.Keys(given))...)
 	for _, n := range m.Requires {
-		if n.ID == "" || n.ID == m.ID || namespaceOf(n.ID) != namespaceOf(m.ID) {
+		if n.ID == "" || n.ID == m.ID || publisherName(n.ID) != publisherName(m.ID) {
 			continue
 		}
 		warn := func(code, format string, a ...any) {

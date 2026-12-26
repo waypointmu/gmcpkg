@@ -576,6 +576,9 @@ func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, parents
 	rec := Object{"record": "author", "scheme": "ed25519", "key_id": signer.ID(), "public_key": signer.Public(),
 		"signed_at": stamp(now), "manifest_sha256": Hash(mb)}
 	if cert != nil {
+		if err := certificateNames(cert, mb); err != nil {
+			return nil, err
+		}
 		rec["path"] = pathOf(cert, parents)
 	}
 	if err := signer.signOne("author", rec); err != nil {
@@ -589,6 +592,25 @@ func sign(mb []byte, payload map[string][]byte, signer Key, cert Object, parents
 		all[name] = r
 	}
 	return writeArchive(mb, payload, all)
+}
+
+// certificateNames refuses to sign a package under a certificate that does not name it: every client would refuse the result.
+// Whether the certificate itself is good is for the verifier.
+func certificateNames(cert Object, manifest []byte) error {
+	var c Certificate
+	if err := decode(cert, &c); err != nil {
+		return err
+	}
+	var m struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return err
+	}
+	if !inScope(c.Scope.Namespaces, m.ID) {
+		return certErr(CertNamespace, "the certificate does not cover %s", m.ID)
+	}
+	return nil
 }
 
 // pathOf is the "path" member of a signed record: the signer's certificate, then those above it.

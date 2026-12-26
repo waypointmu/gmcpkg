@@ -14,7 +14,7 @@ func TestOriginLocalWildcard(t *testing.T) {
 	staff, _ := NewKey()
 	author, _ := NewKey()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"typhon/data","version":"1.0.0","kind":"world","title":"D","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"mu/typhon/data","version":"1.0.0","kind":"world","title":"D","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	signed, err := Pack(dir, author, nil, now)
@@ -26,7 +26,7 @@ func TestOriginLocalWildcard(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := func(o ...string) OriginScope {
-		return OriginScope{Origins: o, Namespaces: []string{"typhon/*"}, Kinds: []string{"world"}}
+		return OriginScope{Origins: o, Namespaces: []string{"mu/typhon/*"}, Kinds: []string{"world"}}
 	}
 	certify := func(loopback bool, o ...string) (Object, error) {
 		return CertifyOriginStaff(origin, root, staff.Public(), scope(o...), loopback, from, now.AddDate(0, 5, 0))
@@ -110,7 +110,6 @@ func TestOriginLocalWildcard(t *testing.T) {
 	// certificates the library would not make, signed by hand, are refused by the host
 	forge := func(until time.Time, o ...string) []byte {
 		sc := scope(o...)
-		sc.Attestations = []string{OriginAttestation}
 		fc, err := object(originStaff{Record: "origin-staff", Format: 1, KeyID: staff.ID(), Public: staff.Public(), Scope: sc,
 			ValidFrom: stamp(from), ValidUntil: stamp(until), Issuer: origin.ID()})
 		if err != nil {

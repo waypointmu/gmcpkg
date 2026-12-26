@@ -37,10 +37,10 @@ func TestDocsIndexKeepsRealPages(t *testing.T) {
 func TestSequencePerRepository(t *testing.T) {
 	s := newSolo(t)
 	key := must(NewKey())
-	ap := must(Pack(app(t, "someone/vitals"), key, nil, t0))
+	ap := must(Pack(app(t, "dev/someone/vitals"), key, nil, t0))
 	publish := func(id string, seq int) fs.FS {
 		dir := t.TempDir()
-		if err := BuildRepo(dir, RepoOptions{ID: id, Name: id, Role: "independent", Namespaces: []string{"someone/*"},
+		if err := BuildRepo(dir, RepoOptions{ID: id, Name: id, Role: "independent", Namespaces: []string{"dev/someone/*"},
 			Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: key}, [][]byte{ap}); err != nil {
 			t.Fatal(err)
 		}
@@ -51,35 +51,35 @@ func TestSequencePerRepository(t *testing.T) {
 		return err
 	}
 	c := s.client(t0.Add(time.Hour))
-	for _, err := range []error{add(c, "someone/a", 50), add(c, "someone/b", 3)} {
+	for _, err := range []error{add(c, "dev/someone/a", 50), add(c, "dev/someone/b", 3)} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	refused(t, add(c, "someone/a", 49), "rollback")
-	refused(t, add(c, "someone/b", 2), "rollback")
+	refused(t, add(c, "dev/someone/a", 49), "rollback")
+	refused(t, add(c, "dev/someone/b", 2), "rollback")
 
 	// State saved when only the key was recorded still holds every repository of that key.
 	old := s.client(t0.Add(time.Hour))
 	old.State.Sequences[key.ID()] = 10
-	refused(t, add(old, "someone/a", 9), "rollback")
-	if err := add(old, "someone/a", 12); err != nil {
+	refused(t, add(old, "dev/someone/a", 9), "rollback")
+	if err := add(old, "dev/someone/a", 12); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, add(old, "someone/a", 11), "rollback")
-	refused(t, add(old, "someone/b", 9), "rollback")
+	refused(t, add(old, "dev/someone/a", 11), "rollback")
+	refused(t, add(old, "dev/someone/b", 9), "rollback")
 }
 
 func TestRepublishKeepsTimesAndReleases(t *testing.T) {
 	s := newSolo(t)
 	dir := t.TempDir()
-	one := s.pack(t, library(t, "waypointmu/cairn-lua", "1.0.0"))
-	two := s.pack(t, library(t, "waypointmu/cairn-lua", "1.1.0"))
-	changed := s.pack(t, source(t, `{"format":1,"id":"waypointmu/cairn-lua","kind":"library","version":"1.0.0","title":"changed",
+	one := s.pack(t, library(t, "dev/waypointmu/cairn-lua", "1.0.0"))
+	two := s.pack(t, library(t, "dev/waypointmu/cairn-lua", "1.1.0"))
+	changed := s.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/cairn-lua","kind":"library","version":"1.0.0","title":"changed",
 		"targets":[{"platform":"mudlet","versions":">=4.17"}],
 		"provides":[{"id":"cairn","lang":"lua","version":"1.0.0","module":"lib/cairn.lua"}]}`,
 		map[string]string{"lib/cairn.lua": "return {}\n"}))
-	o := RepoOptions{ID: "waypointmu/main", Name: "Main", Role: "registry", Namespaces: []string{"waypointmu/*"},
+	o := RepoOptions{ID: "dev/waypointmu/main", Name: "Main", Role: "registry", Namespaces: []string{"dev/waypointmu/*"},
 		Sequence: 1, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: s.everyday, Cert: s.cert, Roots: []Object{s.root}}
 	build := func(at time.Time, archives ...[]byte) error {
 		o.Now = at
@@ -87,7 +87,7 @@ func TestRepublishKeepsTimesAndReleases(t *testing.T) {
 		return BuildRepo(dir, o, archives)
 	}
 	times := func() []string {
-		l := must(published(dir, "waypointmu/cairn-lua"))
+		l := must(published(dir, "dev/waypointmu/cairn-lua"))
 		return []string{l["1.0.0"].Published, l["1.1.0"].Published}
 	}
 	later := t0.Add(48 * time.Hour)

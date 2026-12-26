@@ -13,7 +13,7 @@ import (
 // checkGameVouch is the install-time check of a game's release (L4). A release with no origin record is not game-bound
 // and passes unchanged. A game-bound release must verify at the address the client connected to; anything else
 // refuses it. The returned text is what the player is shown ("" when nothing is vouched).
-func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, relayed bool) (string, error) {
+func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, relayed bool, known Revocations) (string, error) {
 	if relayed {
 		// Through a relay the origin is the game's address as the relay recorded it (the caller passes that), checked
 		// as a string: no DNS. A relay that records no game address gives "" here: a game-bound release is refused, an
@@ -42,7 +42,7 @@ func checkGameVouch(p *Package, origin string, now time.Time, pins OriginPins, r
 	if pins != nil {
 		pinned = pins.Pin(origin)
 	}
-	res, err := VerifyOrigin(p, OriginCheck{Host: host, Port: port, Pinned: pinned, Now: now})
+	res, err := VerifyOrigin(p, OriginCheck{Host: host, Port: port, Pinned: pinned, Known: known, Now: now})
 	if err == ErrNotVouched {
 		return "", nil
 	}
@@ -85,7 +85,16 @@ func (m *Manager) CheckVouch(world, id string, now time.Time, relayed bool) (str
 	if err != nil {
 		return "", err
 	}
-	return checkGameVouch(pkg, origin, now, m.cfg.Pins, relayed)
+	d, err := m.load()
+	if err != nil {
+		return "", err
+	}
+	chain, err := m.chain(d)
+	if err != nil {
+		return "", err
+	}
+	c := &Client{Chain: chain, State: cloneState(d.Client)}
+	return checkGameVouch(pkg, origin, now, m.cfg.Pins, relayed, c.Revocations())
 }
 
 // OriginPins is the client's store of the origin key each game address was first seen with.

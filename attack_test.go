@@ -16,14 +16,15 @@ var nowA = time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 type envA struct {
 	t                *testing.T
 	root, sole, evil Key
-	r1, cert         Object
+	r1, cert, repo   Object
 }
 
 func newA(t *testing.T) *envA {
 	t.Helper()
 	e := &envA{t: t, root: must(NewKey()), sole: must(NewKey()), evil: must(NewKey())}
-	e.r1 = must(NewBootstrapRoot(e.root, []string{"waypointmu/*"}, nowA.AddDate(0, -2, 0), nowA.AddDate(0, 10, 0)))
-	e.cert = must(CertifySole(e.root, 1, e.sole.Public(), []string{"waypointmu/*"}, nowA.AddDate(0, -1, 0), nowA.AddDate(0, 10, 0)))
+	e.r1 = must(NewBootstrapRoot(e.root, []string{"dev/waypointmu/*"}, nowA.AddDate(0, -2, 0), nowA.AddDate(0, 10, 0)))
+	e.cert = must(CertifySole(e.root, 1, e.sole.Public(), []string{"dev/waypointmu/*"}, nowA.AddDate(0, -1, 0), nowA.AddDate(0, 10, 0)))
+	e.repo = must(CertifyRepository(e.root, 1, e.sole.Public(), []string{"dev/waypointmu/*", "dev/extra/*"}, nowA.AddDate(0, -1, 0), nowA.AddDate(0, 10, 0)))
 	return e
 }
 
@@ -101,7 +102,12 @@ func (e *envA) publish(dir, id string, ns []string, k Key, cert Object, seq int,
 	if dir == "" {
 		dir = e.t.TempDir()
 	}
-	if err := BuildRepo(dir, RepoOptions{ID: id, Name: id, Role: "independent", Namespaces: ns, Sequence: seq, Now: nowA,
+	// a repository certified by the root carries the trust list with it
+	var trust []byte
+	if cert != nil && cert["format"] != nil && k.ID() == e.sole.ID() {
+		trust = bundle(e.t, e.root, e.r1, min(seq, 1000), nowA, nil, nil)
+	}
+	if err := BuildRepo(dir, RepoOptions{Trust: trust, ID: id, Name: id, Role: "independent", Namespaces: ns, Sequence: seq, Now: nowA,
 		Expires: nowA.AddDate(0, 1, 0), Signer: k, Cert: cert}, archives); err != nil {
 		e.t.Fatal(err)
 	}
@@ -110,7 +116,7 @@ func (e *envA) publish(dir, id string, ns []string, k Key, cert Object, seq int,
 
 func (e *envA) official(seq int, archives ...[]byte) string {
 	e.t.Helper()
-	return e.publish("", "waypointmu/registry", []string{"waypointmu/*"}, e.sole, e.cert, seq, archives...)
+	return e.publish("", "dev/waypointmu/registry", []string{"dev/waypointmu/*"}, e.sole, e.repo, seq, archives...)
 }
 
 func (e *envA) add(m *Manager, name, loc string, k Key, trust bool) {
@@ -149,7 +155,7 @@ func refusedPlan(t *testing.T, p *Pending, err error) {
 func TestRepositoryWithoutNamespacesIsNotCertified(t *testing.T) {
 	e := newA(t)
 	m := e.mgr()
-	evil := e.publish("", "waypointmu/registry", []string{}, e.evil, Object{"junk": "x"}, 1<<50)
+	evil := e.publish("", "dev/waypointmu/registry", []string{}, e.evil, Object{"junk": "x"}, 1<<50)
 	if info, err := m.AddSource(ctx, SourceConfig{Name: "mirror", Location: evil, Fingerprint: "not-its-key"}); err == nil {
 		t.Fatalf("a junk certificate was accepted: certified=%v", info.Certified)
 	}
@@ -160,9 +166,9 @@ func TestRepositoryWithoutNamespacesIsNotCertified(t *testing.T) {
 
 // forged is a certificate a holder of key signs by hand, past what CertifySole allows.
 func forged(e *envA, key Key, rootVersion int, from, until time.Time) Object {
-	o := must(object(Certificate{Format: 1, KeyID: e.evil.ID(), Public: e.evil.Public(), Role: "sole-signer",
-		Scope:     Scope{Namespaces: []string{"waypointmu/*"}, Attestations: []string{"sole"}},
-		ValidFrom: stamp(from), ValidUntil: stamp(until), Issuer: "root", RootVersion: rootVersion}))
+	o := must(object(Certificate{Format: 2, IssuedAt: stamp(from), RootVersion: rootVersion, KeyID: e.evil.ID(), Public: e.evil.Public(), Role: "sole-signer",
+		Scope:     Scope{Namespaces: []string{"dev/waypointmu/*"}, Attestations: []string{"sole"}},
+		ValidFrom: stamp(from), ValidUntil: stamp(until), Issuer: "root"}))
 	if err := key.signMany("certificate", o); err != nil {
 		e.t.Fatal(err)
 	}
@@ -172,7 +178,7 @@ func forged(e *envA, key Key, rootVersion int, from, until time.Time) Object {
 func TestCertificateLastsAtMostOneYear(t *testing.T) {
 	e := newA(t)
 	long := forged(e, e.root, 1, nowA.AddDate(0, -1, 0), nowA.AddDate(70, 0, 0))
-	p := must(Open(e.signed(spec{id: "waypointmu/evil", ver: "1.0.0"}, e.evil, long)))
+	p := must(Open(e.signed(spec{id: "dev/waypointmu/evil", ver: "1.0.0"}, e.evil, long)))
 	c := NewClient(must(VerifyChain(e.r1)), "waypointmu-engine", "1.0.0")
 	c.Now = func() time.Time { return nowA }
 	if path, err := c.Verify(p, nil); err == nil {
@@ -194,10 +200,10 @@ func TestRevocationNeverWeakens(t *testing.T) {
 func TestNewBuiltInRootOverSavedOnes(t *testing.T) {
 	e := newA(t)
 	m := e.mgr()
-	r2 := must(NextRoot(e.r1, e.root, must(NewKey()), []string{"waypointmu/*"}, nowA, nowA.AddDate(1, 0, 0)))
+	r2 := must(NextRoot(e.r1, e.root, must(NewKey()), []string{"dev/waypointmu/*"}, nowA, nowA.AddDate(1, 0, 0)))
 	m.update(func(d *disk) error { d.Roots = []Object{r2}; return nil })
 	cfg := m.cfg
-	cfg.Roots = []Object{must(NewBootstrapRoot(must(NewKey()), []string{"waypointmu/*"}, nowA, nowA.AddDate(1, 0, 0)))}
+	cfg.Roots = []Object{must(NewBootstrapRoot(must(NewKey()), []string{"dev/waypointmu/*"}, nowA, nowA.AddDate(1, 0, 0)))}
 	if _, err := OpenManager(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -206,13 +212,13 @@ func TestNewBuiltInRootOverSavedOnes(t *testing.T) {
 func TestUnsignedCannotTakeAReservedID(t *testing.T) {
 	e := newA(t)
 	m := e.mgr()
-	e.add(m, "official", e.official(5, e.signed(spec{id: "waypointmu/tool", ver: "1.0.0", sandbox: "enforced"}, e.sole, e.cert)), e.sole, false)
-	commit(t, Approval{})(m.PrepareInstall(ctx, Request{ID: "waypointmu/tool"}))
-	b := e.unsigned(spec{id: "waypointmu/tool", ver: "99.0.0"})
+	e.add(m, "official", e.official(5, e.signed(spec{id: "dev/waypointmu/tool", ver: "1.0.0", sandbox: "enforced"}, e.sole, e.cert)), e.sole, false)
+	commit(t, Approval{})(m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/tool"}))
+	b := e.unsigned(spec{id: "dev/waypointmu/tool", ver: "99.0.0"})
 	p, err := m.PrepareFiles(ctx, FileRequest{Paths: []string{e.file(b)}})
 	refusedPlan(t, p, err)
 	m.TrustGame("evil.example:23", true)
-	p, err = m.PrepareOffers(ctx, "", "evil.example:23", []Offer{{ID: "waypointmu/tool", Version: "99.0.0", Manifest: must(Open(b)).SHA, Data: b}})
+	p, err = m.PrepareOffers(ctx, "", "evil.example:23", []Offer{{ID: "dev/waypointmu/tool", Version: "99.0.0", Manifest: must(Open(b)).SHA, Data: b}})
 	refusedPlan(t, p, err)
 }
 
@@ -221,8 +227,8 @@ func TestPreReleaseHostVersion(t *testing.T) {
 	cfg := e.config()
 	cfg.Version = "0.1.0-beta9"
 	m := must(OpenManager(cfg))
-	e.add(m, "official", e.official(1, e.signed(spec{id: "waypointmu/tool", ver: "1.0.0", sandbox: "enforced"}, e.sole, e.cert)), e.sole, false)
-	commit(t, Approval{})(m.PrepareInstall(ctx, Request{ID: "waypointmu/tool"}))
+	e.add(m, "official", e.official(1, e.signed(spec{id: "dev/waypointmu/tool", ver: "1.0.0", sandbox: "enforced"}, e.sole, e.cert)), e.sole, false)
+	commit(t, Approval{})(m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/tool"}))
 	if a := must(m.Autostart("w")); len(a) != 1 {
 		t.Fatal(a)
 	}

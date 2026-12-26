@@ -50,13 +50,15 @@ func object(v any) (Object, error) {
 	return Parse(b)
 }
 
-// decode fills v from an Object.
+// decode fills v from an Object. Numbers inside any Object that v holds stay exact, so it can still be verified.
 func decode(o Object, v any) error {
 	b, err := json.Marshal(o)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, v)
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return d.Decode(v)
 }
 
 // Canonical is the RFC 8785 form of a value without floating-point numbers (part I, section 6).

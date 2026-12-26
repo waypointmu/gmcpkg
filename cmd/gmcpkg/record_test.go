@@ -17,13 +17,13 @@ func TestToolReleaseRecord(t *testing.T) {
 	p := func(n string) string { return filepath.Join(d, n) }
 	mustRun(t, "keygen", "-out", p("root.key"))
 	mustRun(t, "keygen", "-out", p("release.key"))
-	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "waypointmu/*", "-out", p("root-1.json"))
+	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "dev/waypointmu/*", "-out", p("root-1.json"))
 	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-subject", p("release.key"),
-		"-namespaces", "waypointmu/gmcpkg-tool", "-days", "180", "-out", p("cert.json"))
+		"-namespaces", "dev/waypointmu/gmcpkg-tool", "-rights", "publish,sign-release", "-days", "180", "-out", p("cert.json"))
 	if err := os.WriteFile(p("SHA256SUMS"), []byte("aaaa  gmcpkg-linux-amd64\nbbbb  gmcpkg-darwin-arm64\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	const id = "waypointmu/gmcpkg-tool"
+	const id = "dev/waypointmu/gmcpkg-tool"
 	sign := func(seq string) error {
 		return run([]string{"sign-record", "tool-release", "-key", p("release.key"), "-cert", p("cert.json"), "-root", p("root-1.json"),
 			"-id", id, "-pkg-version", "1.2.0", "-sequence", seq, "-platforms", "linux-amd64,darwin-arm64", "-sums", p("SHA256SUMS"), "-out", p("rec.json")})
@@ -44,7 +44,7 @@ func TestToolReleaseRecord(t *testing.T) {
 	if err := verify("-min-version", "1.3.0"); !errors.As(err, &r) || r.code != "rollback" {
 		t.Fatal("a lower version is a downgrade", err)
 	}
-	if err := run([]string{"verify-record", "tool-release", "-root", p("root-1.json"), "-record", p("rec.json"), "-sums", p("SHA256SUMS"), "-id", "waypointmu/other"}); !errors.As(err, &r) || r.code != "wrong_id" {
+	if err := run([]string{"verify-record", "tool-release", "-root", p("root-1.json"), "-record", p("rec.json"), "-sums", p("SHA256SUMS"), "-id", "dev/waypointmu/other"}); !errors.As(err, &r) || r.code != "wrong_id" {
 		t.Fatal("a record for another id", err)
 	}
 	if err := os.WriteFile(p("SHA256SUMS2"), []byte("changed\n"), 0o644); err != nil {
@@ -54,9 +54,9 @@ func TestToolReleaseRecord(t *testing.T) {
 		t.Fatal("altered sums", err)
 	}
 	// signing outside the certificate's scope, or with a wrong passphrase, is refused before anything is written
-	if err := run([]string{"sign-record", "tool-release", "-key", p("release.key"), "-cert", p("cert.json"), "-root", p("root-1.json"), "-id", "waypointmu/help",
+	if err := run([]string{"sign-record", "tool-release", "-key", p("release.key"), "-cert", p("cert.json"), "-root", p("root-1.json"), "-id", "dev/waypointmu/help",
 		"-pkg-version", "1.0.0", "-sequence", "1", "-sums", p("SHA256SUMS"), "-out", p("x.json")}); err == nil {
-		t.Fatal("the certificate does not cover waypointmu/help")
+		t.Fatal("the certificate does not cover dev/waypointmu/help")
 	}
 	// a revoked key is refused once the root's list says so
 	mustRun(t, "revoke", "-key", p("root.key"), "-target", keyIDOf(t, p("release.key")), "-reason", "compromised", "-out", p("rev1.json"))
@@ -71,8 +71,8 @@ func TestToolReleaseRecord(t *testing.T) {
 		t.Fatal("an older revocation list is a rollback", err)
 	}
 	// a root that names a revocations_url makes an update fail closed when the list is not given
-	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "waypointmu/*", "-revocations-url", "https://example.org/revocations.json", "-out", p("root-u.json"))
-	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-u.json"), "-subject", p("release.key"), "-namespaces", "waypointmu/gmcpkg-tool", "-days", "180", "-out", p("cert-u.json"))
+	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "dev/waypointmu/*", "-revocations-url", "https://example.org/revocations.json", "-out", p("root-u.json"))
+	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-u.json"), "-subject", p("release.key"), "-namespaces", "dev/waypointmu/gmcpkg-tool", "-rights", "sign-release", "-days", "180", "-out", p("cert-u.json"))
 	if err := run([]string{"sign-record", "tool-release", "-key", p("release.key"), "-cert", p("cert-u.json"), "-id", id, "-pkg-version", "1.2.0", "-sequence", "1", "-sums", p("SHA256SUMS"), "-out", p("rec-u.json")}); err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +106,13 @@ func TestKeyAdminCommands(t *testing.T) {
 	t.Setenv("GMCPKG_PASSPHRASE", "old pass")
 	mustRun(t, "keygen", "-out", p("root.key"))
 	mustRun(t, "keygen", "-out", p("sub.key"))
-	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "waypointmu/*", "-out", p("root-1.json"))
-	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-subject", p("sub.key"), "-namespaces", "waypointmu/*", "-days", "30", "-out", p("cert.json"))
-	if err := run([]string{"cert-check", "-root", p("root-1.json"), "-cert", p("cert.json"), "-key", p("sub.key"), "-id", "waypointmu/x"}); err != nil {
+	mustRun(t, "root", "-key", p("root.key"), "-namespaces", "dev/waypointmu/*", "-out", p("root-1.json"))
+	mustRun(t, "certify", "-key", p("root.key"), "-root", p("root-1.json"), "-subject", p("sub.key"), "-namespaces", "dev/waypointmu/*", "-days", "30", "-out", p("cert.json"))
+	if err := run([]string{"cert-check", "-root", p("root-1.json"), "-cert", p("cert.json"), "-key", p("sub.key"), "-id", "dev/waypointmu/x"}); err != nil {
 		t.Fatal(err)
 	}
 	var r *refused
-	if err := run([]string{"cert-check", "-root", p("root-1.json"), "-cert", p("cert.json"), "-key", p("sub.key"), "-id", "other/x"}); !errors.As(err, &r) || r.code != "namespace" {
+	if err := run([]string{"cert-check", "-root", p("root-1.json"), "-cert", p("cert.json"), "-key", p("sub.key"), "-id", "dev/other/x"}); !errors.As(err, &r) || r.code != "namespace" {
 		t.Fatal("wrong namespace", err)
 	}
 	t.Setenv("GMCPKG_NEW_PASSPHRASE", "new pass")
@@ -166,5 +166,22 @@ func TestRekeyPlain(t *testing.T) {
 	t.Setenv("GMCPKG_PASSPHRASE", "")
 	if _, err := gmcpkg.LoadKey(p("plain.key"), ""); err != nil {
 		t.Fatal("an unprotected key opens without a passphrase", err)
+	}
+}
+
+// A repository takes back releases, not keys: a key revocation handed to it is refused, not dropped.
+func TestRepoRefusesKeyRevocations(t *testing.T) {
+	t.Setenv("GMCPKG_PASSPHRASE", "repo passphrase")
+	d := t.TempDir()
+	p := func(n string) string { return filepath.Join(d, n) }
+	mustRun(t, "keygen", "-out", p("key"))
+	for _, bad := range [][]string{{"-revocations", p("revocation.json")}, {"-withdraw", p("revocation.json")}} {
+		args := append([]string{"repo", "-key", p("key"), "-id", "dev/me/main", "-namespaces", "dev/me/*", "-sequence", "1", "-out", p("repo")}, bad...)
+		if err := run(args); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	if _, err := os.Stat(p("repo")); err == nil {
+		t.Fatal("something was written")
 	}
 }

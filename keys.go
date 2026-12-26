@@ -13,17 +13,22 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 // Key is a private signing key.
-type Key struct{ priv ed25519.PrivateKey }
+type Key struct {
+	priv ed25519.PrivateKey
+	// unprotected: read from a file with no password, so it signs only what a delegate signs.
+	unprotected bool
+}
 
 // NewKey makes a random key.
 func NewKey() (Key, error) {
 	_, p, err := ed25519.GenerateKey(rand.Reader)
-	return Key{p}, err
+	return Key{priv: p}, err
 }
 
 // Public is the "ed25519:<base64>" form (document 12, section 1).
@@ -146,7 +151,7 @@ func InspectKeyFile(path string) (KeyFileInfo, error) {
 	if err != nil {
 		return KeyFileInfo{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if len(f.Sealed) == 0 && (len(f.Seed) != ed25519.SeedSize || (Key{ed25519.NewKeyFromSeed(f.Seed)}).Public() != f.Public) {
+	if len(f.Sealed) == 0 && (len(f.Seed) != ed25519.SeedSize || (Key{priv: ed25519.NewKeyFromSeed(f.Seed)}).Public() != f.Public) {
 		return KeyFileInfo{}, fmt.Errorf("%s: key file's public key does not match", path)
 	}
 	return KeyFileInfo{Public: f.Public, ID: id, Encrypted: len(f.Sealed) > 0}, nil
@@ -177,12 +182,18 @@ func LoadKey(path, passphrase string) (Key, error) {
 	if len(seed) != ed25519.SeedSize {
 		return Key{}, errors.New("bad key file")
 	}
-	k := Key{ed25519.NewKeyFromSeed(seed)}
+	k := Key{priv: ed25519.NewKeyFromSeed(seed), unprotected: f.Sealed == nil}
 	if k.Public() != f.Public {
 		return Key{}, errors.New("key file's public key does not match")
 	}
 	return k, nil
 }
+
+// delegateSigns are the records a delegate, or someone asking to be one, signs.
+var delegateSigns = []string{"author", "repo", "tool-release", SigRequest, SigLogin}
+
+// Unprotected reports that the key was read from a file with no password.
+func (k Key) Unprotected() bool { return k.unprotected }
 
 // signingInput is document 12, section 2.
 func signingInput(typ string, o Object) ([]byte, error) {
@@ -200,6 +211,9 @@ func signingInput(typ string, o Object) ([]byte, error) {
 }
 
 func (k Key) signature(typ string, o Object) (string, error) {
+	if k.unprotected && !slices.Contains(delegateSigns, typ) {
+		return "", fmt.Errorf("a key stored without a password is for delegation only and cannot sign a %s", typ)
+	}
 	in, err := signingInput(typ, o)
 	if err != nil {
 		return "", err

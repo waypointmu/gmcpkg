@@ -11,7 +11,7 @@ import (
 )
 
 // ReplacementID is the id the .mudcpk release of a retired package is published under.
-func ReplacementID(name string) string { return "waypointmu/" + name }
+func ReplacementID(name string) string { return "c/waypointmu/" + name }
 
 func retired(r *Installed) bool {
 	return r.Foreign != nil && (r.Foreign.Format == FormatWPK || r.Foreign.Format == FormatGNPK)

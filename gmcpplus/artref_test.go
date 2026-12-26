@@ -56,8 +56,8 @@ func TestCompilePackReferences(t *testing.T) {
 	if err := Decode(b, &again); err != nil || !reflect.DeepEqual(l, &again) {
 		t.Fatalf("%v: %s", err, b)
 	}
-	g, _, err := CompileGMCP([]byte(`<gmcp><art-pack alias="ships" id="example/ship-art"/></gmcp>`))
-	if err != nil || g.ArtPacks["ships"] != "example/ship-art" {
+	g, _, err := CompileGMCP([]byte(`<gmcp><art-pack alias="ships" id="dev/example/ship-art"/></gmcp>`))
+	if err != nil || g.ArtPacks["ships"] != "dev/example/ship-art" {
 		t.Fatal(err, g)
 	}
 }
@@ -125,14 +125,14 @@ func TestHostileValuesAreRefusedNotRepaired(t *testing.T) {
 }
 
 func TestPublisherChecksOfPackArt(t *testing.T) {
-	gmcp := `<gmcp><art-pack alias="ships" id="example/ship-art"/><views><view name="v"><layout>
+	gmcp := `<gmcp><art-pack alias="ships" id="dev/example/ship-art"/><views><view name="v"><layout>
 		<art src="@ships/scout.mudart" fallback="@ships/unknown.mudart"/><hit ref="hull"><on event="click" cmd="look"/></hit>
 		<screen id="s" textport="none"/></layout></view></views></gmcp>`
 	files := func(g, requires string) fstest.MapFS {
 		return fstest.MapFS{"gmcp.xml": {Data: []byte(g)}, "mudpackage.json": {Data: []byte(`{"requires":[` + requires + `]}`)}}
 	}
-	need := `{"id":"example/ship-art","version":"^1.0","optional":true}`
-	pack := Packs{"example/ship-art": fstest.MapFS{"scout.mudart": {Data: []byte(`{"layers":[{"id":"hull"}]}`)}, "unknown.mudart": {Data: []byte(`{}`)}}}
+	need := `{"id":"dev/example/ship-art","version":"^1.0","optional":true}`
+	pack := Packs{"dev/example/ship-art": fstest.MapFS{"scout.mudart": {Data: []byte(`{"layers":[{"id":"hull"}]}`)}, "unknown.mudart": {Data: []byte(`{}`)}}}
 	codes := func(f fstest.MapFS, p Packs) string {
 		t.Helper()
 		r, err := CompileWith(f, p)
@@ -155,7 +155,7 @@ func TestPublisherChecksOfPackArt(t *testing.T) {
 	expect("unknown_ref", codes(files(gmcp, need), pack)) // the fallback has no "hull"
 	expect("art_names_unchecked", codes(files(gmcp, need), nil))
 	expect("art_names_unchecked bad_art_pack", codes(files(gmcp, ""), nil))
-	expect("art_names_unchecked bad_art_pack", codes(files(gmcp, `{"id":"example/ship-art","version":"^1.0"}`), nil))
+	expect("art_names_unchecked bad_art_pack", codes(files(gmcp, `{"id":"dev/example/ship-art","version":"^1.0"}`), nil))
 	expect("missing_art unknown_ref", codes(files(strings.Replace(gmcp, "scout", "gone", 1), need), pack))
 	expect("unknown_art_pack unknown_ref", codes(files(strings.Replace(gmcp, "@ships/scout", "@other/scout", 1), need), pack))
 	expect("bad_art_ref unknown_ref", codes(files(strings.Replace(gmcp, "@ships/scout", "@ships/../scout", 1), need), pack))

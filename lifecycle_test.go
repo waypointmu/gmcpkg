@@ -223,25 +223,25 @@ func TestStalePlansDoNotCommit(t *testing.T) {
 func TestReplacingKeepsDataTheDestinationHas(t *testing.T) {
 	for _, used := range []bool{false, true} {
 		b := newBench(t)
-		b.add("main", b.repo("", 1, nil, false, b.release(pkgSpec{id: "waypointmu/old", version: "1.0.0"})), SourceConfig{})
+		b.add("main", b.repo("", 1, nil, false, b.release(pkgSpec{id: "dev/waypointmu/old", version: "1.0.0"})), SourceConfig{})
 		src := t.TempDir()
 		os.WriteFile(filepath.Join(src, "main.lua"), []byte("x"), 0o600)
 		old := must(b.m.AddHost(HostPackage{Format: FormatWPK, Name: "old", Version: "0.9", Dir: src, Lang: "lua", Entry: "main.lua"}))
 		b.set("w", old.ID, "years")
-		b.install(Request{ID: "waypointmu/old"}, Approval{})
+		b.install(Request{ID: "dev/waypointmu/old"}, Approval{})
 		if used {
-			b.set("w", "waypointmu/old", "new")
+			b.set("w", "dev/waypointmu/old", "new")
 		} else {
-			must(b.m.Storage("w", "waypointmu/old")) // opened once, nothing written
+			must(b.m.Storage("w", "dev/waypointmu/old")) // opened once, nothing written
 		}
-		if err := b.m.Replace(old.ID, "waypointmu/old"); err != nil {
+		if err := b.m.Replace(old.ID, "dev/waypointmu/old"); err != nil {
 			t.Fatal(err)
 		}
 		if !used {
-			want(t, b.get("w", "waypointmu/old"), `"years"`)
+			want(t, b.get("w", "dev/waypointmu/old"), `"years"`)
 			continue
 		}
-		want(t, b.get("w", "waypointmu/old"), `"new"`)
+		want(t, b.get("w", "dev/waypointmu/old"), `"new"`)
 		if kept := must(os.ReadFile(b.m.path("data", "w", idDir(old.ID), "storage.json"))); !strings.Contains(string(kept), "years") {
 			t.Fatal("the old data is gone")
 		}

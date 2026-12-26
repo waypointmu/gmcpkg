@@ -15,7 +15,7 @@ func TestOriginBinding(t *testing.T) {
 	author, _ := NewKey()
 	other, _ := NewKey()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"typhon/data","version":"1.0.0","kind":"world","title":"D","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "mudpackage.json"), []byte(`{"format":1,"id":"mu/typhon/data","version":"1.0.0","kind":"world","title":"D","license":"MIT","targets":[{"platform":"gnext","sandbox":"enforced","versions":">=1.0.0"}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644)
@@ -27,7 +27,7 @@ func TestOriginBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := OriginScope{Origins: []string{"Game.Example.:1701", "game.example:1791", "localhost:24401"}, Namespaces: []string{"typhon/*"}, Kinds: []string{"world"}}
+	scope := OriginScope{Origins: []string{"Game.Example.:1701", "game.example:1791", "localhost:24401"}, Namespaces: []string{"mu/typhon/*"}, Kinds: []string{"world"}}
 	if _, err := CertifyOriginStaff(origin, root, staff.Public(), scope, false, now, now.AddDate(0, 5, 0)); err == nil {
 		t.Fatal("loopback was accepted without asking for it")
 	}
@@ -160,17 +160,19 @@ func TestOriginBinding(t *testing.T) {
 		t.Fatal("a swapped key was accepted:", err)
 	}
 
-	// the challenge
-	nonce := NewOriginNonce()
-	ans, err := AnswerOriginChallenge(origin, nonce, "game.example", 1701, now)
+	// the proof a game's owner puts on the connect screen (trust contract, section 6)
+	nonce := "000102030405060708090a0b0c0d0e0f"
+	line, err := OriginProofLine(origin, nonce, "game.example:1701")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckOriginAnswer(ans, root, nonce, "game.example", 1701, now); err != nil {
+	screen := "Welcome\r\n" + line + "\r\nconnect <name> <password>"
+	if err := CheckOriginProof(screen, origin.Public(), nonce, "game.example:1701"); err != nil {
 		t.Fatal(err)
 	}
-	if CheckOriginAnswer(ans, root, nonce, "game.example", 1791, now) == nil || CheckOriginAnswer(ans, root, NewOriginNonce(), "game.example", 1701, now) == nil ||
-		CheckOriginAnswer(ans, root, nonce, "game.example", 1701, now.Add(time.Hour)) == nil {
-		t.Error("a replayed or stale answer was accepted")
+	if CheckOriginProof(screen, origin.Public(), nonce, "game.example:1791") == nil ||
+		CheckOriginProof(screen, origin.Public(), "ff"+nonce[2:], "game.example:1701") == nil ||
+		CheckOriginProof(screen, next.Public(), nonce, "game.example:1701") == nil {
+		t.Error("a proof for another address, nonce or key was accepted")
 	}
 }

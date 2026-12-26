@@ -45,7 +45,7 @@ func originCommand(args []string) error {
 		pin      = f.String("pin", "", "the pinned origin key id")
 		revs     = f.String("revocations", "", "origin revocation files")
 		target   = f.String("target", "", "key id to revoke")
-		reason   = f.String("reason", "compromised", "rotated, expired, compromised or retired")
+		reason   = f.String("reason", "compromised", "rotated, expired, retired, compromised or distrusted")
 	)
 	if err := f.Parse(args[1:]); err != nil {
 		return err

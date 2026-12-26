@@ -6,7 +6,7 @@ import (
 )
 
 func TestCompiledArtLeavesItsSourceBehind(t *testing.T) {
-	dir := source(t, `{"format":1,"id":"waypointmu/art","kind":"skin","version":"1.0.0","title":"Art"}`,
+	dir := source(t, `{"format":1,"id":"dev/waypointmu/art","kind":"skin","version":"1.0.0","title":"Art"}`,
 		map[string]string{"art/bridge.svg": "<svg/>", "art/bridge.mudart": "{}", "art/logo.svg": "<svg/>"})
 	got := must(walkSource(dir, BuildOptions{}))
 	if _, ok := got.payload["art/bridge.svg"]; ok {

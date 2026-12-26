@@ -69,6 +69,11 @@ Such a method does nothing. It returns a **plan**:
 3. If the player agrees, the host calls `API.Approve(id, gmcpkg.Approval{...})` and gets a token.
 4. The window (or host) calls `apply` with `{"plan": id, "approval": token}`.
 
+A change may also say: `scan` (`Scanned`, `Scan failed`, `Not scanned`), `scan_answers` (the scan removes the question
+for this one), `converted` (where a `cv/` package came from, what was found and what could not be converted; show all
+of it and say nobody vouches for it) and `input_flow` (`used_for`, `leaves_by`, `certainty`; never word `unknown` as
+staying local).
+
 A token works for that plan only, once. A plan lasts 15 minutes. A failed `apply` uses both up: plan again.
 
 `Approval`: `run` (ids whose code may run with full access), `grant` (id to permission names), `trust_file` (ids whose
@@ -239,7 +244,7 @@ These are not methods, because a script must not supply them:
    `state.json`.
 2. `Config`: `Platform` `waypointmu-engine`, `Languages` including `lua`, `js`, `tf` as the client runs them,
    `Permissions` as in parity.md, and `Layers: {"mudlet": "<version>"}` if packages that target Mudlet are to fit. Add
-   the source that publishes the `waypointmu/*` releases (and its root in `Roots`).
+   the source that publishes the `c/waypointmu/*` releases (and its root in `Roots`).
 3. `Manager.Migrate` with every world's name (first with `DryRun`). The earlier files are only read, and no `.wpk` or
    `.gnpk` archive is opened: what is carried over is the folders already unpacked, with settings, activations, grants,
    pins, previous versions and per-world data. Running it again adds only what is new, and never brings back what the

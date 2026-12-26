@@ -72,9 +72,10 @@ func (b *bench) repo(dir string, seq int, revs []Object, wpkz bool, archives ...
 	if dir == "" {
 		dir = b.t.TempDir()
 	}
-	err := BuildRepo(dir, RepoOptions{ID: "waypointmu/main", Name: "Main", Role: "registry", Namespaces: []string{"waypointmu/*"},
-		Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: b.everyday, Cert: b.cert, Roots: []Object{b.root},
-		Revocations: revs, TarZstd: wpkz}, archives)
+	trust := bundle(b.t, b.rootKey, b.root, seq, t0, revs, nil)
+	err := BuildRepo(dir, RepoOptions{ID: "dev/waypointmu/main", Name: "Main", Role: "registry", Namespaces: []string{"dev/waypointmu/*"},
+		Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: b.everyday, Cert: b.repoCert, Roots: []Object{b.root},
+		Trust: trust, TarZstd: wpkz}, archives)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func (b *bench) ids() string {
 	return strings.Join(out, " ")
 }
 
-const libID, appID = "waypointmu/cairn-lua", "waypointmu/vitals"
+const libID, appID = "dev/waypointmu/cairn-lua", "dev/waypointmu/vitals"
 
 func (b *bench) release(spec pkgSpec) []byte {
 	b.t.Helper()
@@ -182,12 +183,12 @@ func TestInstallLoadAndRemove(t *testing.T) {
 
 func TestDependencySharedByTwo(t *testing.T) {
 	b, dir, l1, a1 := standard(t)
-	other := b.release(pkgSpec{id: "waypointmu/other", version: "1.0.0", needs: "^1.0"})
+	other := b.release(pkgSpec{id: "dev/waypointmu/other", version: "1.0.0", needs: "^1.0"})
 	b.repo(dir, 2, nil, false, l1, a1, other)
 	b.install(Request{ID: appID}, Approval{})
-	b.install(Request{ID: "waypointmu/other"}, Approval{})
+	b.install(Request{ID: "dev/waypointmu/other"}, Approval{})
 	must(b.m.Uninstall("", appID, RemoveOptions{}))
-	if b.ids() != libID+"@1.0.0 waypointmu/other@1.0.0" {
+	if b.ids() != libID+"@1.0.0 dev/waypointmu/other@1.0.0" {
 		t.Fatal(b.ids())
 	}
 }
@@ -242,18 +243,18 @@ func TestPinConflictAndFailureChangeNothing(t *testing.T) {
 	b, dir, l1, a1 := standard(t)
 	b.install(Request{ID: appID, Pin: true}, Approval{})
 	l2 := b.release(pkgSpec{version: "2.0.0"})
-	other := b.release(pkgSpec{id: "waypointmu/other", version: "1.0.0", needs: "^2.0"})
-	clash := b.release(pkgSpec{id: "waypointmu/clash", version: "1.0.0", extra: `,"conflicts":["` + appID + `"]`})
+	other := b.release(pkgSpec{id: "dev/waypointmu/other", version: "1.0.0", needs: "^2.0"})
+	clash := b.release(pkgSpec{id: "dev/waypointmu/clash", version: "1.0.0", extra: `,"conflicts":["` + appID + `"]`})
 	b.repo(dir, 2, nil, false, l1, a1, l2, other, clash, b.release(pkgSpec{id: appID, version: "1.1.0", needs: "^1.0"}))
 	_, err := b.m.PrepareUpdate(ctx, "", appID)
 	refused(t, err, "pinned")
 	// A new line goes beside the one the pinned package uses.
-	if c := must(b.m.PrepareInstall(ctx, Request{ID: "waypointmu/other"})).Plan.Changes[0]; c.ID != libID || !c.Alongside {
+	if c := must(b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/other"})).Plan.Changes[0]; c.ID != libID || !c.Alongside {
 		t.Fatalf("%+v", c)
 	}
-	_, err = b.m.PrepareInstall(ctx, Request{ID: "waypointmu/clash"})
+	_, err = b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/clash"})
 	refused(t, err, "conflicts")
-	_, err = b.m.PrepareInstall(ctx, Request{ID: "waypointmu/none"})
+	_, err = b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/none"})
 	refused(t, err, "missing")
 	if b.ids() != libID+"@1.0.0 "+appID+"@1.0.0" {
 		t.Fatal(b.ids())
@@ -275,10 +276,10 @@ func TestApprovalAndPermissions(t *testing.T) {
 	perms := `,"permissions":[{"name":"net:*.example.org","reason":"News"},{"name":"notify","reason":"Alerts"},
 		{"name":"mudlet/speech","reason":"Talk"},{"name":"qmud/other","reason":"Elsewhere"}]`
 	a := b.release(pkgSpec{id: appID, version: "1.0.0", extra: perms})
-	bad := b.release(pkgSpec{id: "waypointmu/bad", version: "1.0.0", extra: `,"permissions":[{"name":"mudlet/nothing","reason":"x"}]`})
+	bad := b.release(pkgSpec{id: "dev/waypointmu/bad", version: "1.0.0", extra: `,"permissions":[{"name":"mudlet/nothing","reason":"x"}]`})
 	b.add("main", b.repo("", 1, nil, false, a, bad), SourceConfig{})
 
-	_, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/bad"})
+	_, err := b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/bad"})
 	refused(t, err, "does not define")
 	p := must(b.m.PrepareInstall(ctx, Request{ID: appID}))
 	c := p.Plan.Changes[0]
@@ -331,6 +332,19 @@ func TestStateSurvivesAndRevocationStopsCode(t *testing.T) {
 	refused(t, err, "damaged")
 }
 
+// A key that was only retired stops nothing that is installed.
+func TestRetiredKeyLeavesInstalledCodeRunning(t *testing.T) {
+	b, dir, l1, a1 := standard(t)
+	b.install(Request{ID: appID}, Approval{})
+	rev := must(Revoke(b.rootKey, b.everyday.ID(), "retired", t0, true))
+	b.repo(dir, 6, []Object{rev}, false, l1, a1)
+	search(t, b)
+	b.reopen()
+	if l := must(b.m.Load("", appID)); !l.RunsCode {
+		t.Fatalf("installed code stopped by a retired key: %s", l.Why)
+	}
+}
+
 func search(t *testing.T, b *bench) {
 	t.Helper()
 	if _, _, err := b.m.Search(ctx, ""); err != nil {
@@ -358,8 +372,8 @@ func TestSelfHostedTrustCanBeWithdrawn(t *testing.T) {
 	b := newBench(t)
 	other := must(NewKey())
 	dir := t.TempDir()
-	ap := must(Pack(pkgSpec{id: "someone/vitals", version: "1.0.0"}.app(t), other, nil, t0))
-	err := BuildRepo(dir, RepoOptions{ID: "someone/repo", Name: "S", Role: "independent", Namespaces: []string{"someone/*"},
+	ap := must(Pack(pkgSpec{id: "dev/someone/vitals", version: "1.0.0"}.app(t), other, nil, t0))
+	err := BuildRepo(dir, RepoOptions{ID: "dev/someone/repo", Name: "S", Role: "independent", Namespaces: []string{"dev/someone/*"},
 		Sequence: 1, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: other}, [][]byte{ap})
 	if err != nil {
 		t.Fatal(err)
@@ -370,13 +384,13 @@ func TestSelfHostedTrustCanBeWithdrawn(t *testing.T) {
 		t.Fatalf("%+v", info)
 	}
 	b.add("s", dir, SourceConfig{Fingerprint: other.ID(), TrustCode: true})
-	b.install(Request{ID: "someone/vitals"}, Approval{})
-	if !must(b.m.Load("", "someone/vitals")).RunsCode {
+	b.install(Request{ID: "dev/someone/vitals"}, Approval{})
+	if !must(b.m.Load("", "dev/someone/vitals")).RunsCode {
 		t.Fatal("trusted source")
 	}
 	no := false
 	b.m.SetSource("s", SourceChange{TrustCode: &no})
-	if must(b.m.Load("", "someone/vitals")).RunsCode {
+	if must(b.m.Load("", "dev/someone/vitals")).RunsCode {
 		t.Fatal("trust was withdrawn")
 	}
 }
@@ -451,14 +465,14 @@ func TestGameOffers(t *testing.T) {
 	offer := func(world, from string, o Offer) (*Pending, error) {
 		return b.m.PrepareOffers(ctx, world, from, []Offer{o})
 	}
-	v1 := build("game/hud", "1.0.0", author, nil)
+	v1 := build("mu/game/hud", "1.0.0", author, nil)
 
 	p := must(offer("mud", origin, v1))
 	if c := p.Plan.Changes[0]; c.Trust != DataOnly || c.CanTrustGame != origin || c.World != "mud" {
 		t.Fatalf("%+v", c)
 	}
 	must(p.Commit(Approval{}))
-	if must(b.m.Load("mud", "game/hud")).RunsCode {
+	if must(b.m.Load("mud", "mu/game/hud")).RunsCode {
 		t.Fatal("an untrusted game ran code")
 	}
 	b.m.TrustGame(origin, true)
@@ -471,7 +485,7 @@ func TestGameOffers(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	must(p.Commit(Approval{}))
-	l := must(b.m.Load("mud", "game/hud"))
+	l := must(b.m.Load("mud", "mu/game/hud"))
 	if !l.RunsCode || !l.FromGame {
 		t.Fatal("trusted game", l.Why)
 	}
@@ -488,34 +502,34 @@ func TestGameOffers(t *testing.T) {
 	if !strings.Contains(reason(bad), "not the offered release") {
 		t.Fatal("wrong hash")
 	}
-	if !strings.Contains(reason(build("waypointmu/hud", "1.0.0", author, nil)), "reserved") {
+	if !strings.Contains(reason(build("dev/waypointmu/hud", "1.0.0", author, nil)), "reserved") {
 		t.Fatal("reserved namespace")
 	}
-	if !strings.Contains(reason(Offer{ID: "game/x", Version: "1.0.0", Manifest: strings.Repeat("1", 64), URL: "https://elsewhere.example.com/x.mudcpk"}), "own host") {
+	if !strings.Contains(reason(Offer{ID: "mu/game/x", Version: "1.0.0", Manifest: strings.Repeat("1", 64), URL: "https://elsewhere.example.com/x.mudcpk"}), "own host") {
 		t.Fatal("another host")
 	}
-	if !strings.Contains(reason(Offer{ID: "game/x", Version: "1.0.0", Manifest: strings.Repeat("1", 64), URL: "http://game.example.org/x.mudcpk"}), "https") {
+	if !strings.Contains(reason(Offer{ID: "mu/game/x", Version: "1.0.0", Manifest: strings.Repeat("1", 64), URL: "http://game.example.org/x.mudcpk"}), "https") {
 		t.Fatal("plain http")
 	}
 
 	// A new key asks again, unless the old key handed over.
-	_, err := offer("mud", origin, build("game/hud", "1.1.0", next, nil))
+	_, err := offer("mud", origin, build("mu/game/hud", "1.1.0", next, nil))
 	var changed *KeyChangedError
 	if !errors.As(err, &changed) || changed.Old != author.ID() || changed.New != next.ID() {
 		t.Fatal("changed key accepted:", err)
 	}
 	forged := must(Rotate(author, next.Public(), t0))
 	forged["new_public_key"] = must(NewKey()).Public()
-	if p := must(offer("mud", origin, build("game/hud", "1.2.0", next, map[string]Object{"rotation": forged}))); p.Plan.Changes[0].Action != ActionRefused {
+	if p := must(offer("mud", origin, build("mu/game/hud", "1.2.0", next, map[string]Object{"rotation": forged}))); p.Plan.Changes[0].Action != ActionRefused {
 		t.Fatal("a tampered rotation record was accepted")
 	}
 	rot := map[string]Object{"rotation": must(Rotate(author, next.Public(), t0))}
-	p = must(offer("mud", origin, build("game/hud", "1.3.0", next, rot)))
+	p = must(offer("mud", origin, build("mu/game/hud", "1.3.0", next, rot)))
 	if c := p.Plan.Changes[0]; c.Trust != Game || c.Action != ActionUpdate {
 		t.Fatalf("rotation: %+v", c)
 	}
 	must(p.Commit(Approval{}))
-	_, err = offer("mud", origin, build("game/hud", "1.4.0", author, nil))
+	_, err = offer("mud", origin, build("mu/game/hud", "1.4.0", author, nil))
 	if !errors.As(err, &changed) {
 		t.Fatal("the old key still counts")
 	}
@@ -524,7 +538,7 @@ func TestGameOffers(t *testing.T) {
 func TestRotationByARevokedKeyDoesNotCount(t *testing.T) {
 	s := newSolo(t)
 	old, next := must(NewKey()), must(NewKey())
-	p := must(Open(must(PackWith(pkgSpec{id: "someone/x", version: "1.0.0"}.app(t), next, nil, t0,
+	p := must(Open(must(PackWith(pkgSpec{id: "dev/someone/x", version: "1.0.0"}.app(t), next, nil, t0,
 		map[string]Object{"rotation": must(Rotate(old, next.Public(), t0))}))))
 	revs := Revocations{}
 	if err := revs.Add(s.chain, must(Revoke(s.rootKey, old.ID(), "compromised", t0, false))); err != nil {
@@ -550,7 +564,7 @@ func TestOpenedFiles(t *testing.T) {
 	}
 	open := func(paths ...string) *Pending { return must(b.m.PrepareFiles(ctx, FileRequest{Paths: paths})) }
 
-	p := open(build("friend/tool", "1.0.0", author), write("junk.mudcpk", []byte("junk")), build("waypointmu/tool", "1.0.0", author))
+	p := open(build("dev/friend/tool", "1.0.0", author), write("junk.mudcpk", []byte("junk")), build("dev/waypointmu/tool", "1.0.0", author))
 	if n := len(p.Plan.Changes); n != 3 || p.Plan.Changes[1].Action != ActionRefused || p.Plan.Changes[2].Action != ActionRefused {
 		t.Fatalf("%+v", p.Plan.Changes)
 	}
@@ -558,19 +572,19 @@ func TestOpenedFiles(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	must(p.Commit(Approval{})) // the default is not to run it
-	if must(b.m.Load("", "friend/tool")).RunsCode {
+	if must(b.m.Load("", "dev/friend/tool")).RunsCode {
 		t.Fatal("ran without the choice")
 	}
-	p = open(build("friend/tool", "1.1.0", author))
-	must(p.Commit(Approval{TrustFile: []string{"friend/tool"}}))
-	if l := must(b.m.Load("", "friend/tool")); !l.RunsCode || l.Record.Path != FileAuthor {
+	p = open(build("dev/friend/tool", "1.1.0", author))
+	must(p.Commit(Approval{TrustFile: []string{"dev/friend/tool"}}))
+	if l := must(b.m.Load("", "dev/friend/tool")); !l.RunsCode || l.Record.Path != FileAuthor {
 		t.Fatal("trusted file", l.Why)
 	}
-	c := open(build("friend/tool", "1.2.0", thief)).Plan.Changes[0]
+	c := open(build("dev/friend/tool", "1.2.0", thief)).Plan.Changes[0]
 	if c.OldSigner != author.ID() || !c.CanTrustFile || c.Trust != DataOnly {
 		t.Fatalf("another key: %+v", c)
 	}
-	if c := open(build("friend/tool", "1.0.0", author)).Plan.Changes[0]; c.Action != ActionOlder {
+	if c := open(build("dev/friend/tool", "1.0.0", author)).Plan.Changes[0]; c.Action != ActionOlder {
 		t.Fatalf("%+v", c)
 	}
 	_, err := b.m.PrepareFiles(ctx, FileRequest{Unverified: true})
@@ -579,26 +593,26 @@ func TestOpenedFiles(t *testing.T) {
 
 func TestLinkedFolderNeedsDeveloperMode(t *testing.T) {
 	b := newBench(t)
-	dir := pkgSpec{id: "waypointmu/wip", version: "0.1.0"}.app(t)
+	dir := pkgSpec{id: "dev/waypointmu/wip", version: "0.1.0"}.app(t)
 	_, err := b.m.PrepareFolder(ctx, dir, "", true)
 	refused(t, err, "developer mode")
 	b.m.SetDeveloper(true)
 	p := must(b.m.PrepareFolder(ctx, dir, "", true))
 	must(p.Commit(Approval{}))
 	os.WriteFile(filepath.Join(dir, "main.lua"), []byte("-- edited\n"), 0o600)
-	l := must(b.m.Load("", "waypointmu/wip"))
+	l := must(b.m.Load("", "dev/waypointmu/wip"))
 	if !l.RunsCode || l.Dir != dir {
 		t.Fatalf("%+v", l)
 	}
 	b.m.SetDeveloper(false)
-	if must(b.m.Load("", "waypointmu/wip")).RunsCode {
+	if must(b.m.Load("", "dev/waypointmu/wip")).RunsCode {
 		t.Fatal("developer mode off must stop it")
 	}
 }
 
 func TestKindRules(t *testing.T) {
 	s := newSolo(t)
-	tf := `{"format":1,"id":"waypointmu/t","kind":"world","version":"1.0.0","title":"t",
+	tf := `{"format":1,"id":"dev/waypointmu/t","kind":"world","version":"1.0.0","title":"t",
 		"targets":[{"platform":"any","versions":"*"}],"entries":[{"lang":"tf","file":"a.tf","priority":1}]}`
 	_, err := Pack(source(t, tf, map[string]string{"a.tf": "/echo\n"}), s.everyday, s.cert, t0)
 	refused(t, err, "client extension")
@@ -664,7 +678,7 @@ func TestManagementAPI(t *testing.T) {
 		_ = json.Unmarshal(res.Result, &out)
 		return out, ""
 	}
-	dir := b.repo("", 1, nil, false, b.release(pkgSpec{id: appID, version: "1.0.0"}), b.release(pkgSpec{id: "waypointmu/two", version: "1.0.0"}))
+	dir := b.repo("", 1, nil, false, b.release(pkgSpec{id: appID, version: "1.0.0"}), b.release(pkgSpec{id: "dev/waypointmu/two", version: "1.0.0"}))
 	add, code := call("sources.add", map[string]any{"config": map[string]any{"name": "main", "location": dir}})
 	if code != "" || len(must(b.m.Sources())) != 0 {
 		t.Fatal("added without approval", code)
@@ -677,7 +691,7 @@ func TestManagementAPI(t *testing.T) {
 		t.Fatal(code)
 	}
 	one, _ := call("plan.install", map[string]any{"id": appID})
-	two, _ := call("plan.install", map[string]any{"id": "waypointmu/two"})
+	two, _ := call("plan.install", map[string]any{"id": "dev/waypointmu/two"})
 	tokenOne := must(api.Approve(one["plan"].(string), Approval{}))
 	if _, code := call("apply", map[string]any{"plan": two["plan"], "approval": tokenOne}); code != "not_approved" || b.ids() != "" {
 		t.Fatal("a token for one plan applied another:", code)
@@ -722,10 +736,10 @@ func TestReferencePacksSideBySide(t *testing.T) {
 	b.cfg.Platform, b.cfg.Languages = "studio", nil
 	b.reopen()
 	pack := func(version string) []byte {
-		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/mudlet-api","kind":"doc","version":"`+version+`","title":"API","attributes":{"role":"api-reference"}}`,
+		return b.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/mudlet-api","kind":"doc","version":"`+version+`","title":"API","attributes":{"role":"api-reference"}}`,
 			map[string]string{"reference.json": `{"format":1,"v":"` + version + `"}`}))
 	}
-	const id = "waypointmu/mudlet-api"
+	const id = "dev/waypointmu/mudlet-api"
 	b.add("main", b.repo("", 1, nil, false, pack("1.0.0"), pack("2.0.0")), SourceConfig{})
 	versions := func() string {
 		var out []string
@@ -791,7 +805,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 		if kind != "world" {
 			entries = ""
 		}
-		return b.pack(t, source(t, `{"format":1,"id":"waypointmu/`+id+`","kind":"`+kind+`","version":"1.0.0","title":"`+id+`"`+targets+entries+extra+`}`,
+		return b.pack(t, source(t, `{"format":1,"id":"dev/waypointmu/`+id+`","kind":"`+kind+`","version":"1.0.0","title":"`+id+`"`+targets+entries+extra+`}`,
 			map[string]string{"main.lua": "x"}))
 	}
 	here := `,"targets":[{"platform":"mudlet","versions":">=4.17"}]`
@@ -811,7 +825,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 		}
 		var out []string
 		for _, i := range items {
-			_, name, _ := strings.Cut(i.ID, "/")
+			name := i.ID[strings.LastIndex(i.ID, "/")+1:]
 			if !i.Fits {
 				name += "!"
 			}
@@ -826,7 +840,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 		t.Fatal(got)
 	}
 	for id, about := range map[string]string{"skin": "not_for_this_client", "elsewhere": "missing", "gmcp": "missing"} {
-		_, err := b.m.PrepareInstall(ctx, Request{ID: "waypointmu/" + id})
+		_, err := b.m.PrepareInstall(ctx, Request{ID: "dev/waypointmu/" + id})
 		refused(t, err, about)
 	}
 	path := filepath.Join(t.TempDir(), "s.mudcpk")
@@ -843,7 +857,7 @@ func TestOnlyWhatFitsThisClient(t *testing.T) {
 	// A host that speaks GMCP+ takes its packages.
 	b.cfg.Capabilities = map[string]string{GMCPPlusCapability: "1"}
 	b.reopen()
-	b.install(Request{ID: "waypointmu/gmcp"}, Approval{Run: []string{"waypointmu/gmcp"}})
+	b.install(Request{ID: "dev/waypointmu/gmcp"}, Approval{Run: []string{"dev/waypointmu/gmcp"}})
 	// Another program sharing the folder that does not speak it has no use for the record.
 	b.cfg.Capabilities = nil
 	b.reopen()

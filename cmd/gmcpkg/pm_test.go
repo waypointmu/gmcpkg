@@ -11,7 +11,7 @@ import (
 
 // One developer publishes and installs with the commands alone, with throwaway keys.
 func TestCommandLine(t *testing.T) {
-	t.Setenv("GMCPKG_PASSPHRASE", "")
+	t.Setenv("GMCPKG_PASSPHRASE", "throwaway passphrase")
 	t.Setenv("GMCPKG_DATA", "")
 	t.Setenv("GMCPKG_ROOT", "")
 	dir := t.TempDir()
@@ -24,17 +24,19 @@ func TestCommandLine(t *testing.T) {
 	}
 	os.MkdirAll(at("src"), 0o755)
 	os.WriteFile(at("src/main.lua"), []byte("return {}\n"), 0o644)
-	os.WriteFile(at("src/mudpackage.json"), []byte(`{"format":1,"id":"me/hud","kind":"world","version":"1.0.0","title":"HUD",
+	os.WriteFile(at("src/mudpackage.json"), []byte(`{"format":1,"id":"dev/me/hud","kind":"world","version":"1.0.0","title":"HUD",
 		"targets":[{"platform":"waypointmu-engine","versions":"*"}],"permissions":[{"name":"notify","reason":"Alerts"}],
 		"entries":[{"lang":"lua","file":"main.lua","priority":1}],"settings":[{"key":"size","type":"int","max":9}]}`), 0o644)
 	ok("keygen", "-out", at("root.key"))
 	ok("keygen", "-out", at("day.key"))
-	ok("root", "-key", at("root.key"), "-namespaces", "me/*", "-out", at("root.json"))
-	ok("certify", "-key", at("root.key"), "-root", at("root.json"), "-subject", at("day.key"), "-namespaces", "me/*", "-out", at("cert.json"))
+	ok("root", "-key", at("root.key"), "-namespaces", "dev/me/*", "-out", at("root.json"))
+	ok("certify", "-key", at("root.key"), "-root", at("root.json"), "-subject", at("day.key"), "-namespaces", "dev/me/*", "-out", at("cert.json"))
+	ok("certify", "-key", at("root.key"), "-root", at("root.json"), "-role", "repository", "-subject", at("day.key"), "-namespaces", "dev/me/*", "-out", at("repocert.json"))
 	ok("check", at("src"))
 	ok("pack", "-key", at("day.key"), "-cert", at("cert.json"), "-dir", at("src"), "-out", at("hud.mudcpk"))
-	ok("repo", "-key", at("day.key"), "-cert", at("cert.json"), "-root", at("root.json"), "-id", "me/main",
-		"-namespaces", "me/*", "-sequence", "1", "-wpkz", "-out", at("repo"), at("hud.mudcpk"))
+	ok("repo", "-key", at("day.key"), "-cert", at("repocert.json"), "-root", at("root.json"), "-id", "dev/me/main",
+		"-namespaces", "dev/me/*", "-sequence", "1", "-wpkz", "-out", at("repo"), at("hud.mudcpk"))
+	giveList(t, at("root.key"), at("root.json"), at("repo"))
 	ok("open", "-out", at("project"), "-root", at("root.json"), at("hud.mudcpk"))
 	ok("--version")
 
@@ -55,15 +57,15 @@ func TestCommandLine(t *testing.T) {
 		t.Fatal(out)
 	}
 	must("source", "add", "main", at("repo"), "-yes")
-	if out := must("install", "me/hud"); !strings.Contains(out, "asks for notify") || !strings.Contains(out, "Nothing was changed") {
+	if out := must("install", "dev/me/hud"); !strings.Contains(out, "asks for notify") || !strings.Contains(out, "Nothing was changed") {
 		t.Fatal(out)
 	}
-	if _, err := pm("install", "me/hud", "-yes"); err == nil {
+	if _, err := pm("install", "dev/me/hud", "-yes"); err == nil {
 		t.Fatal("ran with full access without -run")
 	}
-	must("install", "me/hud", "-yes", "-run", "-grant", "all")
-	must("settings", "me/hud", "size", "4", "-world", "w")
-	if _, err := pm("settings", "me/hud", "size", "40", "-world", "w"); err == nil {
+	must("install", "dev/me/hud", "-yes", "-run", "-grant", "all")
+	must("settings", "dev/me/hud", "size", "4", "-world", "w")
+	if _, err := pm("settings", "dev/me/hud", "size", "40", "-world", "w"); err == nil {
 		t.Fatal("out of range")
 	}
 	var res struct {
@@ -73,12 +75,12 @@ func TestCommandLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(must("list", "-json")), &res); err != nil || !res.OK || len(res.Result) != 1 || res.Result[0].Trust != "sole-signed" {
 		t.Fatal(err, res)
 	}
-	must("disable", "me/hud")
-	must("enable", "me/hud")
+	must("disable", "dev/me/hud")
+	must("enable", "dev/me/hud")
 	must("search", "hud", "-json")
 	must("updates")
-	must("remove", "me/hud")
-	if out, err := pm("info", "me/hud", "-json"); err == nil || !strings.Contains(out, `"ok":false`) {
+	must("remove", "dev/me/hud")
+	if out, err := pm("info", "dev/me/hud", "-json"); err == nil || !strings.Contains(out, `"ok":false`) {
 		t.Fatal(out, err)
 	}
 }

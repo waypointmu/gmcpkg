@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -64,7 +65,7 @@ func signatureStatus(p *Package, chain *Chain, revs Revocations, now time.Time) 
 	c := NewClient(chain, "any", "0.0.0")
 	c.Now = func() time.Time { return now }
 	if revs != nil {
-		c.State.Revocations = revs
+		maps.Copy(c.Revocations(), revs)
 	}
 	if trust, err := c.Verify(p, nil); err != nil {
 		s.Detail = err.Error()
@@ -221,5 +222,5 @@ func (m *Manager) OpenProject(ctx context.Context, req ProjectRequest) (Project,
 			return Project{}, err
 		}
 	}
-	return unpack(pkg, archive, req.Dir, from, signatureStatus(pkg, c.Chain, c.State.Revocations, c.Now()))
+	return unpack(pkg, archive, req.Dir, from, signatureStatus(pkg, c.Chain, c.Revocations(), c.Now()))
 }

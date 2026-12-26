@@ -44,7 +44,7 @@ func (m *Manager) Leftovers() ([]Leftover, error) {
 		if id, ok := names[plain]; ok {
 			return id
 		}
-		return filepath.ToSlash(plain)
+		return strings.ReplaceAll(filepath.ToSlash(plain), "+", "/")
 	}
 	out := []Leftover{}
 	add := func(pattern string, fn func(rel string) (Leftover, bool)) error {

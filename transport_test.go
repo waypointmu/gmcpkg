@@ -126,4 +126,4 @@ func TestTarZstd(t *testing.T) {
 	}
 }
 
-func app1(t *testing.T) string { return pkgSpec{id: "waypointmu/vitals", version: "1.0.0"}.app(t) }
+func app1(t *testing.T) string { return pkgSpec{id: "dev/waypointmu/vitals", version: "1.0.0"}.app(t) }

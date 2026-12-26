@@ -9,8 +9,8 @@ import (
 func TestRepositoryBudgets(t *testing.T) {
 	e := newA(t)
 	k := must(NewKey())
-	repo := e.publish("", "acme/r", []string{"acme/*"}, k, nil, 1,
-		e.signed(spec{id: "acme/a", ver: "1.0.0"}, k, nil), e.signed(spec{id: "acme/b", ver: "1.0.0"}, k, nil))
+	repo := e.publish("", "dev/acme/r", []string{"dev/acme/*"}, k, nil, 1,
+		e.signed(spec{id: "dev/acme/a", ver: "1.0.0"}, k, nil), e.signed(spec{id: "dev/acme/b", ver: "1.0.0"}, k, nil))
 	try := func(about string) {
 		t.Helper()
 		_, err := e.mgr().AddSource(ctx, SourceConfig{Name: "acme", Location: repo, Fingerprint: k.ID()})

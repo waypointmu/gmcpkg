@@ -9,8 +9,8 @@ import (
 // A root version accepted earlier and read back from state.json must still verify.
 func TestSavedRootSurvivesReload(t *testing.T) {
 	holder := must(NewKey())
-	v1 := must(NewBootstrapRoot(holder, []string{"waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
-	v2 := must(NextRoot(v1, holder, holder, []string{"waypointmu/*"}, t0.Add(time.Hour), t0.AddDate(2, 0, 0)))
+	v1 := must(NewBootstrapRoot(holder, []string{"dev/waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
+	v2 := must(NextRoot(v1, holder, holder, []string{"dev/waypointmu/*"}, t0.Add(time.Hour), t0.AddDate(2, 0, 0)))
 	b, err := json.Marshal(v2)
 	if err != nil {
 		t.Fatal(err)

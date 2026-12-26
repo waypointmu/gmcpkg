@@ -49,7 +49,7 @@ func (e *ToolError) Unwrap() error { return e.Err }
 
 func toolErr(code, format string, a ...any) error { return &ToolError{code, fmt.Errorf(format, a...)} }
 
-// SignToolRelease signs the SHA256SUMS bytes. cert is the sole-signer certificate the root issued for this key.
+// SignToolRelease signs the SHA256SUMS bytes. cert is this key's certificate (sole signer or delegate), with the right sign-release.
 // When chain is given the certificate is checked first, by the rules a verifier applies, so CI never signs with a
 // certificate that would be refused. The key is read from a file by the caller; nothing here prompts.
 func SignToolRelease(k Key, cert Object, parents []Object, chain *Chain, id, version string, sequence int, platforms []string, sums []byte, now time.Time) (Object, error) {
@@ -61,7 +61,7 @@ func SignToolRelease(k Key, cert Object, parents []Object, chain *Chain, id, ver
 		return nil, fmt.Errorf("%q is not a version", version)
 	}
 	if chain != nil {
-		if err := CheckPath(chain, nil, append([]Object{cert}, parents...), k.Public(), id, now); err != nil {
+		if err := CheckReleaseSigner(chain, nil, append([]Object{cert}, parents...), k.Public(), id, now, now); err != nil {
 			return nil, err
 		}
 	}
@@ -126,7 +126,7 @@ func VerifyToolRelease(rec Object, sums []byte, o ToolVerify) (ToolRelease, erro
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if err := verifySole(o.Chain, o.Revocations, r.Path, r.Public, r.ID, signed, now, false); err != nil {
+	if err := CheckReleaseSigner(o.Chain, o.Revocations, r.Path, r.Public, r.ID, signed, now); err != nil {
 		var ce *CertificateError
 		code := ToolNotCertified
 		if errors.As(err, &ce) {
@@ -195,36 +195,6 @@ func (rs Revocations) AddRevocationList(c *Chain, b []byte) (RevocationList, err
 		l.Entries++
 	}
 	return l, nil
-}
-
-// CertifySoleScope is CertifySole with the whole scope given: the namespaces, the attestations (which must include
-// "sole" for this role), and optionally the kinds. until may be at most one year after from.
-func CertifySoleScope(root Key, rootVersion int, subjectPublic string, scope Scope, from, until time.Time) (Object, error) {
-	if !slices.Contains(scope.Attestations, "sole") {
-		return nil, errors.New("a sole-signer certificate carries the attestation \"sole\"")
-	}
-	if len(scope.Namespaces) == 0 {
-		return nil, errors.New("a certificate with no namespaces certifies nothing")
-	}
-	_, id, err := ParsePublic(subjectPublic)
-	if err != nil {
-		return nil, err
-	}
-	if id == root.ID() {
-		return nil, errors.New("the root key never signs releases; certify a separate everyday key")
-	}
-	if until.After(from.AddDate(1, 0, 0)) {
-		return nil, errors.New("a sole-signer certificate lasts at most one year")
-	}
-	if !until.After(from) {
-		return nil, errors.New("the certificate ends before it starts")
-	}
-	o, err := object(Certificate{Format: 1, KeyID: id, Public: subjectPublic, Role: "sole-signer", Scope: scope,
-		ValidFrom: stamp(from), ValidUntil: stamp(until), Issuer: "root", RootVersion: rootVersion})
-	if err != nil {
-		return nil, err
-	}
-	return o, root.signMany("certificate", o)
 }
 
 // AddRevocationFiles adds each file's entries: a revocations.json (with "entries") or a single signed entry.

@@ -8,8 +8,6 @@ package gmcpkg
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -21,13 +19,9 @@ import (
 )
 
 const (
-	// OriginAttestation is the one attestation an origin staff key may grant.
-	OriginAttestation = "origin-vouched"
-	// OriginProof is the proof of an origin: a challenge over the game's own connection, and the origin key pinned on
-	// first use (open decision 11, the recommended baseline).
+	// OriginProof is how a vouch names its proof of an origin: the origin key pinned on first use.
 	OriginProof   = "challenge+pin"
 	maxOriginList = 16
-	challengeSkew = 5 * time.Minute
 	// LocalWildcard is the one wildcard address: any port on this computer, for a test certificate.
 	LocalWildcard = "localhost:*"
 	// OriginTestLabel is what a host shows for a binding made by a test certificate.
@@ -38,10 +32,9 @@ const (
 
 // OriginScope is what a staff key may vouch.
 type OriginScope struct {
-	Origins      []string `json:"origins"` // host:port pairs, each checked on its own
-	Namespaces   []string `json:"namespaces"`
-	Kinds        []string `json:"kinds"`
-	Attestations []string `json:"attestations"`
+	Origins    []string `json:"origins"` // host:port pairs, each checked on its own
+	Namespaces []string `json:"namespaces"`
+	Kinds      []string `json:"kinds"`
 }
 
 // OriginRoot is a game's origin key, self-signed, for at most a year.
@@ -273,14 +266,13 @@ func CertifyOriginStaff(origin Key, root Object, subjectPublic string, scope Ori
 		return nil, errors.New("name the namespaces and the package kinds")
 	}
 	for _, n := range scope.Namespaces {
-		if n == "*" || n == "*/*" || !strings.Contains(n, "/") {
-			return nil, fmt.Errorf("bad namespace pattern %q", n)
+		if !goodPattern(n) || nameKind(n) != KindGame {
+			return nil, fmt.Errorf("bad namespace pattern %q: a game vouches names under mu/<name>/ only", n)
 		}
 	}
 	if slices.Contains(scope.Kinds, "extension") {
 		return nil, errors.New("a game never vouches an extension")
 	}
-	scope.Attestations = []string{OriginAttestation}
 	if end, err := parseTime(r.ValidUntil); err != nil || until.After(end) {
 		until = end
 	}
@@ -394,12 +386,15 @@ func addRecord(archive []byte, name string, rec Object) ([]byte, error) {
 
 // RevokeOrigin has the origin key revoke a staff key, an author key it vouched, or itself.
 func RevokeOrigin(origin Key, target, reason string, effective time.Time, startKnown bool) (Object, error) {
+	if err := checkReason(reason); err != nil {
+		return nil, err
+	}
 	o, err := object(Revocation{Target: target, TargetType: "origin", Reason: reason,
 		Effective: stamp(effective), StartKnown: startKnown, Authorizer: origin.ID()})
 	if err != nil {
 		return nil, err
 	}
-	o["record"] = "origin-revocation"
+	o["record"], o["authorizer_public_key"] = "origin-revocation", origin.Public()
 	return o, origin.signOne("origin-revocation", o)
 }
 
@@ -410,7 +405,11 @@ type OriginCheck struct {
 	// Pinned is the origin key id the player's host keeps for this pair; empty on first contact.
 	Pinned      string
 	Revocations []Object
-	Now         time.Time
+	// Known are the revocations the host has already verified.
+	Known Revocations
+	Now   time.Time
+	// Present says the release is installed already (see PathCheck.Present).
+	Present bool
 }
 
 // OriginResult is a release's binding to the connected game.
@@ -498,12 +497,15 @@ func VerifyOrigin(p *Package, o OriginCheck) (res OriginResult, err error) {
 		return res, errors.New("origin record: unknown proof method")
 	case testScope(d.Scope.Origins) != nil || !narrowerOrigins(d.Scope.Origins, c.Scope.Origins) || !narrower(d.Scope.Namespaces, c.Scope.Namespaces) || !narrower(d.Scope.Kinds, c.Scope.Kinds):
 		return res, errors.New("the vouch goes beyond the staff key's scope")
-	case !slices.Contains(d.Scope.Attestations, OriginAttestation) || !slices.Contains(c.Scope.Attestations, OriginAttestation):
-		return res, errors.New("the vouch does not attest the origin")
+	case slices.ContainsFunc(append(slices.Clone(c.Scope.Namespaces), d.Scope.Namespaces...), func(n string) bool { return nameKind(n) != KindGame }):
+		return res, errors.New("a game vouches names under mu/<name>/ only")
 	case !inScope(d.Scope.Namespaces, p.Manifest.ID) || !slices.Contains(d.Scope.Kinds, p.Manifest.Kind) || p.Manifest.Kind == "extension":
 		return res, fmt.Errorf("the vouch does not cover %s", p.Manifest.ID)
 	case !OriginCovered(d.Scope.Origins, res.Origin):
 		return res, ErrWrongOrigin
+	}
+	if err := originRevoked(p, o.Known, nil, o.Present); err != nil {
+		return res, err
 	}
 	for _, rv := range o.Revocations {
 		var v Revocation
@@ -533,44 +535,37 @@ func VerifyOrigin(p *Package, o OriginCheck) (res OriginResult, err error) {
 	return res, nil
 }
 
-// NewOriginNonce is the client's fresh value for a challenge.
-func NewOriginNonce() string {
-	b := make([]byte, 32)
-	rand.Read(b)
-	return base64.StdEncoding.EncodeToString(b)
-}
+// OriginProofPrefix starts a proof line on a game's connect screen, one for each address.
+const OriginProofPrefix = "gmcpkg-proof: "
 
-// AnswerOriginChallenge is the game's proof that the server holds its origin key: a signature over the client's nonce,
-// the pair and the time.
-func AnswerOriginChallenge(origin Key, nonce, host string, port int, now time.Time) (Object, error) {
-	pair, err := GameOrigin(host, port)
+func originProofBody(nonce, origin string) Object { return Object{"nonce": nonce, "origin": origin} }
+
+// OriginProofLine is the line the owner of a game puts on its connect screen to prove that whoever asked with the
+// request's nonce runs the game at this host:port. It needs no game code.
+func OriginProofLine(game Key, nonce, origin string) (string, error) {
+	pair, err := OriginPair(origin, false)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if b, err := base64.StdEncoding.DecodeString(nonce); err != nil || len(b) != 32 {
-		return nil, errors.New("the nonce must be 32 bytes, base64")
-	}
-	o := Object{"record": "origin-answer", "nonce": nonce, "origin": pair, "time": stamp(now), "key_id": origin.ID()}
-	return o, origin.signOne("origin-challenge", o)
+	s, err := game.signature(SigOriginProof, originProofBody(nonce, pair))
+	return OriginProofPrefix + s, err
 }
 
-// CheckOriginAnswer verifies the answer against the origin record of a release, for the pair the host connected to.
-func CheckOriginAnswer(answer, root Object, nonce, host string, port int, now time.Time) error {
-	r, err := openOriginRoot(root, now)
+// CheckOriginProof finds a proof by public for the nonce and address in the text of a connect screen. It must be
+// read over a connection to that address.
+func CheckOriginProof(screen, public, nonce, origin string) error {
+	pk, _, err := ParsePublic(public)
 	if err != nil {
 		return err
 	}
-	pair, err := GameOrigin(host, port)
+	pair, err := OriginPair(origin, false)
 	if err != nil {
 		return err
 	}
-	if answer["record"] != "origin-answer" || answer["nonce"] != nonce || answer["origin"] != pair || answer["key_id"] != r.KeyID {
-		return errors.New("the answer is not for this challenge")
+	for _, line := range strings.Split(screen, "\n") {
+		if _, sig, ok := strings.Cut(line, OriginProofPrefix); ok && check(SigOriginProof, originProofBody(nonce, pair), pk, strings.TrimSpace(sig)) == nil {
+			return nil
+		}
 	}
-	s, _ := answer["time"].(string)
-	t, err := parseTime(s)
-	if err != nil || t.Sub(now) > challengeSkew || now.Sub(t) > challengeSkew {
-		return errors.New("the answer is stale")
-	}
-	return verifyOne("origin-challenge", answer, r.Public)
+	return errors.New("the connect screen carries no proof for this address")
 }

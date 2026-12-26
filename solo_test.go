@@ -17,6 +17,7 @@ type solo struct {
 	rootKey, everyday Key
 	root, cert        Object
 	chain             *Chain
+	repoCert          Object
 }
 
 func must[T any](v T, err error) T {
@@ -29,8 +30,9 @@ func must[T any](v T, err error) T {
 func newSolo(t *testing.T) solo {
 	t.Helper()
 	s := solo{rootKey: must(NewKey()), everyday: must(NewKey())}
-	s.root = must(NewBootstrapRoot(s.rootKey, []string{"waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
-	s.cert = must(CertifySole(s.rootKey, 1, s.everyday.Public(), []string{"waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
+	s.root = must(NewBootstrapRoot(s.rootKey, []string{"dev/waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
+	s.cert = must(CertifySole(s.rootKey, 1, s.everyday.Public(), []string{"dev/waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
+	s.repoCert = must(CertifyRepository(s.rootKey, 1, s.everyday.Public(), []string{"dev/waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
 	s.chain = must(VerifyChain(s.root))
 	return s
 }
@@ -68,9 +70,10 @@ func app(t *testing.T, id string) string {
 func (s solo) publish(t *testing.T, seq int, revs []Object, archives ...[]byte) fs.FS {
 	t.Helper()
 	dir := t.TempDir()
-	err := BuildRepo(dir, RepoOptions{ID: "waypointmu/main", Name: "Main", Role: "registry",
-		Namespaces: []string{"waypointmu/*"}, Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0),
-		Signer: s.everyday, Cert: s.cert, Roots: []Object{s.root}, Revocations: revs}, archives)
+	trust := bundle(t, s.rootKey, s.root, seq, t0, revs, nil)
+	err := BuildRepo(dir, RepoOptions{ID: "dev/waypointmu/main", Name: "Main", Role: "registry",
+		Namespaces: []string{"dev/waypointmu/*"}, Sequence: seq, Now: t0, Expires: t0.AddDate(1, 0, 0),
+		Signer: s.everyday, Cert: s.repoCert, Roots: []Object{s.root}, Trust: trust}, archives)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,13 +93,13 @@ func (s solo) pack(t *testing.T, dir string) []byte {
 
 func TestOneDeveloperPublishesAndInstalls(t *testing.T) {
 	s := newSolo(t)
-	repo := s.publish(t, 1, nil, s.pack(t, library(t, "waypointmu/cairn-lua", "1.0.0")),
-		s.pack(t, library(t, "waypointmu/cairn-lua", "1.2.0")), s.pack(t, app(t, "waypointmu/vitals")))
+	repo := s.publish(t, 1, nil, s.pack(t, library(t, "dev/waypointmu/cairn-lua", "1.0.0")),
+		s.pack(t, library(t, "dev/waypointmu/cairn-lua", "1.2.0")), s.pack(t, app(t, "dev/waypointmu/vitals")))
 	c := s.client(t0.Add(time.Hour))
 	if _, err := c.AddRepo("main", repo, AddOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := c.Plan("waypointmu/vitals", "", "lua")
+	plan, err := c.Plan("dev/waypointmu/vitals", "", "lua")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +107,7 @@ func TestOneDeveloperPublishesAndInstalls(t *testing.T) {
 	for _, st := range plan {
 		got = append(got, st.Package.Manifest.ID+"@"+st.Package.Manifest.Version+" "+string(st.Path))
 	}
-	want := "waypointmu/cairn-lua@1.2.0 sole-signed, waypointmu/vitals@1.0.0 sole-signed"
+	want := "dev/waypointmu/cairn-lua@1.2.0 sole-signed, dev/waypointmu/vitals@1.0.0 sole-signed"
 	if strings.Join(got, ", ") != want {
 		t.Fatalf("plan = %v", got)
 	}
@@ -119,7 +122,7 @@ func refused(t *testing.T, err error, about string) {
 
 func TestRefusals(t *testing.T) {
 	s := newSolo(t)
-	good := s.pack(t, app(t, "waypointmu/vitals"))
+	good := s.pack(t, app(t, "dev/waypointmu/vitals"))
 	repo := s.publish(t, 5, nil, good)
 
 	t.Run("rollback", func(t *testing.T) {
@@ -133,19 +136,19 @@ func TestRefusals(t *testing.T) {
 		refused(t, err, "valid")
 	})
 	t.Run("outside the grant", func(t *testing.T) {
-		p := must(Open(must(Pack(app(t, "other/vitals"), s.everyday, s.cert, t0))))
+		p := must(Open(signedOutside(t, "dev/other/vitals", s.everyday, s.cert)))
 		_, err := s.client(t0).Verify(p, nil)
 		refused(t, err, "may not sign")
 	})
 	t.Run("someone else's key in our namespace", func(t *testing.T) {
-		p := must(Open(must(Pack(app(t, "waypointmu/vitals"), must(NewKey()), nil, t0))))
+		p := must(Open(must(Pack(app(t, "dev/waypointmu/vitals"), must(NewKey()), nil, t0))))
 		_, err := s.client(t0).Verify(p, nil)
 		refused(t, err, "reserved")
 	})
 	t.Run("a certificate the root did not sign", func(t *testing.T) {
 		thief := must(NewKey())
-		forged := must(CertifySole(must(NewKey()), 1, thief.Public(), []string{"waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
-		p := must(Open(must(Pack(app(t, "waypointmu/vitals"), thief, forged, t0))))
+		forged := must(CertifySole(must(NewKey()), 1, thief.Public(), []string{"dev/waypointmu/*"}, t0, t0.AddDate(1, 0, 0)))
+		p := must(Open(must(Pack(app(t, "dev/waypointmu/vitals"), thief, forged, t0))))
 		_, err := s.client(t0).Verify(p, nil)
 		refused(t, err, "signature")
 	})
@@ -159,7 +162,7 @@ func TestRefusals(t *testing.T) {
 		refused(t, err, "revoked")
 	})
 	t.Run("root key as everyday key", func(t *testing.T) {
-		_, err := CertifySole(s.rootKey, 1, s.rootKey.Public(), []string{"waypointmu/*"}, t0, t0.AddDate(0, 6, 0))
+		_, err := CertifySole(s.rootKey, 1, s.rootKey.Public(), []string{"dev/waypointmu/*"}, t0, t0.AddDate(0, 6, 0))
 		refused(t, err, "never signs")
 	})
 }
@@ -168,10 +171,10 @@ func TestSelfHostedRepository(t *testing.T) {
 	s := newSolo(t)
 	other := must(NewKey())
 	dir := t.TempDir()
-	lib := must(Pack(library(t, "someone/cairn-lua", "1.0.0"), other, nil, t0))
-	ap := must(Pack(app(t, "someone/vitals"), other, nil, t0))
-	err := BuildRepo(dir, RepoOptions{ID: "someone/repo", Name: "Someone", Role: "independent",
-		Namespaces: []string{"someone/*"}, Sequence: 1, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: other},
+	lib := must(Pack(library(t, "dev/someone/cairn-lua", "1.0.0"), other, nil, t0))
+	ap := must(Pack(app(t, "dev/someone/vitals"), other, nil, t0))
+	err := BuildRepo(dir, RepoOptions{ID: "dev/someone/repo", Name: "Someone", Role: "independent",
+		Namespaces: []string{"dev/someone/*"}, Sequence: 1, Now: t0, Expires: t0.AddDate(1, 0, 0), Signer: other},
 		[][]byte{lib, ap})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +184,7 @@ func TestSelfHostedRepository(t *testing.T) {
 		if _, err := c.AddRepo("s", os.DirFS(dir), opt); err != nil {
 			t.Fatal(err)
 		}
-		return must(c.Plan("someone/vitals", "", "lua"))
+		return must(c.Plan("dev/someone/vitals", "", "lua"))
 	}
 	if got := plan(s.client(t0), AddOptions{Fingerprint: other.ID()})[1].Path; got != DataOnly {
 		t.Fatal("added but not trusted should be data only, got", got)
@@ -203,9 +206,9 @@ func TestSelfHostedRepository(t *testing.T) {
 func TestRootRotationKeepsOldCertificates(t *testing.T) {
 	s := newSolo(t)
 	next := must(NewKey())
-	v2 := must(NextRoot(s.root, s.rootKey, next, []string{"waypointmu/*"}, t0.AddDate(0, 6, 0), t0.AddDate(1, 6, 0)))
+	v2 := must(NextRoot(s.root, s.rootKey, next, []string{"dev/waypointmu/*"}, t0.AddDate(0, 6, 0), t0.AddDate(1, 6, 0)))
 	s.chain = must(VerifyChain(s.root, v2))
-	p := must(Open(s.pack(t, app(t, "waypointmu/vitals"))))
+	p := must(Open(s.pack(t, app(t, "dev/waypointmu/vitals"))))
 	if got := must(s.client(t0.AddDate(0, 7, 0)).Verify(p, nil)); got != Sole {
 		t.Fatal(got)
 	}

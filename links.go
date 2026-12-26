@@ -75,11 +75,6 @@ func buildableBy(dependent, base Manifest) bool {
 	return k != "" && slices.Contains(base.Buildable, k)
 }
 
-func namespaceOf(id string) string {
-	ns, _, _ := strings.Cut(id, "/")
-	return ns
-}
-
 func linkWarning(dependent, dependency string, why LinkReason) string {
 	because := map[LinkReason]string{
 		LinkMissing:        "it is not installed",
@@ -103,6 +98,14 @@ type publisher struct {
 	key       string // author key id
 	certified bool   // signed under a certificate path the chain allows for id
 	rotation  Object // the hand-over it carries, if any
+}
+
+// publisherIn is publisherOf for a release installed or about to be.
+func publisherIn(c *Client, r release) (publisher, LinkReason) {
+	was := c.present
+	c.present = r.present
+	defer func() { c.present = was }()
+	return publisherOf(c, r.pkg, r.unverified, r.listed)
 }
 
 // publisherOf reads a release's publisher. This is where it is decided that unsigned and
@@ -149,10 +152,11 @@ type release struct {
 	pkg                *Package
 	unverified, listed bool
 	local              bool // from the player's own file or folder
+	present            bool // installed now
 }
 
 func releaseOf(r *Installed, pkg *Package) release {
-	return release{pkg, r.Path == Developer || r.Foreign != nil || strings.HasPrefix(r.Origin, "unverified:"), r.Listed, r.Local}
+	return release{pkg, r.Path == Developer || r.Foreign != nil || strings.HasPrefix(r.Origin, "unverified:"), r.Listed, r.Local, true}
 }
 
 // ownWork is an unsigned release the player loaded from this machine. In
@@ -167,16 +171,16 @@ func (m *Manager) signedAlike(d *disk, c *Client, dependent, dependency release)
 	if d.Developer && dependent.ownWork() && dependency.ownWork() {
 		return ""
 	}
-	a, why := publisherOf(c, dependent.pkg, dependent.unverified, dependent.listed)
+	a, why := publisherIn(c, dependent)
 	if why != "" {
 		return why
 	}
-	b, why := publisherOf(c, dependency.pkg, dependency.unverified, dependency.listed)
+	b, why := publisherIn(c, dependency)
 	if why != "" {
 		return why
 	}
 	certified := m.certifiedID(d, c, a.id) || m.certifiedID(d, c, b.id)
-	return samePublisher(a, b, certified, c.State.Revocations, c.Now())
+	return samePublisher(a, b, certified, c.Revocations(), c.Now())
 }
 
 // switchedOff reports a package the player does not have on in a world. One that is only a
@@ -216,7 +220,7 @@ func (m *Manager) links(d *disk, world string, rec *Installed, pkg *Package) ([]
 		l := Link{Dependent: rec.ID, ID: n.ID, Optional: n.Optional}
 		art, readOnly := false, false
 		why, err := func() (LinkReason, error) {
-			cross := namespaceOf(n.ID) != namespaceOf(rec.ID)
+			cross := publisherName(n.ID) != publisherName(rec.ID)
 			if cross {
 				// another namespace links only read-only, to a base that allows it
 				base, err := d.find(world, n.ID)
@@ -258,8 +262,8 @@ func (m *Manager) links(d *disk, world string, rec *Installed, pkg *Package) ([]
 			why := m.signedAlike(d, c, releaseOf(rec, pkg), releaseOf(dep, depPkg))
 			if cross && why == "" || (why == LinkOtherPublisher || why == LinkNotCertified) && buildableBy(pkg.Manifest, depPkg.Manifest) {
 				// both are signed and valid, but not one publisher's: the base allows this one to read it
-				a, aWhy := publisherOf(c, pkg, releaseOf(rec, pkg).unverified, releaseOf(rec, pkg).listed)
-				b, bWhy := publisherOf(c, depPkg, releaseOf(dep, depPkg).unverified, releaseOf(dep, depPkg).listed)
+				a, aWhy := publisherIn(c, releaseOf(rec, pkg))
+				b, bWhy := publisherIn(c, releaseOf(dep, depPkg))
 				if aWhy == "" && bWhy == "" && a.key != "" && b.key != "" {
 					readOnly = true
 					return LinkReadOnly, nil
@@ -294,7 +298,7 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 		planned[recordKey(it.change.World, it.change.ID)] = it
 	}
 	of := func(it *item) release {
-		return release{it.Package, it.Path == Developer || strings.HasPrefix(it.origin, "unverified:"), it.listed, it.local}
+		return release{it.Package, it.Path == Developer || strings.HasPrefix(it.origin, "unverified:"), it.listed, it.local, false}
 	}
 	installed := func(r *Installed) (release, error) {
 		pkg, _, err := m.stored(r)
@@ -309,7 +313,7 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 			if n.ID == "" || n.ID == man.ID {
 				continue
 			}
-			if namespaceOf(n.ID) != namespaceOf(man.ID) {
+			if publisherName(n.ID) != publisherName(man.ID) {
 				// another namespace: read-only, and only to a base that allows it
 				if base := m.baseManifest(d, planned, world, n.ID); base != nil && buildableBy(man, *base) {
 					p.readsData(recordKey(world, man.ID), n.ID)
@@ -355,7 +359,7 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 	for _, key := range sortedKeys(d.Installed) {
 		r := d.Installed[key]
 		if planned[key] != nil || !slices.ContainsFunc(r.Requires, func(l Lock) bool {
-			return namespaceOf(l.ID) == namespaceOf(r.ID) && planned[recordKey(l.World, l.ID)] != nil
+			return publisherName(l.ID) == publisherName(r.ID) && planned[recordKey(l.World, l.ID)] != nil
 		}) {
 			continue
 		}

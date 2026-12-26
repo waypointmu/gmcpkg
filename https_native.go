@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +23,8 @@ type HTTPOptions struct {
 	// AllowHosts are other hosts a redirect (or a game's offer) may lead to. The player
 	// allows them (document 07, section 1).
 	AllowHosts []string
+
+	publicOnly bool // connect to public addresses only (archiveAddress)
 }
 
 // fetchURL gets at most max bytes. Every redirect must stay on https and on an allowed host.
@@ -32,7 +37,7 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 	if o.Client != nil {
 		client = *o.Client
 	}
-	hosts := append([]string{u.Hostname()}, o.AllowHosts...)
+	hosts := redirectHosts(u, o.AllowHosts)
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
@@ -44,6 +49,9 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 			return fmt.Errorf("refused a redirect to another host, %s", r.URL.Hostname())
 		}
 		return nil
+	}
+	if o.publicOnly {
+		client.Transport = publicTransport(client.Transport)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -70,4 +78,39 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
 	}
 	return b, nil
+}
+
+// publicTransport is base refusing a connection that ends at a private or loopback address, whatever name led there.
+// Behind a proxy the proxy resolves names, so only the address as written is checked.
+func publicTransport(base http.RoundTripper) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	t, ok := base.(*http.Transport)
+	if !ok {
+		return base
+	}
+	t = t.Clone()
+	if t.Proxy != nil {
+		if p, err := t.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "github.com"}}); err == nil && p != nil {
+			return t
+		}
+	}
+	dial := t.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	}
+	t.DisableKeepAlives, t.DialTLSContext = true, nil
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if a, err := netip.ParseAddrPort(c.RemoteAddr().String()); err != nil || !publicAddr(a.Addr()) {
+			c.Close()
+			return nil, fmt.Errorf("refused a private address for %s", addr)
+		}
+		return c, nil
+	}
+	return t
 }

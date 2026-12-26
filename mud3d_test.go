@@ -10,7 +10,7 @@ import (
 	"github.com/waypointmu/gmcpkg/m3b"
 )
 
-const modelManifest = `{"format":1,"id":"waypointmu/ships","kind":"skin","version":"1.0.0","title":"Ships"}`
+const modelManifest = `{"format":1,"id":"dev/waypointmu/ships","kind":"skin","version":"1.0.0","title":"Ships"}`
 
 // A .mud3d (a model of the first formats) ships as it is, after being read; the old compiled-faces form is not written.
 func TestModelsShipAsTheyAre(t *testing.T) {

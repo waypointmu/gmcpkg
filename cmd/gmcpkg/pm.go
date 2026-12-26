@@ -20,7 +20,8 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA and the roots to $GMCPKG_ROOT):
+-contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA the roots to $GMCPKG_ROOT; $GMCPKG_TRUST is a separate trust location,
+$GMCPKG_ALLOW_HOSTS other hosts the player allows):
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
   gmcpkg restore-state     put back state.json as it was before its last change
@@ -366,6 +367,8 @@ func manage(cmd string, args []string, out io.Writer) error {
 		}
 		cfg.Roots = append(cfg.Roots, r)
 	}
+	cfg.TrustLocation = os.Getenv("GMCPKG_TRUST")
+	cfg.HTTP.AllowHosts = append(cfg.HTTP.AllowHosts, list(os.Getenv("GMCPKG_ALLOW_HOSTS"))...)
 	if cmd == "restore-state" {
 		if err := gmcpkg.RestoreState(o.data); err != nil {
 			return err

@@ -13,6 +13,7 @@ package gmcpkg
 // processes may share a folder. Methods that read sources may block on the network.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,10 +49,10 @@ type Config struct {
 	Shared []SharedLayer
 	// SideBySide keeps several versions of read-only content (rules.json
 	// side_by_side_kinds) when another is installed. A request may also ask for it.
-	SideBySide   bool
+	SideBySide bool
 	// Pins keeps the origin key of each game address (L4): first contact pins it, and a different key later is refused
 	// unless a rotation signed by the pinned key says so. Optional: nil keeps no pins.
-	Pins OriginPins
+	Pins         OriginPins
 	Dir          string   // the data folder
 	Roots        []Object // the root chain built into the host, oldest first; may be empty
 	Platform     string   // for example "waypointmu-engine"
@@ -75,6 +76,9 @@ type Config struct {
 	Limits      Limits // lower than the standard's, for a host that cannot take large packages
 	CacheLimit  int64  // bytes; 0 is 256 MiB
 	Now         func() time.Time
+	// TrustLocation, when set, is the one place the trust list is read from: an https address or an absolute folder
+	// holding trust.tar.zst. A list a repository carries is then ignored.
+	TrustLocation string
 }
 
 // Manager installs and runs the bookkeeping of packages under one data folder.
@@ -85,6 +89,10 @@ type Manager struct {
 	mu        sync.Mutex // guards providers and searches
 	providers []Provider
 	searches  []SearchSource
+
+	trustMu    sync.Mutex // guards the verified trust list
+	trusted    *trustCache
+	trustReads int // how often it was verified
 }
 
 // OpenManager prepares a data folder.
@@ -182,9 +190,6 @@ func (d *disk) init() {
 	}
 	if d.Client.AuthorKeys == nil {
 		d.Client.AuthorKeys = map[string]string{}
-	}
-	if d.Client.Revocations == nil {
-		d.Client.Revocations = Revocations{}
 	}
 	if d.Games == nil {
 		d.Games = map[string]bool{}
@@ -327,7 +332,15 @@ func (m *Manager) chain(d *disk) (*Chain, error) {
 }
 
 func cloneState(s State) State {
-	return State{maps.Clone(s.Sequences), maps.Clone(s.Releases), maps.Clone(s.AuthorKeys), maps.Clone(s.Revocations)}
+	out := s
+	out.Sequences, out.Releases, out.AuthorKeys = maps.Clone(s.Sequences), maps.Clone(s.Releases), maps.Clone(s.AuthorKeys)
+	if s.Anchors != nil {
+		out.Anchors = map[string]*TrustMemory{}
+		for k, m := range s.Anchors {
+			out.Anchors[k] = m.clone()
+		}
+	}
+	return out
 }
 
 // mergeState folds what an operation learned into the state as it is now.
@@ -343,11 +356,7 @@ func mergeState(now *State, before, after State) {
 			}
 		}
 	}
-	for k, v := range after.Revocations {
-		if old, ok := now.Revocations[k]; !ok || stronger(v, old) {
-			now.Revocations[k] = v
-		}
-	}
+	mergeAnchors(now, before.Anchors, after.Anchors, time.Now())
 }
 
 // session is one operation's view: a client with the sources added, working on a copy of the
@@ -359,6 +368,7 @@ type session struct {
 	roots    []Object
 	sources  map[string]*Source // by configured name
 	warnings []string
+	trusted  bool               // the configured trust location has been read
 	rotated  map[string]*Source // repositories that handed over to a new key
 }
 
@@ -381,6 +391,10 @@ func (m *Manager) newClient(d *disk) (*Client, error) {
 	c.State, c.Developer, c.Now = cloneState(d.Client), d.Developer, m.cfg.Now
 	c.Cache, c.Alternates, c.Limits = m.cache, true, m.cfg.Limits
 	c.GMCPPlus, c.Layers = m.cfg.Capabilities[GMCPPlusCapability], m.cfg.Layers
+	c.HTTP, c.separateTrust = m.cfg.HTTP, m.cfg.TrustLocation != ""
+	if chain != nil {
+		m.loadSavedTrust(c)
+	}
 	return c, nil
 }
 
@@ -405,6 +419,7 @@ func (m *Manager) addTo(ctx context.Context, s *session, cfg SourceConfig) (*Sou
 		}
 		s.c.Chain, s.roots = next, append(s.roots, o)
 	}
+	m.readTrust(ctx, s)
 	src, err := s.c.AddRepo(cfg.Name, files, AddOptions{Fingerprint: cfg.Fingerprint, TrustCode: cfg.TrustCode, Unverified: cfg.Unverified})
 	if err != nil {
 		return nil, err
@@ -426,6 +441,25 @@ func (m *Manager) addTo(ctx context.Context, s *session, cfg SourceConfig) (*Sou
 	return src, nil
 }
 
+// readTrust reads the configured trust location, once for a session. What cannot be read or does not verify is a
+// warning, and the list accepted before stays.
+func (m *Manager) readTrust(ctx context.Context, s *session) {
+	if m.cfg.TrustLocation == "" || s.trusted || s.c.Chain == nil {
+		return
+	}
+	s.trusted = true
+	files, err := m.files(ctx, m.cfg.TrustLocation)
+	if err == nil {
+		var b []byte
+		if b, err = readBounded(files, TrustFile, maxTrustBundle); err == nil {
+			err = s.c.LoadTrust(b)
+		}
+	}
+	if err != nil {
+		s.warnings = append(s.warnings, "trust location: "+err.Error())
+	}
+}
+
 // session reads the enabled sources. One that fails is a warning and takes no part.
 func (m *Manager) session(ctx context.Context) (*session, error) {
 	d, err := m.load()
@@ -437,6 +471,9 @@ func (m *Manager) session(ctx context.Context) (*session, error) {
 		return nil, err
 	}
 	s := &session{d: d, c: c, before: cloneState(d.Client), roots: slices.Clone(d.Roots), sources: map[string]*Source{}}
+	if c.problem != "" {
+		s.warnings = append(s.warnings, c.problem)
+	}
 	if c.Chain != nil && c.Chain.latest.RevURL != "" {
 		if err := m.fetchRevocations(ctx, c); err != nil {
 			s.warnings = append(s.warnings, "revocation list: "+err.Error())
@@ -470,8 +507,9 @@ func (m *Manager) fetchRevocations(ctx context.Context, c *Client) error {
 	}
 	list, _ := o["entries"].([]any)
 	for _, e := range list {
-		if entry, ok := e.(Object); ok {
-			_ = c.State.Revocations.Add(c.Chain, entry) // unverifiable entries are ignored
+		// a web key's come by the trust list, which says when they were first seen
+		if entry, ok := e.(Object); ok && !ByWebKey(entry) {
+			_ = c.Revocations().Add(c.Chain, entry) // unverifiable entries are ignored
 		}
 	}
 	return nil
@@ -480,6 +518,18 @@ func (m *Manager) fetchRevocations(ctx context.Context, c *Client) error {
 // keep records what a session learned: sequences, pins, revocations and root versions.
 func (m *Manager) keep(s *session) error {
 	return m.update(func(d *disk) error {
+		if t := s.c.Trust; t != nil && len(t.Raw) > 0 && s.c.trustRoot == s.c.Chain.ID() {
+			key, mem := memoryOf(&d.Client, s.c.Chain)
+			if key == "" {
+				key = s.c.Chain.ID()
+			}
+			// written only when it differs, so the verified copy stays good
+			if old, err := readLocal(m.trustFile(key), maxTrustBundle); (mem == nil || t.Sequence >= mem.Sequence) && (err != nil || !bytes.Equal(old, t.Raw)) {
+				if err := writeFileAtomic(m.trustFile(key), t.Raw, 0o600); err != nil {
+					return err
+				}
+			}
+		}
 		mergeState(&d.Client, s.before, s.c.State)
 		for name, src := range s.rotated {
 			if i := d.source(name); i >= 0 && d.Sources[i].Fingerprint == src.RotatedFrom {

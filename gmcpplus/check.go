@@ -400,7 +400,7 @@ func mayCall(files fs.FS, g *GMCP) bool {
 	if json.Unmarshal(b, &m) != nil {
 		return false
 	}
-	ns, _, _ := strings.Cut(m.ID, "/")
+	ns := m.ID[:max(strings.LastIndex(m.ID, "/"), 0)] // <kind>/<owner>
 	return m.Kind == "world" || slices.ContainsFunc(m.Requires, func(n struct{ ID string }) bool {
 		for _, pack := range g.ArtPacks {
 			if pack == n.ID {

@@ -28,17 +28,17 @@ func (e *NotLinkedError) Error() string {
 // which loads a copy of one of its modules (path has no extension).
 func ParseLinkedName(name string) (id, path string, ok bool) {
 	rest, ok := strings.CutPrefix(name, "@")
-	parts := strings.SplitN(rest, "/", 3)
-	if !ok || len(parts) < 2 || !idRe.MatchString(parts[0]+"/"+parts[1]) {
+	parts := strings.SplitN(rest, "/", 4)
+	if !ok || len(parts) < 3 || !idRe.MatchString(strings.Join(parts[:3], "/")) {
 		return "", "", false
 	}
-	if len(parts) == 3 {
-		if !goodName(parts[2]) || slices.Contains(strings.Split(parts[2], "/"), "..") {
+	if len(parts) == 4 {
+		if !goodName(parts[3]) || slices.Contains(strings.Split(parts[3], "/"), "..") {
 			return "", "", false
 		}
-		path = parts[2]
+		path = parts[3]
 	}
-	return parts[0] + "/" + parts[1], path, true
+	return strings.Join(parts[:3], "/"), path, true
 }
 
 // LinkedCode is what a dependent may use of a linked dependency's code. It holds nothing of

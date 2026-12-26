@@ -208,7 +208,7 @@ func (m *Manager) LibraryLines(world string) ([]LibraryLine, error) {
 			continue
 		}
 		pkg, dir, err := m.stored(r)
-		if err != nil || m.rights(d, r, pkg) != nil {
+		if err != nil || m.rights(d, r, pkg, true) != nil {
 			continue
 		}
 		for _, p := range pkg.Manifest.Provides {

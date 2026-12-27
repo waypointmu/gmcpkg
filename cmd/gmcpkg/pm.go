@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,10 +21,11 @@ import (
 )
 
 const managerUsage = `package manager (all take -data DIR, -root FILE[,FILE], -platform, -platform-version, -lang,
--contained, -features, -permissions, -accepts, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA the roots to $GMCPKG_ROOT; $GMCPKG_TRUST is a separate trust location,
+-contained, -features, -permissions, -accepts, -abi NAME=N,... -host FILE, -gmcp-plus EDITION, -world W, -json; DIR defaults to $GMCPKG_DATA the roots to $GMCPKG_ROOT; $GMCPKG_TRUST is a separate trust location,
 $GMCPKG_ALLOW_HOSTS other hosts the player allows):
   gmcpkg search [TEXT] [-kind K] [-role R] [-audience A] [-category C] [-all]
   gmcpkg list              gmcpkg info ID         gmcpkg state
+  gmcpkg provides          the host profile in effect (platform, languages, features, host interfaces, pinned set) and where each value came from; -json
   gmcpkg restore-state     put back state.json as it was before its last change
   gmcpkg adopt -shared [NAME=]DIR[,...]   bring what the shared folders (packages.json, pkgs/) hold for this platform into the data folder, read in place
   gmcpkg seed FILE...      install shipped core libraries (named with -core ID@LINE,...), never downgrading
@@ -53,7 +55,7 @@ A package from someone else than the installed one gets its data only with -take
 client-wide use an update newly allows needs -client-wide.
 This program installs packages; it does not run them.`
 
-var managerCommands = []string{"export", "import", "seed", "adopt", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
+var managerCommands = []string{"provides", "export", "import", "seed", "adopt", "libraries", "restore-state", "migrate", "search", "list", "info", "versions", "state", "install", "link", "update", "updates", "rollback",
 	"repair", "remove", "enable", "disable", "pin", "unpin", "activate", "deactivate", "autorun", "client-wide",
 	"leftovers", "purge", "settings", "grants", "allow", "deny", "forget", "source", "trust-game", "untrust-game", "developer"}
 
@@ -62,7 +64,7 @@ type options struct {
 	all                                                                                                bool
 	kind, role, audience, category                                                                     string
 	sideBySide                                                                                         bool
-	features, permissions                                                                              string
+	features, permissions, abi                                                                         string
 	data, roots, platform, version, lang, contained, world, in, rng, source, grant, where, fingerprint string
 	json, yes, run, trustFile, noActivate, unverified, keepData, copyDir, trust, reset                 bool
 	order                                                                                              int
@@ -70,6 +72,8 @@ type options struct {
 	core, defaultLine, trustSource, shared                                                             string
 	withData                                                                                           bool
 	worlds                                                                                             string
+	host                                                                                               string
+	set                                                                                                map[string]bool // the flags given
 }
 
 // parse takes flags before, between or after the other arguments.
@@ -93,6 +97,8 @@ func parse(args []string) (options, []string, error) {
 	f.StringVar(&o.category, "category", "", "")
 	f.StringVar(&o.features, "features", "", "")
 	f.StringVar(&o.permissions, "permissions", "", "")
+	f.StringVar(&o.abi, "abi", "", "")
+	f.StringVar(&o.host, "host", os.Getenv("GMCPKG_HOST"), "")
 	f.StringVar(&o.in, "in", "", "")
 	f.StringVar(&o.rng, "version", "", "")
 	f.StringVar(&o.source, "source", "", "")
@@ -126,6 +132,8 @@ func parse(args []string) (options, []string, error) {
 			return o, nil, err
 		}
 		if f.NArg() == 0 {
+			o.set = map[string]bool{}
+			f.Visit(func(fl *flag.Flag) { o.set[fl.Name] = true })
 			return o, rest, nil
 		}
 		rest, args = append(rest, f.Arg(0)), f.Args()[1:]
@@ -340,8 +348,12 @@ func manage(cmd string, args []string, out io.Writer) error {
 	if o.data == "" {
 		return errors.New("-data or $GMCPKG_DATA names the data folder")
 	}
-	cfg := gmcpkg.Config{Dir: o.data, Platform: o.platform, Version: o.version, Languages: list(o.lang), Contained: list(o.contained),
-		Features: list(o.features), Permissions: map[string]bool{}, Export: true}
+	prof, err := hostProfile(o)
+	if err != nil {
+		return err
+	}
+	cfg := gmcpkg.Config{Dir: o.data, Platform: prof.Platform, Version: prof.Version, Languages: prof.Languages, Contained: prof.Contained,
+		Features: prof.Features, ABI: prof.ABI, Permissions: map[string]bool{}, Export: true}
 	cfg.Accepts = list(o.accepts) // nil takes the platform's default
 	if o.gmcpPlus != "" {
 		cfg.Capabilities = map[string]string{gmcpkg.GMCPPlusCapability: o.gmcpPlus}
@@ -375,6 +387,9 @@ func manage(cmd string, args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "done")
 		return nil
+	}
+	if cmd == "provides" {
+		return showProfile(out, o, prof)
 	}
 	m, err := gmcpkg.OpenManager(cfg)
 	if err != nil {
@@ -641,4 +656,100 @@ func location(s string) string {
 		return s
 	}
 	return abs
+}
+
+// hostProfile is what the host provides, by layers, later ones over earlier: the defaults, the
+// profile built in for the platform, the profile file (-host, $GMCPKG_HOST), then the flags.
+// From says which layer each member came from.
+func hostProfile(o options) (gmcpkg.HostProfile, error) {
+	var file gmcpkg.HostProfile
+	if o.host != "" {
+		var err error
+		if file, err = gmcpkg.LoadProfile(o.host); err != nil {
+			return file, err
+		}
+	}
+	p := gmcpkg.HostProfile{From: map[string]string{}}
+	// platform: flag, else the file, else the default
+	switch {
+	case o.set["platform"]:
+		p.Platform, p.From["platform"] = o.platform, "flag"
+	case file.Platform != "":
+		p.Platform, p.From["platform"] = file.Platform, "file"
+	default:
+		p.Platform, p.From["platform"] = o.platform, "default"
+	}
+	built, hasBuilt := gmcpkg.BuiltinProfile(p.Platform)
+	str := func(name, def string, f, b, fl string, set bool) (string, string) {
+		switch {
+		case set:
+			return fl, "flag"
+		case f != "":
+			return f, "file"
+		case b != "":
+			return b, "builtin"
+		}
+		return def, "default"
+	}
+	var from string
+	p.Version, from = str("version", o.version, file.Version, built.Version, o.version, o.set["platform-version"])
+	p.From["version"] = from
+	lst := func(name string, def, f, b []string, fl string) ([]string, string) {
+		switch {
+		case o.set[name]:
+			return list(fl), "flag"
+		case f != nil:
+			return f, "file"
+		case b != nil:
+			return b, "builtin"
+		}
+		return def, "default"
+	}
+	p.Languages, p.From["languages"] = lst("lang", list(o.lang), file.Languages, built.Languages, o.lang)
+	p.Contained, p.From["contained"] = lst("contained", nil, file.Contained, built.Contained, o.contained)
+	p.Features, p.From["features"] = lst("features", nil, file.Features, built.Features, o.features)
+	// the host interfaces: the file's replace the built-in ones; -abi adds on top, "none" clears
+	switch {
+	case file.ABI != nil:
+		p.ABI, p.From["abi"] = maps.Clone(file.ABI), "file"
+	case hasBuilt && built.ABI != nil:
+		p.ABI, p.From["abi"] = maps.Clone(built.ABI), "builtin"
+	default:
+		p.ABI, p.From["abi"] = map[string]int{}, "default"
+	}
+	switch o.abi {
+	case "":
+	case "none":
+		p.ABI, p.From["abi"] = map[string]int{}, "flag"
+	default:
+		add, err := gmcpkg.ParseABI(o.abi)
+		if err != nil {
+			return p, err
+		}
+		maps.Copy(p.ABI, add)
+		p.From["abi"] += "+flag"
+		p.From["abi"] = strings.TrimPrefix(p.From["abi"], "default+")
+	}
+	if file.Pinned != nil {
+		p.Pinned, p.From["pinned"] = file.Pinned, "file"
+	} else if built.Pinned != nil {
+		p.Pinned, p.From["pinned"] = built.Pinned, "builtin"
+	}
+	return p, nil
+}
+
+// showProfile prints the profile in the file schema, so a person or an installer can see
+// what was declared, and the output loads again as a profile (-host).
+func showProfile(out io.Writer, o options, p gmcpkg.HostProfile) error {
+	if o.json {
+		b, err := json.Marshal(map[string]any{"ok": true, "result": p})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "%s\n", b)
+		return err
+	}
+	b, _ := json.MarshalIndent(p, "", "  ")
+	_, err := fmt.Fprintf(out, "%s\n", b)
+	return err
 }

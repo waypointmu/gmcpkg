@@ -202,7 +202,8 @@ func (r *resolver) need(n Need, trail []string) (Lock, error) {
 func (r *resolver) provides(m Manifest, n Need, lang string) (version string, named bool) {
 	if m.ABI != nil && r.abi != nil && r.abi[m.ABI.Name] != m.ABI.Version {
 		if slices.ContainsFunc(m.Provides, func(p Provide) bool { return p.ID == n.ID && p.Lang == lang }) {
-			r.abiMiss = fmt.Sprintf("%s is built for %s %d, which this host does not have", m.ID, m.ABI.Name, m.ABI.Version)
+			r.abiMiss = fmt.Sprintf("%s is built for %s %d, which this host does not have (it provides %s); a host that has it declares it: -abi %s=%d on the command line, -platform waypointmu-client or waypointmu-engine for their own, Config.ABI in a program",
+				m.ID, m.ABI.Name, m.ABI.Version, describeABI(r.abi), m.ABI.Name, m.ABI.Version)
 		}
 		return "", false
 	}

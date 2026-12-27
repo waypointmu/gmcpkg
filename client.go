@@ -488,6 +488,7 @@ func (c *Client) verify(p *Package, src *Source, found *Standing) (Path, error) 
 			return Sole, nil
 		}
 		approved = !res.Lapsed
+		found.Certified = !res.Lapsed
 	}
 	// a game's certificate, checked against the address connected to
 	gameApproved, lapsed, err := c.gameApproval(p, src)
@@ -498,6 +499,7 @@ func (c *Client) verify(p *Package, src *Source, found *Standing) (Path, error) 
 		found.Ask = true
 		found.Warnings = append(found.Warnings, "the game's certificate has expired")
 	}
+	found.GameApproved = gameApproved
 	approved = approved || gameApproved
 	if !certificate && !gameApproved && c.Chain.Reserved(m.ID) {
 		return "", fmt.Errorf("%s is in a reserved namespace and is not signed for it", m.ID)

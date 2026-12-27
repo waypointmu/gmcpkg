@@ -54,6 +54,12 @@ type Change struct {
 	// published data and widget definitions, not their code. The question says so.
 	ReadsDataOf []string `json:"reads_data_of,omitempty"`
 
+	// GameSigned: the release is signed, and the certificate of the game connected to (at that very host:port, not
+	// through a relay) approves it, with nothing that calls for a question. Only for a release the game offered.
+	GameSigned bool `json:"game_signed,omitempty"`
+	// KeyChanged: another key signed it than the installed one, and no certificate or handover covers the change.
+	KeyChanged bool `json:"key_changed,omitempty"`
+
 	// Vouch is what the player is shown for a game-bound release: "vouched by game:host:port".
 	Vouch string `json:"vouch,omitempty"`
 
@@ -796,6 +802,8 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, rela
 	m.cache.put(from, o.Manifest, b)
 	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true, fromGame: !relayed}
 	it.change.Vouch = vouch
+	st := s.c.Standing(pkg)
+	it.change.GameSigned = !relayed && st.GameApproved && !st.Ask
 	if path == Trusted {
 		it.Path = Game
 	}
@@ -1024,6 +1032,10 @@ func (m *Manager) describe(d *disk, p *Pending, r *resolver, it *item) error {
 		if rec.Source != "" && rec.Source != it.Source {
 			p.Plan.Warnings = append(p.Plan.Warnings, fmt.Sprintf("%s moves away from source %s", man.ID, rec.Source))
 		}
+	}
+	if rec != nil && rec.Signer != "" && rec.Signer != c.Signer && d.Accepted[man.ID+"|"+c.Signer] != rec.Signer && !r.c.Standing(it.Package).Certified {
+		handed, err := rotated(it.Package, r.c.Revocations(), rec.Signer, c.Signer, r.c.Now())
+		c.KeyChanged = err != nil || !handed
 	}
 	// Code is a chosen entry or a library's modules.
 	c.HasCode = it.entry != nil || len(man.Provides) > 0

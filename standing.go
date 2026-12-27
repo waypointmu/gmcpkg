@@ -19,8 +19,12 @@ type Standing struct {
 	// ListExpired: there is no usable list in date, and approvals no longer remove the trust question.
 	ListExpired bool `json:"list_expired,omitempty"`
 	// ListMissing: there is no usable list at all.
-	ListMissing bool     `json:"list_missing,omitempty"`
-	Warnings    []string `json:"warnings,omitempty"`
+	ListMissing bool `json:"list_missing,omitempty"`
+	// GameApproved: the game's certificate, current and checked against the address connected to, approves the release.
+	GameApproved bool `json:"game_approved,omitempty"`
+	// Certified: the author's own certificate, current, covers the key that signed it.
+	Certified bool     `json:"certified,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
 }
 
 // Standing is what the last Verify of the release found.

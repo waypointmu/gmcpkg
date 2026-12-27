@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -346,6 +347,10 @@ func keepUnknown(now, was []byte) ([]byte, error) {
 	return json.MarshalIndent(n, "", " ")
 }
 
+// preKindID reports an id from before ids had a kind (owner/name). Ids starting with "_" are the
+// host's own packages (HostID) and are not that.
+func preKindID(id string) bool { return !idRe.MatchString(id) && !strings.HasPrefix(id, "_") }
+
 func parseState(b []byte) (*disk, error) {
 	d := &disk{}
 	if err := json.Unmarshal(b, d); err != nil {
@@ -355,6 +360,9 @@ func parseState(b []byte) (*disk, error) {
 		return nil, fmt.Errorf("state.json has unknown format %d", d.Format)
 	}
 	d.init()
+	// Records from before package ids had a kind (owner/name) name nothing that can be loaded or
+	// updated now: they are dropped, and the next save writes the state without them.
+	maps.DeleteFunc(d.Installed, func(_ string, r *Installed) bool { return preKindID(r.ID) })
 	return d, nil
 }
 

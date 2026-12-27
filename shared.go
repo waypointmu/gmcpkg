@@ -164,6 +164,8 @@ func ReadShared(dir string) (SharedIndex, error) {
 	if idx.Format == 0 {
 		idx.Format = 1
 	}
+	// entries from before ids had a kind are not packages any more (see parseState)
+	idx.Packages = slices.DeleteFunc(idx.Packages, func(e SharedEntry) bool { return preKindID(e.ID) })
 	sharedCache.Store(path, sharedCached{st, idx})
 	return idx, nil
 }

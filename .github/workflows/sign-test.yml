@@ -15,7 +15,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: CGO_ENABLED=0 go build -trimpath -o dist/gmcpkg-linux-amd64 ./cmd/gmcpkg
+      - run: |
+          CGO_ENABLED=0 go build -trimpath -o dist/gmcpkg-linux-amd64 ./cmd/gmcpkg
+          CGO_ENABLED=0 GOOS=windows go build -trimpath -o dist/gmcpkg-windows-amd64.exe ./cmd/gmcpkg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
@@ -43,17 +45,30 @@ jobs:
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: waypointmu-signing
           certificate-profile-name: windows-public-profile
-          files: ${{ github.workspace }}\dist\gmcpkg-linux-amd64
-          generate-pkcs7: true
-          pkcs7-options: DetachedSignedData
-          pkcs7-oid: 1.2.840.113549.1.7.1
+          files: ${{ github.workspace }}\dist\gmcpkg-windows-amd64.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
+      # The action cannot write a detached signature (it gives signtool /p7 no folder), so the Linux program is
+      # signed by calling the signtool and Azure library that the action has just installed.
+      - name: Sign the Linux program (detached signature)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = "$env:LOCALAPPDATA\ArtifactSigning"
+          $signtool = (Get-ChildItem $tools -Recurse -Filter signtool.exe | Where-Object FullName -like '*\x64\*' | Select-Object -First 1).FullName
+          $dlib = (Get-ChildItem $tools -Recurse -Filter Azure.CodeSigning.Dlib.dll | Where-Object FullName -like '*\x64\*' | Select-Object -First 1).FullName
+          @{ Endpoint = 'https://eus.codesigning.azure.net/'; CodeSigningAccountName = 'waypointmu-signing'; CertificateProfileName = 'windows-public-profile' } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP\sign.json"
+          New-Item -ItemType Directory -Force sig | Out-Null
+          & $signtool sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $dlib /dmdf "$env:RUNNER_TEMP\sign.json" /p7 sig /p7ce DetachedSignedData /p7co 1.2.840.113549.1.7.1 dist\gmcpkg-linux-amd64
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
+          $s = Get-AuthenticodeSignature dist\gmcpkg-windows-amd64.exe
+          "windows: $($s.Status) $($s.SignerCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { throw 'the Windows program is not validly signed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signature
-          path: dist/*.p7
+          path: sig/*
           if-no-files-found: error
   check:
     needs: sign

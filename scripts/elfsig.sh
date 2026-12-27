@@ -35,7 +35,7 @@ sign() { # file
   digest=$(openssl dgst -sha256 -binary "$1" | openssl base64 -A)
   id=$(printf '{"signatureAlgorithm":"RS256","digest":"%s"}' "$digest" |
     curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- "$api:sign?$version" | jq -r .id)
-  n=0
+  tries=0
   while :; do
     curl -fsS -H "Authorization: Bearer $token" "$api/sign/$id?$version" > "$tmp/answer"
     case $(jq -r .status "$tmp/answer") in
@@ -43,7 +43,7 @@ sign() { # file
       NotStarted | InProgress | Running) ;;
       *) die "signing failed: $(jq -r .status "$tmp/answer")" ;;
     esac
-    n=$((n + 1)); [ "$n" -lt 60 ] || die "signing timed out"; sleep 2
+    tries=$((tries + 1)); [ "$tries" -lt 60 ] || die "signing timed out"; sleep 2
   done
   {
     echo '-----BEGIN ELF SIGNATURE-----'

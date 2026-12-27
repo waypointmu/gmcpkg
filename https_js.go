@@ -67,7 +67,11 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 		if ce := ctx.Err(); ce != nil {
 			e = ce
 		}
-		return &url.Error{Op: "Get", URL: u.Redacted(), Err: e}
+		var ue *url.Error // it would name the whole address
+		if errors.As(e, &ue) {
+			e = ue.Err
+		}
+		return &url.Error{Op: "Get", URL: safeURL(u), Err: e}
 	}
 	if fetcher == nil {
 		return nil, failed(errNoFetcher)
@@ -88,18 +92,18 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 	}
 	switch {
 	case res.Status == 404:
-		return nil, fmt.Errorf("%s: %w", u.Redacted(), fs.ErrNotExist)
+		return nil, fmt.Errorf("%s: %w", safeURL(u), fs.ErrNotExist)
 	case res.Status != 200:
-		return nil, fmt.Errorf("%s: %s", u.Redacted(), strings.TrimSpace(strconv.Itoa(res.Status)+" "+res.StatusText))
+		return nil, fmt.Errorf("%s: %s", safeURL(u), strings.TrimSpace(strconv.Itoa(res.Status)+" "+res.StatusText))
 	case res.ContentLength > int64(max):
-		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
+		return nil, fmt.Errorf("%s: larger than %d bytes", safeURL(u), max)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, int64(max)+1))
 	if err != nil {
 		return nil, failed(err)
 	}
 	if len(b) > max {
-		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
+		return nil, fmt.Errorf("%s: larger than %d bytes", safeURL(u), max)
 	}
 	return b, nil
 }

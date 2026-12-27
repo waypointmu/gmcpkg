@@ -43,7 +43,7 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 			return errors.New("too many redirects")
 		}
 		if r.URL.Scheme != "https" {
-			return fmt.Errorf("refused a redirect to %s: not https", r.URL.Redacted())
+			return fmt.Errorf("refused a redirect to %s: not https", safeURL(r.URL))
 		}
 		if !slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(h, r.URL.Hostname()) }) {
 			return fmt.Errorf("refused a redirect to another host, %s", r.URL.Hostname())
@@ -59,23 +59,27 @@ func fetchURL(ctx context.Context, o HTTPOptions, raw string, max int) ([]byte, 
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		var ue *url.Error // it names the whole address
+		if errors.As(err, &ue) {
+			err = &url.Error{Op: ue.Op, URL: safeURL(u), Err: ue.Err}
+		}
 		return nil, err
 	}
 	defer res.Body.Close()
 	switch {
 	case res.StatusCode == http.StatusNotFound:
-		return nil, fmt.Errorf("%s: %w", u.Redacted(), fs.ErrNotExist)
+		return nil, fmt.Errorf("%s: %w", safeURL(u), fs.ErrNotExist)
 	case res.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%s: %s", u.Redacted(), res.Status)
+		return nil, fmt.Errorf("%s: %s", safeURL(u), res.Status)
 	case res.ContentLength > int64(max):
-		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
+		return nil, fmt.Errorf("%s: larger than %d bytes", safeURL(u), max)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, int64(max)+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(b) > max {
-		return nil, fmt.Errorf("%s: larger than %d bytes", u.Redacted(), max)
+		return nil, fmt.Errorf("%s: larger than %d bytes", safeURL(u), max)
 	}
 	return b, nil
 }

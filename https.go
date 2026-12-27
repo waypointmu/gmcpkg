@@ -17,12 +17,20 @@ import (
 func checkHTTPS(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("not an https address") // the parser's error would carry the whole of it
 	}
 	if u.Scheme != "https" || u.Host == "" || u.User != nil {
-		return nil, fmt.Errorf("not an https address: %s", u.Redacted())
+		return nil, fmt.Errorf("not an https address: %s", safeURL(u))
 	}
 	return u, nil
+}
+
+// safeURL is u as a message may give it: without the user, the query or the fragment, any of which
+// may be what lets its holder in (a game's signed link).
+func safeURL(u *url.URL) string {
+	c := *u
+	c.User, c.RawQuery, c.ForceQuery, c.Fragment, c.RawFragment = nil, "", false, "", ""
+	return c.String()
 }
 
 // githubAssetHosts are where github.com sends a release asset download (the "actions" domains of

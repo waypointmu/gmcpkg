@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,8 +67,11 @@ type Change struct {
 	Source     string `json:"source,omitempty"`
 	File       string `json:"file,omitempty"`
 	Dependency bool   `json:"dependency,omitempty"`
-	Alongside  bool   `json:"alongside,omitempty"` // the installed version stays
-	Replaces   string `json:"replaces,omitempty"`  // a retired-format record it takes over from
+	// ListProblem: why the trust list cannot be gone by, when that is what keeps an offered release from counting
+	// as approved. A host says this rather than blame the release's certificate.
+	ListProblem string `json:"list_problem,omitempty"`
+	Alongside   bool   `json:"alongside,omitempty"` // the installed version stays
+	Replaces    string `json:"replaces,omitempty"`  // a retired-format record it takes over from
 	// Takeover is set when the installed package came from someone else (or is replaced):
 	// what Approval.TakeOver would hand to this one.
 	Takeover *Takeover `json:"takeover,omitempty"`
@@ -800,10 +804,18 @@ func (m *Manager) openOffer(ctx context.Context, s *session, origin string, rela
 	path = s.c.offerPath(pkg, path)
 	s.c.State.Releases[key] = pkg.SHA
 	m.cache.put(from, o.Manifest, b)
-	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true, fromGame: !relayed}
-	it.change.Vouch = vouch
 	st := s.c.Standing(pkg)
-	it.change.GameSigned = !relayed && st.GameApproved && !st.Ask
+	// Through a relay the game's certificate is still checked here, against the address the relay recorded it
+	// connected to (the caller's origin): a release it approves counts as the game's own, as on a direct
+	// connection. With no recorded address nothing is approved.
+	_, port, splitErr := net.SplitHostPort(origin)
+	approved := st.GameApproved && !st.Ask && splitErr == nil && port != ""
+	it := &item{planned: &planned{Step: Step{Package: pkg, Archive: b, Path: path}}, origin: from, explicit: true, fromGame: !relayed || approved}
+	it.change.Vouch = vouch
+	it.change.GameSigned = approved
+	if st.ListExpired {
+		it.change.ListProblem = s.c.listProblem()
+	}
 	if path == Trusted {
 		it.Path = Game
 	}

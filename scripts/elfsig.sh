@@ -4,10 +4,11 @@
 # (RSA, SHA-256, over the program) followed by the PEM certificates that Azure Artifact Signing signed with.
 #   elfsig.sh sign   FILE              sign FILE and put the signature inside it (needs `az login`)
 #   elfsig.sh split  FILE OUTDIR       write OUTDIR/program, signature.bin and chain.pem
-#   elfsig.sh verify FILE ROOT.pem     check that FILE is unchanged and signed by us
+#   elfsig.sh verify FILE [ROOT.pem]   check that FILE is unchanged and signed by us
 set -eu
 MAGIC=WPMUSIG1
-signer=${ELFSIG_SIGNER:-CN=Rick Bird}
+# the code Artifact Signing puts in every certificate of our verified identity (the certificates change every few days)
+publisher=${ELFSIG_PUBLISHER:-1.3.6.1.4.1.311.97.259263392.563377701.452804647.716827516}
 api=${ELFSIG_ENDPOINT:-https://eus.codesigning.azure.net}/codesigningaccounts/${ELFSIG_ACCOUNT:-waypointmu-signing}/certificateprofiles/${ELFSIG_PROFILE:-windows-public-profile}
 version=api-version=2024-06-15
 die() { echo "elfsig: $*" >&2; exit 1; }
@@ -60,16 +61,16 @@ case ${1:-} in
   split) mkdir -p "$3"; split "$2" "$3" ;;
   verify)
     split "$2" "$tmp"
-    # the signing certificate is the one in the bundle that carries our name
+    root=${3:-$(dirname "$0")/signing-root.pem}
+    # the signing certificate is the one in the bundle that carries our publisher code
     awk -v d="$tmp" '/BEGIN CERTIFICATE/{n++} n{print > (d "/cert" n ".pem")}' "$tmp/chain.pem"
     leaf=
     for c in "$tmp"/cert*.pem; do
-      who=$(openssl x509 -in "$c" -noout -subject -nameopt RFC2253)
-      case ",${who#subject=}," in *",$signer,"*) leaf=$c ;; esac
+      if openssl x509 -in "$c" -noout -ext extendedKeyUsage | tr ',' '\n' | tr -d ' ' | grep -qx "$publisher"; then leaf=$c; fi
     done
-    [ -n "$leaf" ] || die "$2: not signed by $signer"
+    [ -n "$leaf" ] || die "$2: not signed by us"
     # Azure's signing certificates live for days, so the date is not checked; the chain to the root is.
-    openssl verify -no_check_time -purpose any -CAfile "$3" -untrusted "$tmp/chain.pem" "$leaf" > /dev/null || die "$2: certificate does not lead to the trusted root"
+    openssl verify -no_check_time -purpose any -CAfile "$root" -untrusted "$tmp/chain.pem" "$leaf" > /dev/null || die "$2: certificate does not lead to the trusted root"
     openssl x509 -in "$leaf" -noout -pubkey > "$tmp/public.pem"
     openssl dgst -sha256 -verify "$tmp/public.pem" -signature "$tmp/signature.bin" "$tmp/program" > /dev/null || die "$2: BAD signature"
     echo "$2: genuine, $(openssl x509 -in "$leaf" -noout -subject -nameopt RFC2253)" ;;

@@ -25,13 +25,10 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Sign, run, show the certificates, check
+      - name: Sign, run, check with openssl and with gmcpkg
         run: |
           scripts/elfsig.sh sign dist/gmcpkg-linux-amd64
           dist/gmcpkg-linux-amd64 --version
           scripts/elfsig.sh split dist/gmcpkg-linux-amd64 parts
-          awk '/BEGIN/{n++} n{print > ("c" n ".pem")}' parts/chain.pem
-          for c in c*.pem; do openssl x509 -in "$c" -noout -subject -issuer -fingerprint -sha256 -ext extendedKeyUsage; done
-          # the last certificate of the bundle stands in as the root for this test
-          last=$(ls c*.pem | sort -V | tail -1); cat "$last"
-          scripts/elfsig.sh verify dist/gmcpkg-linux-amd64 "$last"
+          scripts/elfsig.sh verify dist/gmcpkg-linux-amd64
+          dist/gmcpkg-linux-amd64 verify-binary dist/gmcpkg-linux-amd64

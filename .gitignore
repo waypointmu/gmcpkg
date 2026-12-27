@@ -16,3 +16,7 @@ dist/
 !testdata/trust2/keys/
 !testdata/trust2/keys/*.json
 !testdata/trust2/**/*.mudcpk
+
+# the public root certificate our program signatures lead to
+!/cmd/gmcpkg/signing-root.pem
+!/scripts/signing-root.pem

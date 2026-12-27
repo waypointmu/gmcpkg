@@ -44,6 +44,7 @@ const usage = `usage:
   gmcpkg cert-check -root R -cert C -key K -id ID [-revocations FILE]
   gmcpkg revoke  -key ROOTKEY -target KEYID [-reason compromised] -out revocation.json
   gmcpkg verify  -root root-1.json FILE.mudcpk...
+  gmcpkg verify-binary FILE...            (is this Linux program ours and unchanged)
 ` + trustUsage + `
 ` + webUsage + `
 Set GMCPKG_PASSPHRASE to encrypt new keys and to open encrypted ones.
@@ -132,6 +133,9 @@ func run(args []string) error {
 	}
 	if cmd == "sign-record" || cmd == "verify-record" {
 		return recordCommand(cmd, args[1:])
+	}
+	if cmd == "verify-binary" {
+		return verifyBinaryCommand(args[1:])
 	}
 	if cmd == "host" {
 		os.Exit(hostMain(args[1:], os.Stdout, os.Stderr, os.Stdin))

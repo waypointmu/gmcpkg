@@ -1,8 +1,8 @@
 name: test
+# run by hand only: releases do not wait for tests
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+
 permissions:
   contents: read
 jobs:

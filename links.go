@@ -104,18 +104,26 @@ type publisher struct {
 func publisherIn(c *Client, r release) (publisher, LinkReason) {
 	was := c.present
 	c.present = r.present
-	defer func() { c.present = was }()
-	return publisherOf(c, r.pkg, r.unverified, r.listed)
+	// as when it is loaded: an expired certificate does not stop what the player had said yes to
+	ran := c.installed
+	c.installed = r.runApproved
+	defer func() { c.present, c.installed = was, ran }()
+	return publisherOf(c, r.pkg, r.unverified, r.listed, r.origin)
 }
 
 // publisherOf reads a release's publisher. This is where it is decided that unsigned and
 // unverified releases have none (ADR 0003, Q1). listed says a certified repository vouches
-// for the release, as when rights are checked.
-func publisherOf(c *Client, p *Package, unverified, listed bool) (publisher, LinkReason) {
+// for the release, as when rights are checked. origin is where the release came from: a game's
+// approval of its package counts only against that game's address.
+func publisherOf(c *Client, p *Package, unverified, listed bool, origin string) (publisher, LinkReason) {
 	if _, signed := p.Records["author"]; unverified || !signed {
 		return publisher{}, LinkUnsigned
 	}
-	path, err := c.Verify(p, &Source{certified: listed})
+	src := &Source{certified: listed}
+	if strings.HasPrefix(origin, "game:") {
+		src.pin = origin
+	}
+	path, err := c.Verify(p, src)
 	if err != nil {
 		return publisher{}, LinkBadSignature
 	}
@@ -153,10 +161,12 @@ type release struct {
 	unverified, listed bool
 	local              bool // from the player's own file or folder
 	present            bool // installed now
+	origin             string
+	runApproved        bool // the player said it may run
 }
 
 func releaseOf(r *Installed, pkg *Package) release {
-	return release{pkg, r.Path == Developer || r.Foreign != nil || strings.HasPrefix(r.Origin, "unverified:"), r.Listed, r.Local, true}
+	return release{pkg, r.Path == Developer || r.Foreign != nil || strings.HasPrefix(r.Origin, "unverified:"), r.Listed, r.Local, true, r.Origin, r.RunApproved}
 }
 
 // ownWork is an unsigned release the player loaded from this machine. In
@@ -298,7 +308,7 @@ func (m *Manager) warnLinks(d *disk, p *Pending) error {
 		planned[recordKey(it.change.World, it.change.ID)] = it
 	}
 	of := func(it *item) release {
-		return release{it.Package, it.Path == Developer || strings.HasPrefix(it.origin, "unverified:"), it.listed, it.local, false}
+		return release{it.Package, it.Path == Developer || strings.HasPrefix(it.origin, "unverified:"), it.listed, it.local, false, it.origin, false}
 	}
 	installed := func(r *Installed) (release, error) {
 		pkg, _, err := m.stored(r)

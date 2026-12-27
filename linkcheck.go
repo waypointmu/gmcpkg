@@ -76,7 +76,7 @@ func wouldLink(id string, s Signing, dependency *Package) LinkReason {
 	}
 	c := NewClient(s.Chain, "", "")
 	c.Now = func() time.Time { return s.Now }
-	theirs, why := publisherOf(c, dependency, false, false)
+	theirs, why := publisherOf(c, dependency, false, false, "")
 	if why != "" {
 		return why
 	}

@@ -3,6 +3,7 @@
 # Linux ignores the extra bytes, so the program runs as before. The block is text: a PEM "WPMU SIGNATURE"
 # (RSA, SHA-256, over the program) followed by the PEM certificates that Azure Artifact Signing signed with.
 #   elfsig.sh sign   FILE              sign FILE and put the signature inside it (needs `az login`)
+#   elfsig.sh release DIR              sign every Linux (ELF) program in DIR, also those inside its .tar.gz files
 #   elfsig.sh split  FILE OUTDIR       write OUTDIR/program, signature.bin and chain.pem
 #   elfsig.sh verify FILE [ROOT.pem]   check that FILE is unchanged and signed by us
 set -eu
@@ -56,8 +57,33 @@ sign() { # file
   cat "$tmp/block" >> "$1"; printf '%08x%s' "$len" "$MAGIC" >> "$1"
 }
 
+is_elf() { [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' ')" = 7f454c46 ]; }
+
+sign_tree() { # every unsigned ELF file under $1 (links are left as they are)
+  find "$1" -type f > "$tmp/list.$2"
+  while IFS= read -r f; do
+    if is_elf "$f" && ! signed "$f"; then sign "$f"; echo "signed $f"; fi
+  done < "$tmp/list.$2"
+}
+
+release() { # dir
+  n=0
+  for a in "$1"/*.tar.gz; do
+    [ -f "$a" ] || continue
+    n=$((n + 1)); mkdir "$tmp/x$n"
+    tar -C "$tmp/x$n" -xzf "$a"
+    sign_tree "$tmp/x$n" "$n"
+    # shellcheck disable=SC2046
+    tar -C "$tmp/x$n" -czf "$a" $(ls -A "$tmp/x$n")
+  done
+  for f in "$1"/*; do
+    if [ -f "$f" ] && is_elf "$f" && ! signed "$f"; then sign "$f"; echo "signed $f"; fi
+  done
+}
+
 case ${1:-} in
   sign) sign "$2" ;;
+  release) release "$2" ;;
   split) mkdir -p "$3"; split "$2" "$3" ;;
   verify)
     split "$2" "$tmp"
@@ -74,5 +100,5 @@ case ${1:-} in
     openssl x509 -in "$leaf" -noout -pubkey > "$tmp/public.pem"
     openssl dgst -sha256 -verify "$tmp/public.pem" -signature "$tmp/signature.bin" "$tmp/program" > /dev/null || die "$2: BAD signature"
     echo "$2: genuine, $(openssl x509 -in "$leaf" -noout -subject -nameopt RFC2253)" ;;
-  *) die "usage: elfsig.sh sign|split|verify" ;;
+  *) die "usage: elfsig.sh sign|release|split|verify" ;;
 esac

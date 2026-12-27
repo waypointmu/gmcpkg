@@ -135,6 +135,11 @@ func OpenManager(cfg Config) (*Manager, error) {
 	if _, err := m.chain(d); err != nil {
 		return nil, fmt.Errorf("root chain: %w", err)
 	}
+	if d.upgrading {
+		if err := m.finishUpgrade(d.dropped); err != nil {
+			return nil, err
+		}
+	}
 	m.sweep()
 	return m, nil
 }
@@ -178,6 +183,14 @@ type disk struct {
 	Accepted  map[string]string            `json:"accepted_keys,omitempty"` // id|new key -> the key the player replaced
 	Certified []string                     `json:"certified_namespaces,omitempty"`
 	Lines     map[string]string            `json:"default_lines,omitempty"` // library name -> line the player chose
+
+	// Upgraded is the last one-time upgrade done to this folder (upgradeKinds).
+	Upgraded int `json:"upgraded,omitempty"`
+	// SavedBy is the version of each program that last wrote this folder: platform -> version.
+	SavedBy map[string]string `json:"saved_by,omitempty"`
+
+	upgrading bool     // parseState just upgraded what the file holds: it is not written yet
+	dropped   []string // ids that upgrade left out: their files are still there
 }
 
 func (d *disk) init() {
@@ -245,6 +258,7 @@ func (m *Manager) load() (*disk, error) {
 		}
 		return d, nil
 	}
+	d.Upgraded = upgradeKinds // a new folder has nothing to upgrade
 	d.init()
 	return d, nil
 }
@@ -277,6 +291,10 @@ func (m *Manager) update(fn func(*disk) error) error {
 }
 
 func (m *Manager) save(d *disk) error {
+	if d.SavedBy == nil {
+		d.SavedBy = map[string]string{}
+	}
+	d.SavedBy[m.cfg.Platform] = m.cfg.Version
 	b, err := json.MarshalIndent(d, "", " ")
 	if err != nil {
 		return err

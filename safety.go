@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -290,6 +292,25 @@ func (m *Manager) sweep() {
 	}
 }
 
+// ownerName is a folder name the store can have had for an owner before ids had a kind.
+var ownerName = regexp.MustCompile(`^` + namePart + `$`)
+
+// finishUpgrade writes the upgraded state and removes the files of the records left out. Their
+// data and settings stay. Ids with a kind are stored under "kind+owner", which no old owner can be.
+func (m *Manager) finishUpgrade(ids []string) error {
+	if err := m.update(func(*disk) error { return nil }); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if owner, _, _ := strings.Cut(id, "/"); ownerName.MatchString(owner) {
+			if err := os.RemoveAll(m.path("store", owner)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // members are the JSON member names of a struct.
 func members(v any) map[string]bool {
 	out := map[string]bool{}
@@ -347,6 +368,31 @@ func keepUnknown(now, was []byte) ([]byte, error) {
 	return json.MarshalIndent(n, "", " ")
 }
 
+// upgradeKinds is the one-time upgrade to package ids with a kind. A folder that has had it is not
+// looked over again.
+const upgradeKinds = 1
+
+// dropPreKind takes out everything recorded under an id from before ids had a kind (owner/name): it
+// names nothing that can be loaded or updated now. It runs before init, which claims data for records.
+func (d *disk) dropPreKind() {
+	found := map[string]bool{}
+	old := func(id string) bool {
+		if preKindID(id) {
+			found[id] = true
+			return true
+		}
+		return false
+	}
+	maps.DeleteFunc(d.Installed, func(_ string, r *Installed) bool { return r != nil && old(r.ID) })
+	maps.DeleteFunc(d.Spaces, func(id string, _ map[string]string) bool { return old(id) })
+	maps.DeleteFunc(d.Files, func(id, _ string) bool { return old(id) })
+	maps.DeleteFunc(d.Grants, func(key string, _ map[string]bool) bool {
+		parts := strings.Split(key, "\x00")
+		return len(parts) == 3 && old(parts[1])
+	})
+	d.dropped = slices.Sorted(maps.Keys(found))
+}
+
 // preKindID reports an id from before ids had a kind (owner/name). Ids starting with "_" are the
 // host's own packages (HostID) and are not that.
 func preKindID(id string) bool { return !idRe.MatchString(id) && !strings.HasPrefix(id, "_") }
@@ -359,10 +405,11 @@ func parseState(b []byte) (*disk, error) {
 	if d.Format != 1 {
 		return nil, fmt.Errorf("state.json has unknown format %d", d.Format)
 	}
+	if d.Upgraded < upgradeKinds {
+		d.dropPreKind()
+		d.Upgraded, d.upgrading = upgradeKinds, true
+	}
 	d.init()
-	// Records from before package ids had a kind (owner/name) name nothing that can be loaded or
-	// updated now: they are dropped, and the next save writes the state without them.
-	maps.DeleteFunc(d.Installed, func(_ string, r *Installed) bool { return preKindID(r.ID) })
 	return d, nil
 }
 

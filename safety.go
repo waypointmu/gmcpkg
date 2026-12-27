@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -295,22 +296,6 @@ func (m *Manager) sweep() {
 // ownerName is a folder name the store can have had for an owner before ids had a kind.
 var ownerName = regexp.MustCompile(`^` + namePart + `$`)
 
-// finishUpgrade writes the upgraded state and removes the files of the records left out. Their
-// data and settings stay. Ids with a kind are stored under "kind+owner", which no old owner can be.
-func (m *Manager) finishUpgrade(ids []string) error {
-	if err := m.update(func(*disk) error { return nil }); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if owner, _, _ := strings.Cut(id, "/"); ownerName.MatchString(owner) {
-			if err := os.RemoveAll(m.path("store", owner)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // members are the JSON member names of a struct.
 func members(v any) map[string]bool {
 	out := map[string]bool{}
@@ -368,13 +353,69 @@ func keepUnknown(now, was []byte) ([]byte, error) {
 	return json.MarshalIndent(n, "", " ")
 }
 
-// upgradeKinds is the one-time upgrade to package ids with a kind. A folder that has had it is not
-// looked over again.
-const upgradeKinds = 1
+// upgradedIn is the client release that moved package ids to <kind>/<owner>/<package>: a folder last
+// written by an older one, or never marked, is upgraded.
+const upgradedIn = "0.4.7.0"
+
+var releaseRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-[a-z]+\.(\d+))?`)
+
+// appVersion is a release as the folder records it: "0.4.7-beta.1" is "0.4.7.1". "" when v is no release.
+func appVersion(v string) string {
+	p := releaseRe.FindStringSubmatch(v)
+	if p == nil {
+		return ""
+	}
+	if p[4] == "" {
+		p[4] = "0"
+	}
+	return strings.Join(p[1:], ".")
+}
+
+// versionBefore compares two recorded versions, part by part as numbers. No version is before any.
+func versionBefore(a, b string) bool {
+	parts := func(v string) (out []int) {
+		for _, s := range strings.Split(v, ".") {
+			n, _ := strconv.Atoi(s)
+			out = append(out, n)
+		}
+		return out
+	}
+	return slices.Compare(parts(a), parts(b)) < 0
+}
+
+// upgrade brings a folder an older client wrote up to date, once: what is recorded under old ids is
+// wiped, with its files, and the folder is marked with this client's version. Data and settings stay.
+func (m *Manager) upgrade(was *disk) error {
+	if appVersion(m.cfg.AppVersion) == "" || !versionBefore(was.AppVersion, upgradedIn) {
+		return nil
+	}
+	if _, err := os.Stat(m.path("state.json")); errors.Is(err, fs.ErrNotExist) {
+		return nil // a new folder: its first save marks it
+	}
+	var dropped []string
+	if err := m.update(func(d *disk) error {
+		dropped = d.dropPreKind()
+		return nil
+	}); err != nil {
+		return err
+	}
+	m.upgraded = true
+	for _, id := range dropped {
+		if owner, _, _ := strings.Cut(id, "/"); ownerName.MatchString(owner) {
+			if err := os.RemoveAll(m.path("store", owner)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Upgraded reports that opening the folder upgraded it, for a client with more of its own to clean up.
+func (m *Manager) Upgraded() bool { return m.upgraded }
 
 // dropPreKind takes out everything recorded under an id from before ids had a kind (owner/name): it
-// names nothing that can be loaded or updated now. It runs before init, which claims data for records.
-func (d *disk) dropPreKind() {
+// names nothing that can be loaded or updated now. It returns those ids.
+func (d *disk) dropPreKind() []string {
 	found := map[string]bool{}
 	old := func(id string) bool {
 		if preKindID(id) {
@@ -390,7 +431,7 @@ func (d *disk) dropPreKind() {
 		parts := strings.Split(key, "\x00")
 		return len(parts) == 3 && old(parts[1])
 	})
-	d.dropped = slices.Sorted(maps.Keys(found))
+	return slices.Sorted(maps.Keys(found))
 }
 
 // preKindID reports an id from before ids had a kind (owner/name). Ids starting with "_" are the
@@ -404,10 +445,6 @@ func parseState(b []byte) (*disk, error) {
 	}
 	if d.Format != 1 {
 		return nil, fmt.Errorf("state.json has unknown format %d", d.Format)
-	}
-	if d.Upgraded < upgradeKinds {
-		d.dropPreKind()
-		d.Upgraded, d.upgrading = upgradeKinds, true
 	}
 	d.init()
 	return d, nil

@@ -1,13 +1,13 @@
 #!/bin/sh
-# A signature carried inside a Linux program: [program][signature block][8 hex digits: its length][WPMUSIG1].
-# Linux ignores the extra bytes, so the program runs as before. The block is text: a PEM "WPMU SIGNATURE"
+# A signature carried inside a Linux program: [program][signature block][8 hex digits: its length][ELFSIG01].
+# Linux ignores the extra bytes, so the program runs as before. The block is text: a PEM "ELF SIGNATURE"
 # (RSA, SHA-256, over the program) followed by the PEM certificates that Azure Artifact Signing signed with.
 #   elfsig.sh sign   FILE              sign FILE and put the signature inside it (needs `az login`)
 #   elfsig.sh release DIR              sign every Linux (ELF) program in DIR, also those inside its .tar.gz files
 #   elfsig.sh split  FILE OUTDIR       write OUTDIR/program, signature.bin and chain.pem
 #   elfsig.sh verify FILE [ROOT.pem]   check that FILE is unchanged and signed by us
 set -eu
-MAGIC=WPMUSIG1
+MAGIC=ELFSIG01
 # the code Artifact Signing puts in every certificate of our verified identity (the certificates change every few days)
 publisher=${ELFSIG_PUBLISHER:-1.3.6.1.4.1.311.97.259263392.563377701.452804647.716827516}
 api=${ELFSIG_ENDPOINT:-https://eus.codesigning.azure.net}/codesigningaccounts/${ELFSIG_ACCOUNT:-waypointmu-signing}/certificateprofiles/${ELFSIG_PROFILE:-windows-public-profile}
@@ -25,7 +25,7 @@ split() { # file outdir
   [ "$len" -gt 0 ] && [ "$len" -le $((total - 16)) ] || die "$1: damaged signature length"
   head -c $((total - 16 - len)) "$1" > "$2/program"
   tail -c $((len + 16)) "$1" | head -c "$len" > "$2/block"
-  sed -n '/BEGIN WPMU SIGNATURE/,/END WPMU SIGNATURE/p' "$2/block" | sed '/-----/d' | openssl base64 -d > "$2/signature.bin"
+  sed -n '/BEGIN ELF SIGNATURE/,/END ELF SIGNATURE/p' "$2/block" | sed '/-----/d' | openssl base64 -d > "$2/signature.bin"
   sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$2/block" > "$2/chain.pem"
 }
 
@@ -46,9 +46,9 @@ sign() { # file
     n=$((n + 1)); [ "$n" -lt 60 ] || die "signing timed out"; sleep 2
   done
   {
-    echo '-----BEGIN WPMU SIGNATURE-----'
+    echo '-----BEGIN ELF SIGNATURE-----'
     jq -r .result.signature "$tmp/answer" | tr -d '\r\n' | fold -w 64; echo
-    echo '-----END WPMU SIGNATURE-----'
+    echo '-----END ELF SIGNATURE-----'
     # the service answers with base64 of a base64 PKCS#7 certificate bundle
     jq -r .result.signingCertificate "$tmp/answer" | openssl base64 -d -A | tr -d '\r\n' | openssl base64 -d -A |
       openssl pkcs7 -inform DER -print_certs | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p'

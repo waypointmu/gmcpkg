@@ -44,7 +44,7 @@ func TestCheckBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := append(pem.EncodeToMemory(&pem.Block{Type: "WPMU SIGNATURE", Bytes: sig}), signer...)
+	block := append(pem.EncodeToMemory(&pem.Block{Type: "ELF SIGNATURE", Bytes: sig}), signer...)
 	signed := fmt.Appendf(append(bytes.Clone(program), block...), "%08x%s", len(block), binSigMagic)
 
 	if who, err := checkBinary(signed, root, publisherEKU); err != nil || who != "CN=us" {

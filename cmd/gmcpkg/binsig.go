@@ -1,7 +1,7 @@
 package main
 
 // verify-binary: checks the signature carried inside one of our Linux programs, as scripts/elfsig.sh writes it:
-// [program][PEM "WPMU SIGNATURE" and certificates][8 hex digits: that block's length]["WPMUSIG1"].
+// [program][PEM "ELF SIGNATURE" and certificates][8 hex digits: that block's length]["ELFSIG01"].
 // Azure Artifact Signing made the signature (RSA, SHA-256, over the program).
 
 import (
@@ -29,7 +29,7 @@ var signingRoot []byte
 // certificates themselves change every few days.
 var publisherEKU = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 97, 259263392, 563377701, 452804647, 716827516}
 
-const binSigMagic = "WPMUSIG1"
+const binSigMagic = "ELFSIG01"
 
 // checkBinary returns the signer's name if data is an unchanged program signed by publisher under root.
 func checkBinary(data, rootPEM []byte, publisher asn1.ObjectIdentifier) (string, error) {
@@ -52,7 +52,7 @@ func checkBinary(data, rootPEM []byte, publisher asn1.ObjectIdentifier) (string,
 			break
 		}
 		switch b.Type {
-		case "WPMU SIGNATURE":
+		case "ELF SIGNATURE":
 			sig = b.Bytes
 		case "CERTIFICATE":
 			c, err := x509.ParseCertificate(b.Bytes)

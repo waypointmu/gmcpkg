@@ -1,0 +1,88 @@
+# Run by hand. Proves that Azure Artifact Signing can sign a Linux program and that the signature, carried inside
+# the file, checks out. Publishes nothing.
+name: sign-test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -trimpath -o dist/gmcpkg-linux-amd64 ./cmd/gmcpkg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: dist/*
+          if-no-files-found: error
+  sign:
+    needs: build
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: dist
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: waypointmu-signing
+          certificate-profile-name: windows-public-profile
+          files: ${{ github.workspace }}\dist\gmcpkg-linux-amd64
+          generate-pkcs7: true
+          pkcs7-options: DetachedSignedData
+          pkcs7-oid: 1.2.840.113549.1.7.1
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: dist/*.p7
+          if-no-files-found: error
+  check:
+    needs: sign
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - name: Put the signature inside, run the program, show the certificate chain
+        run: |
+          cd dist
+          chmod +x gmcpkg-linux-amd64
+          sig=$(ls *.p7)
+          ../scripts/elfsig.sh attach gmcpkg-linux-amd64 "$sig"
+          ./gmcpkg-linux-amd64 --version
+          ../scripts/elfsig.sh split gmcpkg-linux-amd64 parts
+          cmp parts/program <(head -c "$(wc -c < parts/program)" gmcpkg-linux-amd64)
+          openssl pkcs7 -inform DER -in "$sig" -print_certs -noout
+          openssl pkcs7 -inform DER -in "$sig" -print_certs | awk '/BEGIN/{n++} n{print > ("c" n ".pem")}'
+          for c in c*.pem; do openssl x509 -in "$c" -noout -subject -issuer -fingerprint -sha256; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result
+          path: dist/*

@@ -1,39 +1,77 @@
 #!/bin/sh
-# A signature carried inside a program file: [program][PKCS#7 signature][8 hex digits: its length][WPMUSIG1].
-# Linux ignores the extra bytes, so the program runs as before.
-#   elfsig.sh attach FILE SIGNATURE    put a detached signature inside FILE
-#   elfsig.sh split  FILE OUTDIR       write OUTDIR/program and OUTDIR/signature.p7
+# A signature carried inside a Linux program: [program][signature block][8 hex digits: its length][WPMUSIG1].
+# Linux ignores the extra bytes, so the program runs as before. The block is text: a PEM "WPMU SIGNATURE"
+# (RSA, SHA-256, over the program) followed by the PEM certificates that Azure Artifact Signing signed with.
+#   elfsig.sh sign   FILE              sign FILE and put the signature inside it (needs `az login`)
+#   elfsig.sh split  FILE OUTDIR       write OUTDIR/program, signature.bin and chain.pem
 #   elfsig.sh verify FILE ROOT.pem     check that FILE is unchanged and signed by us
 set -eu
 MAGIC=WPMUSIG1
 signer=${ELFSIG_SIGNER:-CN=Rick Bird}
+api=${ELFSIG_ENDPOINT:-https://eus.codesigning.azure.net}/codesigningaccounts/${ELFSIG_ACCOUNT:-waypointmu-signing}/certificateprofiles/${ELFSIG_PROFILE:-windows-public-profile}
+version=api-version=2024-06-15
 die() { echo "elfsig: $*" >&2; exit 1; }
 signed() { [ "$(tail -c 8 "$1")" = "$MAGIC" ]; }
-split() {
+openssl version | grep -q '^OpenSSL ' || die "needs OpenSSL, not $(openssl version)"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+
+split() { # file outdir
   signed "$1" || die "$1 carries no signature"
   hex=$(tail -c 16 "$1" | head -c 8)
   case $hex in *[!0-9a-f]*) die "$1: damaged signature length" ;; esac
   len=$((0x$hex)); total=$(($(wc -c < "$1")))
   [ "$len" -gt 0 ] && [ "$len" -le $((total - 16)) ] || die "$1: damaged signature length"
   head -c $((total - 16 - len)) "$1" > "$2/program"
-  tail -c $((len + 16)) "$1" | head -c "$len" > "$2/signature.p7"
+  tail -c $((len + 16)) "$1" | head -c "$len" > "$2/block"
+  sed -n '/BEGIN WPMU SIGNATURE/,/END WPMU SIGNATURE/p' "$2/block" | sed '/-----/d' | openssl base64 -d > "$2/signature.bin"
+  sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' "$2/block" > "$2/chain.pem"
 }
+
+sign() { # file
+  signed "$1" && die "$1 is already signed"
+  token=$(az account get-access-token --resource https://codesigning.azure.net --query accessToken -o tsv)
+  digest=$(openssl dgst -sha256 -binary "$1" | openssl base64 -A)
+  id=$(printf '{"signatureAlgorithm":"RS256","digest":"%s"}' "$digest" |
+    curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @- "$api:sign?$version" | jq -r .id)
+  n=0
+  while :; do
+    curl -fsS -H "Authorization: Bearer $token" "$api/sign/$id?$version" > "$tmp/answer"
+    case $(jq -r .status "$tmp/answer") in
+      Succeeded) break ;;
+      NotStarted | InProgress | Running) ;;
+      *) die "signing failed: $(jq -r .status "$tmp/answer")" ;;
+    esac
+    n=$((n + 1)); [ "$n" -lt 60 ] || die "signing timed out"; sleep 2
+  done
+  {
+    echo '-----BEGIN WPMU SIGNATURE-----'
+    jq -r .result.signature "$tmp/answer" | tr -d '\r\n' | fold -w 64; echo
+    echo '-----END WPMU SIGNATURE-----'
+    # the service answers with base64 of a base64 PKCS#7 certificate bundle
+    jq -r .result.signingCertificate "$tmp/answer" | openssl base64 -d -A | tr -d '\r\n' | openssl base64 -d -A |
+      openssl pkcs7 -inform DER -print_certs | sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p'
+  } > "$tmp/block"
+  len=$(($(wc -c < "$tmp/block")))
+  cat "$tmp/block" >> "$1"; printf '%08x%s' "$len" "$MAGIC" >> "$1"
+}
+
 case ${1:-} in
-  attach)
-    signed "$2" && die "$2 is already signed"
-    [ -s "$3" ] || die "$3 is empty or missing"
-    len=$(($(wc -c < "$3")))
-    cat "$3" >> "$2"; printf '%08x%s' "$len" "$MAGIC" >> "$2" ;;
+  sign) sign "$2" ;;
   split) mkdir -p "$3"; split "$2" "$3" ;;
   verify)
-    openssl version | grep -q '^OpenSSL ' || die "needs OpenSSL, not $(openssl version)"
-    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     split "$2" "$tmp"
-    # Azure's signing certificates live for days, so the date check is off; the chain and the name are checked.
-    openssl cms -verify -binary -inform DER -in "$tmp/signature.p7" -content "$tmp/program" \
-      -CAfile "$3" -purpose any -no_check_time -signer "$tmp/signer.pem" -out /dev/null || die "$2: BAD signature"
-    who=$(openssl x509 -in "$tmp/signer.pem" -noout -subject -nameopt RFC2253)
-    case ",${who#subject=}," in *",$signer,"*) ;; *) die "$2: signed by someone else: $who" ;; esac
-    echo "$2: genuine, $who" ;;
-  *) die "usage: elfsig.sh attach|split|verify" ;;
+    # the signing certificate is the one in the bundle that carries our name
+    awk -v d="$tmp" '/BEGIN CERTIFICATE/{n++} n{print > (d "/cert" n ".pem")}' "$tmp/chain.pem"
+    leaf=
+    for c in "$tmp"/cert*.pem; do
+      who=$(openssl x509 -in "$c" -noout -subject -nameopt RFC2253)
+      case ",${who#subject=}," in *",$signer,"*) leaf=$c ;; esac
+    done
+    [ -n "$leaf" ] || die "$2: not signed by $signer"
+    # Azure's signing certificates live for days, so the date is not checked; the chain to the root is.
+    openssl verify -no_check_time -purpose any -CAfile "$3" -untrusted "$tmp/chain.pem" "$leaf" > /dev/null || die "$2: certificate does not lead to the trusted root"
+    openssl x509 -in "$leaf" -noout -pubkey > "$tmp/public.pem"
+    openssl dgst -sha256 -verify "$tmp/public.pem" -signature "$tmp/signature.bin" "$tmp/program" > /dev/null || die "$2: BAD signature"
+    echo "$2: genuine, $(openssl x509 -in "$leaf" -noout -subject -nameopt RFC2253)" ;;
+  *) die "usage: elfsig.sh sign|split|verify" ;;
 esac

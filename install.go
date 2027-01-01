@@ -344,7 +344,8 @@ func (m *Manager) PrepareUpdate(ctx context.Context, world, id string) (*Pending
 		return nil, fmt.Errorf("%s: %w", id, ErrShared)
 	case retired(rec):
 		return m.prepareReplacement(ctx, rec)
-	case rec.Source == "" && !m.isCore(id):
+	case rec.Source == "" && rec.Origin != originShipped && !m.isCore(id):
+		// What came with the host (Seed) has no source yet: a certified one takes over, as in Updates.
 		return nil, fmt.Errorf("%s did not come from a source", id)
 	}
 	rng := ">=" + core(rec.Version)
